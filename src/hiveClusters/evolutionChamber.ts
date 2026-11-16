@@ -1,12 +1,4 @@
 import {
-  guardBoost,
-  repairBoost,
-  rangerBoosts,
-  protectsSouthGate,
-  mobilized,
-  guardRole,
-} from "../strategy/southGate";
-import {
   getRoomPositionNeighbors,
   getRoomPositionPrint,
   roomPositionLookForStructure,
@@ -512,140 +504,11 @@ export class EvolutionChamber extends HiveCluster {
     }
   }
 
-  // Initialization and operation ====================================================================================
-
-  private southReactor?: StructureLab;
-  private managingSouthLabs = false;
-  private auxiliaryBoostLab?: StructureLab;
-
   boostLabFor(resource: ResourceConstant): StructureLab | undefined {
-    if (this.managingSouthLabs) {
-      return this.auxiliaryBoostLab?.mineralType === resource ? this.auxiliaryBoostLab : undefined;
-    }
     return this.boostingLabs.find((lab) => lab.mineralType === resource);
   }
 
-  private stockSouthLab(
-    lab: StructureLab,
-    resource: MineralConstant | MineralCompoundConstant,
-    amount: number,
-  ): void {
-    if (lab.mineralType && lab.mineralType !== resource) {
-      this.transportRequests.requestOutput(lab, Priority.High, { resourceType: lab.mineralType });
-    } else if (amount > lab.store[resource]) {
-      this.transportRequests.requestInput(lab, Priority.High, {
-        resourceType: resource,
-        amount: amount - lab.store[resource],
-      });
-    }
-    if (lab.store.energy < 1200) this.transportRequests.requestInput(lab, Priority.High);
-  }
-
-  get southCombatBoostPending(): boolean {
-    return !!(
-      this.neededBoosts[RESOURCE_CATALYZED_UTRIUM_ACID] ||
-      this.neededBoosts[RESOURCE_CATALYZED_KEANIUM_ALKALIDE]
-    );
-  }
-
-  private prepareSouthLabs(): boolean {
-    if (!protectsSouthGate(this.colony)) return false;
-    const [first, second] = this.reagentLabs;
-    const product = this.boostingLabs[0] || this.productLabs[0];
-    if (!first || !second || !product || first === product || second === product) return false;
-    const melee = RESOURCE_CATALYZED_UTRIUM_ACID,
-      ranged = RESOURCE_CATALYZED_KEANIUM_ALKALIDE;
-    // Keep the old guard bay out of T2 production. The two combat doses must be ready at the same time.
-    const meleeAmount = this.neededBoosts[melee] || 0,
-      rangedAmount = this.neededBoosts[ranged] || 0;
-    if (meleeAmount || rangedAmount) {
-      const meleeLab =
-        product.mineralType === melee || second.mineralType === ranged ? product : second;
-      const rangedLab = meleeLab === second ? product : second;
-      if (meleeAmount) {
-        this.stockSouthLab(meleeLab, melee, meleeAmount);
-        this.terminalNetwork.lockResource(this.colony, melee, meleeAmount);
-      }
-      if (rangedAmount) {
-        this.stockSouthLab(rangedLab, ranged, rangedAmount);
-        this.terminalNetwork.lockResource(this.colony, ranged, rangedAmount);
-      }
-      this.stockSouthLab(first, repairBoost, Math.min(1920, this.colony.assets[repairBoost]));
-      return true;
-    }
-    if (this.colony.memory?.terminalEvacuation) {
-      // All new guards require T3. Don't keep shuttling the evacuated UH/OH back into
-      // the labs to make an unused T2 compound once both combat doses have been used.
-      this.stockSouthLab(first, repairBoost, Math.min(1920, this.colony.assets[repairBoost] || 0));
-      for (const lab of [product, second]) {
-        if (lab.mineralType)
-          this.transportRequests.requestOutput(lab, Priority.High, {
-            resourceType: lab.mineralType,
-          });
-      }
-      return true;
-    }
-    // With an expanded lab cluster both boosts can share the normal reservation system.
-    if (this.productLabs.length >= 3 && this.colony.assets[guardBoost] >= 600) {
-      this.requestBoosts({ [guardBoost]: 600, [repairBoost]: 1920 });
-      return false;
-    }
-    const stored = (this.colony.storage?.store[guardBoost] || 0) + this.terminal.store[guardBoost];
-    const inCombat = mobilized(this.colony);
-    const deployed = this.colony
-      .getCreepsByRole(guardRole)
-      .some((c) => c.body.some((p) => p.boost === guardBoost));
-    const readyStock = inCombat ? 600 : 1200;
-    const remaining = Math.max(0, readyStock - product.store[guardBoost] - stored);
-    this.stockSouthLab(
-      product,
-      guardBoost,
-      Math.min(readyStock, stored + product.store[guardBoost]),
-    );
-    const combatOrder = this.neededBoosts[RESOURCE_CATALYZED_UTRIUM_ACID]
-      ? RESOURCE_CATALYZED_UTRIUM_ACID
-      : rangerBoosts.find((m) => this.neededBoosts[m] > 0);
-    if (remaining > 0 && !(inCombat && deployed) && !combatOrder) {
-      this.stockSouthLab(first, RESOURCE_UTRIUM_HYDRIDE, remaining);
-      this.stockSouthLab(second, RESOURCE_HYDROXIDE, remaining);
-      this.southReactor = product;
-    } else {
-      this.stockSouthLab(first, repairBoost, Math.min(1920, this.colony.assets[repairBoost]));
-      const waiting = Object.keys(this.neededBoosts) as MineralBoostConstant[];
-      const next = combatOrder || waiting.find((r) => r === second.mineralType) || waiting[0];
-      if (next) {
-        this.auxiliaryBoostLab = second;
-        if (combatOrder)
-          this.terminalNetwork.lockResource(
-            this.colony,
-            combatOrder,
-            this.neededBoosts[combatOrder],
-          );
-        this.stockSouthLab(
-          second,
-          next,
-          Math.min(this.neededBoosts[next], this.colony.assets[next]),
-        );
-      }
-    }
-    this.terminalNetwork.lockResource(
-      this.colony,
-      guardBoost,
-      Math.min(readyStock, this.colony.assets[guardBoost]),
-    );
-    this.terminalNetwork.lockResource(
-      this.colony,
-      repairBoost,
-      Math.min(1920, this.colony.assets[repairBoost]),
-    );
-    return true;
-  }
-
   init(): void {
-    this.southReactor = undefined;
-    this.auxiliaryBoostLab = undefined;
-    this.managingSouthLabs = this.prepareSouthLabs();
-    if (this.managingSouthLabs) return;
     // This gets called after every Overlord.init() so you should have all your boost requests in already
 
     // Set boosting lab reservations and compute needed resources; needs to be done BEFORE initLabStatus()!
@@ -775,21 +638,6 @@ export class EvolutionChamber extends HiveCluster {
   }
 
   run(): void {
-    if (this.managingSouthLabs) {
-      const reactor = this.southReactor;
-      if (
-        reactor &&
-        !reactor.cooldown &&
-        (!reactor.mineralType || reactor.mineralType === guardBoost) &&
-        this.reagentLabs[0].mineralType === RESOURCE_UTRIUM_HYDRIDE &&
-        this.reagentLabs[1].mineralType === RESOURCE_HYDROXIDE &&
-        reactor.runReaction(this.reagentLabs[0], this.reagentLabs[1]) === OK
-      ) {
-        this.memory.stats.totalProduction[guardBoost] =
-          (this.memory.stats.totalProduction[guardBoost] || 0) + LAB_REACTION_AMOUNT;
-      }
-      return;
-    }
     if (this.memory.suspendReactionsUntil && Game.time > this.memory.suspendReactionsUntil) {
       delete this.memory.suspendReactionsUntil;
     }

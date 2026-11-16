@@ -117,11 +117,6 @@ declare global {
 
   interface CreepMemory {
     queenRecharging?: boolean;
-    southGateDelivery?: boolean;
-    southSupplyTower?: Id<StructureTower>;
-    southPickup?: Id<Resource>;
-    southSupplySince?: number;
-    southRangerPost?: Id<StructureRampart>;
     colonyRetreatRoom?: string;
     colonyRetreatThreatKey?: string;
     [MEM.OVERLORD]: string | null;

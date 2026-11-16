@@ -1,8 +1,3 @@
-import {
-  returningTerminalEnergy,
-  shuttleToTerminal,
-  stagingLoad,
-} from "../../strategy/terminalEvacuation";
 import { getStoredEnergy } from "../../game/Structures";
 import { getRoomPositionRoom } from "../../game/RoomPosition";
 import { getRoomBarriers, getRoomSpawns } from "../../game/RoomStructures";
@@ -254,23 +249,6 @@ export class CommandCenterOverlord extends Overlord {
     const storage = this.commandCenter.storage;
     const terminal = this.commandCenter.terminal;
     if (!storage || !terminal) return false;
-
-    if (this.colony.memory.terminalEvacuation) {
-      const load = stagingLoad(this.colony, manager.store.getCapacity());
-      if (!load) return false;
-      if (manager.store.getUsedCapacity() > 0) {
-        manager.task =
-          returningTerminalEnergy(this.colony) && manager.store.energy
-            ? Tasks.transfer(storage, RESOURCE_ENERGY)
-            : Tasks.transferAll(terminal);
-        return true;
-      }
-      manager.task = Tasks.chain([
-        Tasks.withdraw(storage, load.resource, load.amount),
-        Tasks.transfer(terminal, load.resource, load.amount),
-      ]);
-      return true;
-    }
 
     const roomSellOrders = Overmind.tradeNetwork.getExistingOrders(
       ORDER_SELL,
@@ -635,22 +613,7 @@ export class CommandCenterOverlord extends Overlord {
     for (const manager of this.managers) {
       // Get a task if needed
       if (manager.isIdle) {
-        // Feed the hub link between return loads so the controller and hatchery
-        // can use the stock immediately instead of waiting for the terminal to empty.
-        const criticalSupply =
-          returningTerminalEnergy(this.colony) &&
-          this.commandCenter.transportRequests.needsSupplying(Priority.Critical) &&
-          this.supplyActions(manager);
-        if (!criticalSupply) {
-          if (
-            this.colony.memory.terminalEvacuation &&
-            !this.colony.evolutionChamber?.southCombatBoostPending &&
-            (manager.ticksToLive ?? 0) > 5 &&
-            shuttleToTerminal(this.colony, manager)
-          )
-            continue;
-          this.handleManager(manager);
-        }
+        this.handleManager(manager);
       }
       // manager.debug(print(manager.task))
       // If you have a valid task, run it; else go to idle pos

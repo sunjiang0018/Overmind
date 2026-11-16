@@ -15,7 +15,7 @@ import {
   hasColonySupportCapacity,
   colonyDefenseTarget,
   isControllerRampartDeferred,
-  isSouthDefenseActive,
+  isColonyDefenseActive,
 } from "../../strategy/colonyDefense";
 import { minBy } from "../../utilities/utils";
 import { CombatZerg } from "../../zerg/CombatZerg";
@@ -111,15 +111,6 @@ export class ColonySupportOverlord extends Overlord {
       haulers: this.haulers.length,
       guards: this.guards.length,
       scouts: this.scouts.length,
-      southDefense: !child?.controller.my
-        ? "waiting-recolonization"
-        : isSouthDefenseActive(child)
-          ? "mobilized"
-          : child?.memory.colonyDefense?.southDefenseSchedule?.safeModeSeenAt !== undefined
-            ? "waiting-safe-mode-expiry"
-            : child?.memory.colonyDefense?.southDefenseSchedule?.attackSeenAt !== undefined
-              ? "waiting-safe-mode"
-              : "waiting-attack",
     };
     if (allowed && this.directive.memory.warningRoom) {
       this.wishlist(1, warningScoutSetup, { priority: 946, spawnOneAtATime: true });
@@ -146,7 +137,7 @@ export class ColonySupportOverlord extends Overlord {
       });
     }
     // Shielded sentinels concentrate fire; boosted bodies reduce spawn demand.
-    if (child.level >= 2 && isSouthDefenseActive(child)) {
+    if (child.level >= 2 && isColonyDefenseActive(child)) {
       const minimumTowerDamage =
         child.towers.filter((t) => t.isActive() && t.store.energy >= 500).length * 150;
       const needed = Math.max(
@@ -180,7 +171,7 @@ export class ColonySupportOverlord extends Overlord {
       if (site.structureType == STRUCTURE_RAMPART && isControllerRampartDeferred(child, site.pos))
         site.remove();
     }
-    if (!isSouthDefenseActive(child)) return;
+    if (!isColonyDefenseActive(child)) return;
     let budget = Math.min(4, 10 - child.room.find(FIND_MY_CONSTRUCTION_SITES).length);
     for (const pos of colonyCriticalRamparts(child)) {
       if (budget <= 0) break;
@@ -249,7 +240,7 @@ export class ColonySupportOverlord extends Overlord {
 
   private handleBuilder(builder: Zerg, child: Colony, index: number) {
     if (builder.spawning) return;
-    const mobilized = isSouthDefenseActive(child);
+    const mobilized = isColonyDefenseActive(child);
     if (mobilized) builder.task = null;
     if (
       builder.room.name == this.colony.name &&
@@ -325,16 +316,11 @@ export class ColonySupportOverlord extends Overlord {
       this.act(builder, site, () => builder.creep.build(site), 3);
       return;
     }
-    // Scheduled mobilization commits all aid builders; legacy rooms retain the split workload.
     const fortify = minBy(
       ramparts.filter((r) => r.hits < targetHits),
       (r) => r.hits,
     );
-    if (
-      fortify &&
-      (child.memory.colonyDefense?.southDefenseSchedule ||
-        (this.builders.length > 1 && index % 2 == 0))
-    ) {
+    if (fortify && this.builders.length > 1 && index % 2 == 0) {
       this.act(builder, fortify, () => builder.creep.repair(fortify), 3);
     } else if (!controller.upgradeBlocked && child.level < (this.directive.memory.targetRCL ?? 6)) {
       upgrade();

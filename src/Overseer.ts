@@ -40,7 +40,7 @@ import { Pathing } from "./movement/Pathing";
 import { Overlord } from "./overlords/Overlord";
 import { profile } from "./profiler/decorator";
 import { CombatPlanner } from "./strategy/CombatPlanner";
-import { colonySafeModeReason, updateSouthDefenseSchedule } from "./strategy/colonyDefense";
+import { colonySafeModeReason } from "./strategy/colonyDefense";
 import { isRoomExpansionBlocked } from "./strategy/roomExpansionPolicy";
 import {
   Cartographer,
@@ -358,12 +358,6 @@ export class Overseer implements IOverseer {
   // }
 
   private handleColonyInvasions(colony: Colony, checkPersistent = false) {
-    if (
-      colony.memory.pauseHydralisks &&
-      colony.overlords.southGate &&
-      getRoomDangerousPlayerHostiles(colony.room).every((c) => c.pos.y >= 47)
-    )
-      return;
     // See if invasion is big enough to warrant creep defenses
     if (
       (!colony.room.isSafe && colony.room.threatLevel > 0.25) ||
@@ -617,7 +611,6 @@ export class Overseer implements IOverseer {
 
   private handleSafeMode(colony: Colony): void {
     if (colony.memory.colonyDefense?.enabled) {
-      updateSouthDefenseSchedule(colony);
       const policy = colony.memory.colonyDefense;
       if (policy.lastSafeModeAttempt == Game.time || !colonySafeModeReason(colony)) return;
       policy.lastSafeModeAttempt = Game.time;

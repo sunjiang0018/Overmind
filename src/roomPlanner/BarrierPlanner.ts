@@ -6,13 +6,11 @@ import {
 import { getCutTiles } from "../algorithms/minCut";
 import { Colony } from "../Colony";
 import { log } from "../console/log";
-import { isOwnedStructure } from "../declarations/typeGuards";
 import { Mem } from "../memory/Memory";
 import { profile } from "../profiler/decorator";
 import { packCoord, packCoordList, unpackCoordListAsPosList } from "../utilities/packrat";
 import { minMax } from "../utilities/utils";
 import { BUNKER_RADIUS, bunkerLayout, insideBunkerBounds } from "./layouts/bunker";
-import { hasRoomOverride } from "./roomOverrides";
 import { colonyCriticalRamparts, isControllerRampartDeferred } from "../strategy/colonyDefense";
 import { getAllStructureCoordsFromLayout, RoomPlanner, translatePositions } from "./RoomPlanner";
 import { memoize, compact } from "../utilities/native";
@@ -140,26 +138,6 @@ export class BarrierPlanner {
       colonyCriticalRamparts(this.colony).some((p) => p.isEqualTo(pos))
     )
       return true;
-    if (hasRoomOverride(this.colony.name)) {
-      // A shield belongs on an actual critical building, not an empty future building tile.
-      const criticalTypes: StructureConstant[] = [
-        STRUCTURE_SPAWN,
-        STRUCTURE_TOWER,
-        STRUCTURE_STORAGE,
-        STRUCTURE_TERMINAL,
-      ];
-      return (
-        this.memory.barrierCoordsPacked.includes(packCoord(pos)) ||
-        pos
-          .lookFor(LOOK_STRUCTURES)
-          .some(
-            (structure) =>
-              criticalTypes.includes(structure.structureType) &&
-              isOwnedStructure(structure) &&
-              structure.my,
-          )
-      );
-    }
     // Once you are high level, only maintain ramparts at bunker or controller
     if (
       this.colony.layout == "bunker" &&

@@ -411,8 +411,6 @@ export class Pathing {
             { exit: FIND_EXIT_PORTAL, room: portalDest },
             ...portalToDestinationRoute,
           ];
-
-          // if (origin == 'E26S47') console.log('PORTAL ROUTE:', print(route));
         }
       }
     }

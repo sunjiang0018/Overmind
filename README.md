@@ -62,8 +62,7 @@ Both type checking and bundling use Vite+: `pnpm run typecheck` invokes Vite+'s 
 - Use `creep.store` and `store.getCapacity()` on engine creeps and Zerg wrappers; the wrappers no longer expose `carry` or `carryCapacity`. Structure resources and capacities also use the Store API; pass a resource type for restricted stores such as labs and nukers. `check:apis` checks the installed declarations' `@deprecated` tags and resolved call overloads, including legacy code under `src/deprecated`.
 - Persistent Memory key enums live in `src/memory/MemoryKeys.ts` and must be explicitly imported. Keep their values stable so existing saved Memory remains readable.
 - To change the output directory, use `pnpm exec vp pack --out-dir <directory>`. Builds clean the selected output directory.
-- Validate the terrain layout with `python3 scripts/plan-e58s42.py --check`; its input is `scripts/fixtures/E58S42.json`.
-- The generated `src/roomPlanner/layouts/E58S42.ts` is excluded from Oxfmt so it continues to match its generator. Vendored/deprecated code and generated assets are also excluded in `vite.config.mjs`.
+- Vendored/deprecated code and generated assets are excluded from formatting in `vite.config.mjs`.
 - Remote debugging evaluates global JavaScript expressions. For multiple statements, use an IIFE with an explicit return, for example `remoteDebugger.debug('(() => { const tick = Game.time; return {tick}; })()')`. It remains capable of arbitrary code execution; only enable a session when you intend to use it.
 
 ### Setting up the Grafana dashboard

@@ -17,60 +17,11 @@ export interface ColonyDefenseSettings {
   perimeterRamparts?: Coord[];
   lastSafeModeAttempt?: number;
   lastSafeModeResult?: number;
-  southDefenseSchedule?: {
-    armedAt: number;
-    remainingThreshold?: number;
-    attackSeenAt?: number;
-    safeModeSeenAt?: number;
-    safeModeEndsAt?: number;
-    mobilizedAt?: number;
-  };
 }
 
-/** Legacy opt-in rooms mobilize immediately; scheduled rooms require observed game evidence. */
-export function isSouthDefenseActive(colony: Colony): boolean {
-  const policy = colony.memory.colonyDefense;
-  return (
-    !!policy?.enabled &&
-    (!policy.southDefenseSchedule || policy.southDefenseSchedule.mobilizedAt !== undefined)
-  );
-}
-
-export function updateSouthDefenseSchedule(colony: Colony): void {
-  const policy = colony.memory.colonyDefense;
-  const schedule = policy?.southDefenseSchedule;
-  if (
-    !policy?.enabled ||
-    !schedule ||
-    !colony.controller.my ||
-    Game.time < schedule.armedAt ||
-    schedule.mobilizedAt !== undefined
-  )
-    return;
-  if (
-    schedule.attackSeenAt === undefined &&
-    (getRoomDangerousPlayerHostiles(colony.room).length > 0 ||
-      getRoomClaimingPlayerHostiles(colony.room).length > 0)
-  ) {
-    schedule.attackSeenAt = Game.time;
-  }
-  // activateSafeMode() returning OK is an intent, not confirmation. Inspect the live timer.
-  const remaining = colony.controller.safeMode || 0;
-  if (remaining > 0 && schedule.attackSeenAt !== undefined) {
-    const end = Game.time + remaining;
-    const start = end - SAFE_MODE_DURATION;
-    if (start >= schedule.armedAt && start >= schedule.attackSeenAt - 1) {
-      schedule.safeModeSeenAt ??= Game.time;
-      schedule.safeModeEndsAt = end;
-    }
-  }
-  if (
-    schedule.safeModeSeenAt !== undefined &&
-    schedule.safeModeEndsAt !== undefined &&
-    Game.time >= schedule.safeModeEndsAt - (schedule.remainingThreshold ?? 2500)
-  ) {
-    schedule.mobilizedAt = Game.time;
-  }
+/** Whether the colony has explicitly enabled additional defensive support. */
+export function isColonyDefenseActive(colony: Colony): boolean {
+  return !!colony.memory.colonyDefense?.enabled;
 }
 
 export function isControllerRampartDeferred(colony: Colony, pos: Coord): boolean {

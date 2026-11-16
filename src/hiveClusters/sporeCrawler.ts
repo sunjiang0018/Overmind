@@ -7,7 +7,6 @@ import { Colony } from "../Colony";
 import { log } from "../console/log";
 import { CombatIntel } from "../intel/CombatIntel";
 import { WorkerOverlord } from "../overlords/core/worker";
-import { gateEnemy, gateTowerTarget, mobilized, prepWall } from "../strategy/southGate";
 import { colonyDefenseTarget } from "../strategy/colonyDefense";
 import { profile } from "../profiler/decorator";
 import { CombatTargeting } from "../targeting/CombatTargeting";
@@ -43,18 +42,11 @@ export class SporeCrawler extends HiveCluster {
   private registerEnergyRequests() {
     // Request energy from transporters if below request threshold
     for (const tower of this.towers) {
-      const restore = this.colony.memory.southWatch?.restore;
-      if (
-        getStoredEnergy(tower) <
-        (restore && !restore.finished ? 850 : SporeCrawler.settings.requestThreshold)
-      ) {
+      if (getStoredEnergy(tower) < SporeCrawler.settings.requestThreshold) {
         const multiplier =
           getStoredEnergy(tower) < SporeCrawler.settings.criticalEnergyThreshold ? 2 : 1;
         const dAmountdt = getRoomHostiles(this.room).length > 0 ? 10 : 0;
-        this.colony.logisticsNetwork.requestInput(tower, {
-          multiplier: multiplier,
-          dAmountdt: dAmountdt,
-        });
+        this.colony.logisticsNetwork.requestInput(tower, { multiplier, dAmountdt });
       }
     }
   }
@@ -151,18 +143,6 @@ export class SporeCrawler extends HiveCluster {
   // }
 
   run() {
-    if (mobilized(this.colony)) {
-      if (gateEnemy(this.room)) {
-        const target = gateTowerTarget(this.colony);
-        if (target) return this.attack(target);
-        // Do not fall through to scatter fire at a target that can heal the entire volley.
-        const wounded = this.pos.findClosestByRange(
-          getRoomCreeps(this.room).filter((c) => c.hits < c.hitsMax),
-        );
-        if (wounded) for (const tower of this.towers) tower.heal(wounded);
-        return;
-      }
-    }
     if (this.colony.memory.colonyDefense?.enabled) {
       const target = colonyDefenseTarget(this.colony);
       if (target) {
@@ -267,15 +247,6 @@ export class SporeCrawler extends HiveCluster {
       } else {
         // Shouldn't get here
         log.warning(`No time to impact! (Why?)`);
-      }
-    }
-
-    const restore = this.colony.memory.southWatch?.restore;
-    if (restore && !restore.finished && !getRoomHostiles(this.room).length) {
-      const wall = prepWall(this.colony);
-      if (wall && !restore.finished) {
-        for (const tower of this.towers) if (tower.store.energy >= 650) tower.repair(wall);
-        return;
       }
     }
     // Prevent rampart decay at early RCL

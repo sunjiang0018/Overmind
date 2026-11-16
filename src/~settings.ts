@@ -31,7 +31,7 @@ export const PROFILER_COLONY_LIMIT = Math.ceil(Game.gcl.level / 2);
 /**
  * While profiling, ensure these colonies are included in the randomly chosen ones specified by PROFILER_COLONY_LIMIT.
  */
-export const PROFILER_INCLUDE_COLONIES: string[] = [/*'E15S49'*/];
+export const PROFILER_INCLUDE_COLONIES: string[] = [];
 
 /**
  * Enable this to wrap evaluations of constructor, init, and run phase for each colony in try...catch statemenets.
@@ -79,9 +79,6 @@ export const NEW_OVERMIND_INTERVAL = onPublicServer() ? 20 : 5;
 
 /** Random roaming scouts per colony. Zero retires existing scouts and stops replacement spawning. */
 export const RANDOM_SCOUT_COUNT = 0;
-
-/** Temporary novice-period upkeep target. Set undefined to restore the normal RCL-based policy. */
-export const PEACETIME_BARRIER_HITS: number | undefined = 5000;
 
 /**
  * If this is set to true, a stripped-down version of Overmind suitable for training with my python screeps environment

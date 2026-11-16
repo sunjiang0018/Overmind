@@ -21,14 +21,7 @@ import { Cartographer, ROOMTYPE_CONTROLLER } from "../../utilities/Cartographer"
 import { minBy } from "../../utilities/utils";
 import { Zerg } from "../../zerg/Zerg";
 import { Overlord } from "../Overlord";
-import {
-  southFront,
-  mobilized,
-  prepWall,
-  southWallHits,
-  supplyWallWorker,
-} from "../../strategy/southGate";
-import { isSouthDefenseActive } from "../../strategy/colonyDefense";
+import { isColonyDefenseActive } from "../../strategy/colonyDefense";
 import { runColonyRetreat } from "../../utilities/colonyRetreat";
 import { groupBy, sortBy, sum, remove, max, min } from "../../utilities/native";
 
@@ -298,9 +291,6 @@ export class WorkerOverlord extends Overlord {
     if (this.useBoostedRepair) {
       setup = CreepSetup.boosted(setup, ["construct"]);
     }
-    const wall = prepWall(this.colony);
-    if (wall && this.colony.assets.energy > 50000 && wall.hits < southWallHits - 25000)
-      numWorkers = Math.max(4, numWorkers);
     this.wishlist(numWorkers, setup);
   }
 
@@ -487,11 +477,6 @@ export class WorkerOverlord extends Overlord {
       ) {
         if (this.upgradeActions(worker)) return;
       }
-      const wall = prepWall(this.colony);
-      if (wall && this.colony.assets.energy > 50000 && worker.room.name === this.colony.name) {
-        worker.task = Tasks.fortify(wall, southWallHits);
-        return;
-      }
       // Repair damaged non-road non-barrier structures
       if (this.repairStructures.length > 0 && this.colony.defcon == DEFCON.safe) {
         if (this.repairActions(worker)) return;
@@ -538,46 +523,7 @@ export class WorkerOverlord extends Overlord {
   }
 
   run() {
-    const alert = mobilized(this.colony);
-    const restore = this.colony.memory.southWatch?.restore;
-    const interim =
-      this.colony.memory.terminalEvacuation?.returnEnergy &&
-      this.colony.memory.terminalEvacuation.breachedAt === undefined &&
-      !alert &&
-      !this.colony.getCreepsByRole("upgrader").some((c) => !c.spawning)
-        ? this.workers.find((w) => !w.spawning && w.room.name === this.colony.name)
-        : undefined;
-    const wall =
-      (alert || (restore && !restore.finished)) &&
-      (southFront(this.colony) ||
-        prepWall(this.colony) ||
-        (alert && getRoomRamparts(this.colony.room).find((r) => r.pos.x === 24 && r.pos.y === 47)));
-    const workers = this.workers.filter((worker) => {
-      if (worker === interim) {
-        const c = worker.creep;
-        if (c.store.energy) {
-          if (c.upgradeController(this.colony.controller) === ERR_NOT_IN_RANGE)
-            worker.goTo(this.colony.controller, { range: 3 });
-        } else {
-          const bank = [
-            this.colony.upgradeSite.link,
-            this.colony.upgradeSite.battery,
-            this.colony.storage,
-            this.colony.terminal,
-          ]
-            .filter((s) => s && s.store.energy > 0)
-            .sort((a, b) => worker.pos.getRangeTo(a!) - worker.pos.getRangeTo(b!))[0];
-          if (bank && c.withdraw(bank, RESOURCE_ENERGY) === ERR_NOT_IN_RANGE)
-            worker.goTo(bank, { range: 1 });
-        }
-        return false;
-      }
-      if (wall && !worker.spawning && worker.room.name === this.colony.name) {
-        supplyWallWorker(this.colony, worker, wall);
-        return false;
-      }
-      return !runColonyRetreat(worker);
-    });
+    const workers = this.workers.filter((worker) => !runColonyRetreat(worker));
     const defensiveSites = this.priorityDefenseSites();
     if (defensiveSites.length) {
       for (const worker of workers) {
@@ -600,7 +546,7 @@ export class WorkerOverlord extends Overlord {
 
   private priorityDefenseSites(): ConstructionSite[] {
     const policy = this.colony.memory.colonyDefense;
-    if (!isSouthDefenseActive(this.colony) || !policy?.priorityRamparts?.length) return [];
+    if (!isColonyDefenseActive(this.colony) || !policy?.priorityRamparts?.length) return [];
     if (
       this.constructionSites.some(
         (s) => s.structureType == STRUCTURE_SPAWN || s.structureType == STRUCTURE_TOWER,

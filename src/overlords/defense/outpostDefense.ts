@@ -85,15 +85,16 @@ export class OutpostDefenseOverlord extends CombatOverlord {
         return healer.suicide(); // you're useless at this point // TODO: this isn't smart
       }
     } else {
-      if (
-        this.room &&
-        [...this.zerglings, ...this.hydralisks].some((creep) => creep.room == this.room)
-      ) {
+      if (this.room && this.fieldFighters().some((creep) => creep.room == this.room)) {
         this.handleCombat(healer); // go to room if there are any fighters in there
       } else {
         healer.autoSkirmish(healer.room.name);
       }
     }
+  }
+
+  private fieldFighters(): CombatZerg[] {
+    return [...this.zerglings, ...this.hydralisks];
   }
 
   // private computeNeededHydraliskAmount(setup: CombatCreepSetup, enemyRangedPotential: number): number {
@@ -177,8 +178,7 @@ export class OutpostDefenseOverlord extends CombatOverlord {
     );
 
     const myPotentials = CombatIntel.getMyCombatPotentials([
-      ...this.zerglings,
-      ...this.hydralisks,
+      ...this.fieldFighters(),
       ...this.healers,
     ]);
 
@@ -195,7 +195,7 @@ export class OutpostDefenseOverlord extends CombatOverlord {
       : CombatSetups.zerglings.healing;
     const healerSetup = CombatSetups.transfusers.default;
 
-    if (!this.colony.memory.pauseHydralisks && myPotentials.ranged < needRanged) {
+    if (myPotentials.ranged < needRanged) {
       if (!this.reassignIdleCreeps(Roles.ranged, 1)) this.requestCreep(hydraliskSetup);
     } else if (myPotentials.heal < needHeal) {
       if (!this.reassignIdleCreeps(Roles.healer, 1)) this.requestCreep(healerSetup);
@@ -207,14 +207,13 @@ export class OutpostDefenseOverlord extends CombatOverlord {
   run() {
     const surplusHydralisks = this.getSurplusHydralisks();
     this.autoRun(this.zerglings, (zergling) => this.handleCombat(zergling));
-    if (!this.colony.memory.pauseHydralisks)
-      this.autoRun(this.hydralisks, (hydralisk) => {
-        if (surplusHydralisks.has(hydralisk)) {
-          this.recycleDefender(hydralisk);
-        } else {
-          this.handleCombat(hydralisk);
-        }
-      });
+    this.autoRun(this.hydralisks, (hydralisk) => {
+      if (surplusHydralisks.has(hydralisk)) {
+        this.recycleDefender(hydralisk);
+      } else {
+        this.handleCombat(hydralisk);
+      }
+    });
     this.autoRun(this.healers, (healer) => this.handleHealer(healer));
   }
 }

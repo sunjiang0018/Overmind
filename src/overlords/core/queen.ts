@@ -5,7 +5,6 @@ import { Hatchery } from "../../hiveClusters/hatchery";
 import { OverlordPriority } from "../../priorities/priorities_overlords";
 import { profile } from "../../profiler/decorator";
 import { refillPassingQueen } from "./queenDelivery";
-import { returningTerminalEnergy, shuttleToTerminal } from "../../strategy/terminalEvacuation";
 import { Tasks } from "../../tasks/Tasks";
 import { Zerg } from "../../zerg/Zerg";
 import { DEFAULT_PRESPAWN, Overlord } from "../Overlord";
@@ -53,25 +52,6 @@ export class QueenOverlord extends Overlord {
   private getRechargeSource(queen: Zerg): StructureContainer | StructureLink | null {
     const wanted = queen.store.getFreeCapacity();
     if (wanted <= 0) return null;
-    if (this.colony?.roomPlanner?.memory.logisticsPolicy?.queenBufferFirst) {
-      const batteries = this.hatchery.batteries.filter((b) => getStoredEnergy(b) > 0);
-      // A full buffer supports one full load; a live Link holds only 800.
-      const fullBattery = queen.pos.findClosestByRange(
-        batteries.filter((b) => getStoredEnergy(b) >= wanted),
-      );
-      if (fullBattery) return fullBattery;
-      const link = this.hatchery.link;
-      if (link && getStoredEnergy(link) >= wanted) {
-        return link;
-      }
-      // Never wait for a full load when energy is scarce. Use the largest
-      // available partial load, with distance breaking equal-amount ties.
-      const sources = link && !isStructureEmpty(link) ? [...batteries, link] : batteries;
-      const available = Math.max(0, ...sources.map((source) => getStoredEnergy(source)));
-      return queen.pos.findClosestByRange(
-        sources.filter((candidate) => getStoredEnergy(candidate) == available),
-      );
-    }
     if (this.hatchery.link && !isStructureEmpty(this.hatchery.link)) {
       return this.hatchery.link;
     }
@@ -114,15 +94,6 @@ export class QueenOverlord extends Overlord {
       // Keep a valid task until completion. Choosing the closest request every
       // tick can alternate targets as the queen moves around extensions.
       if (queen.isIdle) {
-        if (
-          this.colony?.memory?.terminalEvacuation?.returnEnergy &&
-          returningTerminalEnergy(this.colony) &&
-          (this.colony.terminal?.store.energy || 0) > 1000 &&
-          this.colony.room.energyAvailable === this.colony.room.energyCapacityAvailable &&
-          this.colony.towers.every((t) => t.store.energy >= 600) &&
-          shuttleToTerminal(this.colony, queen)
-        )
-          continue;
         this.handleQueen(queen);
       }
       // Run the task if you have one; else move back to idle pos

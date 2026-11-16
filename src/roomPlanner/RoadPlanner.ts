@@ -18,7 +18,6 @@ import { MatrixTypes, Pathing } from "../movement/Pathing";
 import { profile } from "../profiler/decorator";
 import { packCoord, packCoordList, unpackCoordListAsPosList } from "../utilities/packrat";
 import { getCacheExpiration, onPublicServer, posFromReadableName } from "../utilities/utils";
-import { hasRoomOverride } from "./roomOverrides";
 import { RoomPlanner } from "./RoomPlanner";
 import { groupBy, unique, sortBy, range, remove, compact, memoize } from "../utilities/native";
 
@@ -197,9 +196,6 @@ export class RoadPlanner {
 
   // Plan a road between two locations avoiding a list of planned obstacles; pos1 should be storage for best results
   private planRoad(pos1: RoomPosition, pos2: RoomPosition, obstacles: RoomPosition[]): void {
-    // The fixed home network already serves local destinations. Replanning them
-    // adds parallel routes back after cleanup; remote destinations still need routing.
-    if (hasRoomOverride(pos1.roomName) && pos1.roomName == pos2.roomName) return;
     // Find the shortest path, preferentially stepping on tiles with road routing flags on them
     const roadPath = this.generateRoadPath(pos1, pos2, obstacles);
     if (roadPath) {
@@ -379,7 +375,9 @@ export class RoadPlanner {
     }
     const origin = (this.colony.storage || this.colony.hatchery || this.colony).pos;
     roadPositions = sortBy(roadPositions, (pos) => roomPositionGetMultiRoomRangeTo(pos, origin));
-    const priorities = this.colony.memory.priorityRoads;
+    const priorities = this.colony.memory.priorityRoads?.filter(
+      (p) => !this.colony.memory.pausedRoadRooms?.includes(p.roomName),
+    );
     if (priorities?.length) {
       const planned = new Set(roadPositions.map((p) => `${p.roomName}:${p.x}:${p.y}`));
       roadPositions.push(
@@ -400,6 +398,7 @@ export class RoadPlanner {
     }
     let needsRoad = false;
     for (const pos of roadPositions) {
+      if (this.colony.memory.pausedRoadRooms?.includes(pos.roomName)) continue;
       if (!getRoomPositionRoom(pos)) {
         continue; // can't check if there is a road here if you can't see the room
       }

@@ -46,8 +46,7 @@ export class DirectiveInvasionDefense extends Directive {
       (hostile) => hostile.getActiveBodyparts(RANGED_ATTACK) > 0,
     );
 
-    if (!this.colony.memory.pauseHydralisks)
-      this.overlords.rangedDefense = new RangedDefenseOverlord(this);
+    this.overlords.rangedDefense = new RangedDefenseOverlord(this);
 
     // If serious bunker busting attempt, spawn lurkers
     // TODO understand dismantlers damage output

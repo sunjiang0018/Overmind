@@ -32,6 +32,7 @@ function defender(
     safeSince?: number;
     idlePos?: Coord;
     controllerGuard?: boolean;
+    ownAttack?: number;
   } = {},
 ) {
   const code = ts.transpileModule(
@@ -73,7 +74,9 @@ function defender(
       },
     },
     "../../intel/CombatIntel": {
-      CombatIntel: { getMyCombatPotentials: () => ({ attack: 0, ranged: ownRanged, heal: 0 }) },
+      CombatIntel: {
+        getMyCombatPotentials: () => ({ attack: opts.ownAttack ?? 0, ranged: ownRanged, heal: 0 }),
+      },
     },
   };
   new Function(

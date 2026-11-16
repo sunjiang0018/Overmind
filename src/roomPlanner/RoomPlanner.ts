@@ -38,8 +38,7 @@ import { bunkerLayout } from "./layouts/bunker";
 import { commandCenterLayout } from "./layouts/commandCenter";
 import { hatcheryLayout } from "./layouts/hatchery";
 import { RoadPlanner } from "./RoadPlanner";
-import { hasRoomOverride, installRoomOverride } from "./roomOverrides";
-import { isControllerRampartDeferred, isSouthDefenseActive } from "../strategy/colonyDefense";
+import { isControllerRampartDeferred, isColonyDefenseActive } from "../strategy/colonyDefense";
 import {
   mapValues,
   uniqueBy,
@@ -82,13 +81,6 @@ export interface RoomPlan {
 }
 
 export interface RoomPlannerMemory {
-  customLayout?: string;
-  installedLevel?: number;
-  logisticsPolicy?: {
-    preserveMiningBuffers?: boolean;
-    storageLinkFirst?: boolean;
-    queenBufferFirst?: boolean;
-  };
   active: boolean;
   misplacedStructures?: boolean;
   relocating?: boolean;
@@ -158,7 +150,6 @@ export class RoomPlanner {
   constructor(colony: Colony) {
     this.colony = colony;
     this.memory = Mem.wrap(this.colony.memory, "roomPlanner", getDefaultRoomPlannerMemory);
-    installRoomOverride(colony, this.memory);
     this.barrierPlanner = new BarrierPlanner(this);
     this.roadPlanner = new RoadPlanner(this);
     this.refresh();
@@ -472,16 +463,7 @@ export class RoomPlanner {
       STRUCTURE_CONTAINER,
       STRUCTURE_RAMPART,
     ];
-    if (hasRoomOverride(this.colony.name) && this.memory.mapsByLevel) {
-      // Reserve the complete layout even while only the current RCL map is loaded.
-      for (const structureType in this.memory.mapsByLevel[8]) {
-        if (!passableStructureTypes.includes(structureType)) {
-          obstacles = obstacles.concat(
-            this.memory.mapsByLevel[8][structureType].map((p) => derefRoomPosition(p)),
-          );
-        }
-      }
-    } else if (Object.keys(this.map ?? {}).length > 0) {
+    if (Object.keys(this.map ?? {}).length > 0) {
       // if room planner has made the map, use that
       for (const structureType in this.map) {
         if (!passableStructureTypes.includes(structureType)) {
@@ -849,8 +831,6 @@ export class RoomPlanner {
     // Build missing structures from room plan
     for (const structureType of BuildPriorities) {
       if (!this.map[structureType]) continue;
-      // The road planner budgets infrastructure separately from economic buildings.
-      if (hasRoomOverride(this.colony.name) && structureType == STRUCTURE_ROAD) continue;
       for (const pos of this.map[structureType]) {
         if (structureType == STRUCTURE_RAMPART && isControllerRampartDeferred(this.colony, pos))
           continue;
@@ -863,7 +843,7 @@ export class RoomPlanner {
           ) {
             if (
               this.colony.stage == ColonyStage.Larva &&
-              !isSouthDefenseActive(this.colony) &&
+              !isColonyDefenseActive(this.colony) &&
               (this.colony.controller.safeMode || 0) > 2500
             ) {
               continue;
@@ -918,9 +898,6 @@ export class RoomPlanner {
           // TODO
           return `${structure.structureType} is safe type!`;
         } else {
-          if (hasRoomOverride(this.colony.name) && structure.structureType == STRUCTURE_ROAD) {
-            return structure.destroy(); // Clear only a road occupying a planned building tile.
-          }
           return "destroy() disabled"; // structure.destroy();
         }
       }
