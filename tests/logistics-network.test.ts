@@ -96,6 +96,7 @@ function transporterHarness(
   predicted = 0,
   choices: { dQ: number; dt: number; targetRef: string }[] = [],
 ) {
+  const haulOrders: TestScope[] = [];
   const storage = { id: "storage", pos: { x: 24, y: 40 } };
   const target = { id: "requestTarget", store: { energy: 0 } };
   const request = { id: "0", target, multiplier: 1, resourceType: "energy", amount: -256 };
@@ -118,6 +119,10 @@ function transporterHarness(
     ...helpers,
     ...constants,
     Tasks,
+    Overmind: { overseer: { getDirectivesOfType: () => haulOrders } },
+    Game: { rooms: {} } as TestScope,
+    getRoomRuins: (room: TestScope) => room.ruins,
+    getStoreContents: Object.entries,
     TaskCollectMine: class {
       name = "collectMine";
       constructor(
@@ -141,6 +146,7 @@ function transporterHarness(
   };
   const Transport = load(
     `export class Transport {${[
+      "ruinOrders",
       "supplyWithoutStorage",
       "handleTransporter",
       "handleSmolTransporter",
@@ -165,6 +171,7 @@ function transporterHarness(
   const overlord = Object.assign(new Transport(), { colony });
   const transporter: TestScope = {
     name: "transport",
+    memory: {},
     store: createStore({ energy }, 1200),
     hasMineralsInCarry: false,
     pos: {},
@@ -173,8 +180,45 @@ function transporterHarness(
       calls.park++;
     },
   };
-  return { overlord, transporter, calls, storage, target, request, colony };
+  return { overlord, transporter, calls, storage, target, request, colony, haulOrders, scope };
 }
+
+test("idle colony trucks share ruin trips and deliver the last minerals before picking up energy", () => {
+  const h = transporterHarness(0);
+  const Order = load(
+    `export class Order {${method("src/directives/resource/haul.ts", "DirectiveHaul", "assignRuinTrip")}}`,
+    h.scope,
+  ).Order;
+  const order = Object.assign(new Order(), {
+    name: "ruins",
+    colony: h.colony,
+    pos: { roomName: "remote" },
+    totalResources: 2000,
+    memory: { roomRuinHaulers: 5 },
+    overlords: { haul: { isSuspended: false } },
+  });
+  const energy = { id: "energy", store: { energy: 1000 } };
+  const mixed = { id: "terminal", store: { energy: 900, GH: 100 } };
+  h.scope.Game.rooms.remote = { ruins: [energy, mixed] };
+  h.colony.storage.store = createStore({}, 10000);
+  h.colony.overlords = { logistics: { transporters: [h.transporter] } };
+  h.haulOrders.push(order);
+  h.overlord.handleSmolTransporter(h.transporter);
+  assert.equal(h.transporter.task.resourceType, "GH");
+  assert.equal(h.transporter.task.target, mixed);
+  assert.equal(h.transporter.task.parent.target, h.storage);
+  assert.equal(h.transporter.memory.ruinHaul, "ruins");
+  assert.equal(h.calls.park, 0);
+  mixed.store.GH = 0;
+  h.colony.overlords.logistics.transporters.push({
+    memory: { ruinHaul: "ruins" },
+    hasMineralsInCarry: true,
+  });
+  assert.equal(order.assignRuinTrip(h.transporter), false);
+  h.colony.overlords.logistics.transporters.pop();
+  assert.equal(order.assignRuinTrip(h.transporter), true);
+  assert.equal(h.transporter.task.resourceType, "energy");
+});
 
 function energyTarget(id: string, energy: number, capacity: number) {
   return {

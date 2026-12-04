@@ -116,6 +116,7 @@ declare global {
   interface PublicSegment {}
 
   interface CreepMemory {
+    ruinHaul?: string; // Shared haul directive for the current pickup and return trip.
     queenRecharging?: boolean;
     colonyRetreatRoom?: string;
     colonyRetreatThreatKey?: string;

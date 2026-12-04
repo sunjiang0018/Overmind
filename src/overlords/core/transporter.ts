@@ -1,6 +1,7 @@
 import { getRoomObjectRef } from "../../game/RoomObject";
 import { roomPositionFindClosestByMultiRoomRange } from "../../game/RoomPosition";
 import { Colony } from "../../Colony";
+import type { DirectiveHaul } from "../../directives/resource/haul";
 import { log } from "../../console/log";
 import { Roles, Setups } from "../../creepSetups/setups";
 import {
@@ -45,6 +46,16 @@ export class TransportOverlord extends Overlord {
   constructor(colony: Colony, priority = OverlordPriority.ownedRoom.transport) {
     super(colony, "logistics", priority, getDefaultTransportOverlordMemory);
     this.transporters = this.zerg(Roles.transport);
+  }
+
+  private get ruinOrders(): DirectiveHaul[] {
+    return (Overmind.overseer.getDirectivesOfType("haul") as DirectiveHaul[]).filter(
+      (order) =>
+        order.colony === this.colony &&
+        order.memory.roomRuinHaulers &&
+        !order.overlords.haul.isSuspended &&
+        order.totalResources > 0,
+    );
   }
 
   /**
@@ -111,7 +122,10 @@ export class TransportOverlord extends Overlord {
     const currentTransportPower = sumBy(this.transporters, (t) => t.bodypartCounts[CARRY]);
     this.memory.transporterSaturation = currentTransportPower / neededTransportPower;
 
-    const numTransporters = Math.ceil((1.2 * neededTransportPower) / transportPowerEach + 0.1); // div by zero error
+    const numTransporters = Math.max(
+      Math.ceil((1.2 * neededTransportPower) / transportPowerEach + 0.1),
+      ...this.ruinOrders.map((order) => order.memory.roomRuinHaulers!),
+    );
 
     if (this.transporters.length == 0) {
       this.wishlist(numTransporters, setup, {
@@ -271,6 +285,7 @@ export class TransportOverlord extends Overlord {
           if (bestDropoffPoint) transporter.task = Tasks.transfer(bestDropoffPoint);
         }
       } else {
+        if (this.ruinOrders.some((order) => order.assignRuinTrip(transporter))) return;
         let parkingSpot = transporter.pos;
         if (this.colony.storage) {
           parkingSpot = this.colony.storage.pos;
@@ -290,6 +305,18 @@ export class TransportOverlord extends Overlord {
 
   /* Handles small transporters, which don't do well with the logisticsNetwork's stable matching system */
   private handleSmolTransporter(smolTransporter: Zerg) {
+    const orderName = smolTransporter.memory.ruinHaul;
+    if (orderName) {
+      const order = this.ruinOrders.find((directive) => directive.name === orderName);
+      if (
+        order &&
+        smolTransporter.pos.roomName === order.pos.roomName &&
+        !smolTransporter.store.getUsedCapacity() &&
+        order.assignRuinTrip(smolTransporter)
+      )
+        return;
+      delete smolTransporter.memory.ruinHaul;
+    }
     // Just perform a single-sided greedy selection of all requests
     const bestRequestViaGreedy =
       this.colony.logisticsNetwork.transporterPreferences(smolTransporter)[0];

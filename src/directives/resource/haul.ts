@@ -1,10 +1,16 @@
 import { isPositionVisible, roomPositionLookForStructure } from "../../game/RoomPosition";
+import { getRoomRuins } from "../../game/Room";
+import { getStoreContents } from "../../game/Structures";
+import { Tasks } from "../../tasks/Tasks";
+import type { Zerg } from "../../zerg/Zerg";
 import { HaulingOverlord } from "../../overlords/situational/hauler";
 import { profile } from "../../profiler/decorator";
 import { Directive } from "../Directive";
 import { groupBy, sum, sumBy } from "es-toolkit";
 
 interface DirectiveHaulMemory extends FlagMemory {
+  /** Minimum size of the shared colony transport pool while these ruins have cargo. */
+  roomRuinHaulers?: number;
   totalResources?: number;
   hasDrops?: boolean;
   // store: { [resource: string]: number };
@@ -40,6 +46,44 @@ export class DirectiveHaul extends Directive {
 
   get targetedBy(): string[] {
     return Overmind.cache.targets[this.ref];
+  }
+
+  assignRuinTrip(truck: Zerg): boolean {
+    const destination = [this.colony.storage, this.colony.terminal].find(
+      (structure) => structure && structure.store.getFreeCapacity() > 0,
+    );
+    if (!destination || this.overlords.haul.isSuspended || !this.totalResources) return false;
+    const room = Game.rooms[this.pos.roomName];
+    if (!room) {
+      truck.memory.ruinHaul = this.name;
+      truck.task = Tasks.goToRoom(this.pos.roomName);
+      return true;
+    }
+
+    const ruins = getRoomRuins(room);
+    let target = ruins.find((ruin) => ruin.store.energy > 0);
+    let resource: ResourceConstant = RESOURCE_ENERGY;
+    for (const ruin of ruins) {
+      const mineral = getStoreContents(ruin.store).find(
+        ([type, amount]) => type !== RESOURCE_ENERGY && amount > 0,
+      );
+      if (mineral) {
+        target = ruin;
+        resource = mineral[0];
+        break;
+      }
+    }
+    if (!target) return false;
+    if (
+      resource === RESOURCE_ENERGY &&
+      this.colony.overlords.logistics.transporters.some(
+        (unit) => unit.memory.ruinHaul === this.name && unit.hasMineralsInCarry,
+      )
+    )
+      return false;
+    truck.memory.ruinHaul = this.name;
+    truck.task = Tasks.transferAll(destination).fork(Tasks.withdraw(target, resource));
+    return true;
   }
 
   get drops(): { [resourceType: string]: Resource[] } {
@@ -106,6 +150,16 @@ export class DirectiveHaul extends Directive {
    * Total amount of resources remaining to be transported; cached into memory in case room loses visibility
    */
   get totalResources(): number {
+    if (this.memory.roomRuinHaulers) {
+      const room = Game.rooms[this.pos.roomName];
+      if (room) {
+        this.memory.totalResources = getRoomRuins(room).reduce(
+          (total, ruin) => total + sum(Object.values(ruin.store)),
+          0,
+        );
+      }
+      return this.memory.totalResources ?? 1000;
+    }
     if (isPositionVisible(this.pos) && this.store) {
       this.memory.totalResources = sum(Object.values(this.store)); // update total amount remaining
     } else {

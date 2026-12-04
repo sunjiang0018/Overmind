@@ -34,6 +34,19 @@ export class HaulingOverlord extends Overlord {
   }
 
   init() {
+    if (this.directive.memory.roomRuinHaulers) {
+      // Adopt trucks from an existing per-site order, including a truck still spawning.
+      for (const truck of [...this.haulers]) {
+        truck.overlord = this.colony.overlords.logistics;
+        truck.memory.ruinHaul = this.directive.name;
+        if (truck.store.getUsedCapacity() > 0 && this.colony.storage) {
+          truck.task = Tasks.transferAll(this.colony.storage);
+        } else {
+          truck.task = null;
+        }
+      }
+      return;
+    }
     if (
       !this.colony.storage ||
       sum(Object.values(this.colony.storage.store)) > Energetics.settings.storage.total.cap
