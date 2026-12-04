@@ -1,7 +1,7 @@
 import { isSource } from "../../declarations/typeGuards";
 import { profile } from "../../profiler/decorator";
 import { Task } from "../Task";
-import { sum } from "../../utilities/native";
+import { sum } from "es-toolkit";
 
 export type harvestTargetType = Source | Mineral;
 export const harvestTaskName = "harvest";
@@ -13,7 +13,7 @@ export class TaskHarvest extends Task<harvestTargetType> {
   }
 
   isValidTask() {
-    return sum(this.creep.store) < this.creep.store.getCapacity();
+    return sum(Object.values(this.creep.store)) < this.creep.store.getCapacity();
   }
 
   isValidTarget() {

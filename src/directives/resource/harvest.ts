@@ -8,7 +8,7 @@ import { profile } from "../../profiler/decorator";
 import { Cartographer, ROOMTYPE_SOURCEKEEPER } from "../../utilities/Cartographer";
 import { ema, getCacheExpiration } from "../../utilities/utils";
 import { Directive } from "../Directive";
-import { defaultsDeep } from "../../utilities/native";
+import { defaultsDeep } from "es-toolkit/compat";
 
 // Because harvest directives are the most common, they have special shortened memory keys to minimize memory impact
 export const enum HARVEST_MEM {

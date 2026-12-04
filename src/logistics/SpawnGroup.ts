@@ -7,8 +7,9 @@ import { Hatchery, SpawnRequest } from "../hiveClusters/hatchery";
 import { Mem } from "../memory/Memory";
 import { Pathing } from "../movement/Pathing";
 import { profile } from "../profiler/decorator";
-import { getCacheExpiration, minBy, onPublicServer } from "../utilities/utils";
-import { sum, defaults, max, compactMap } from "../utilities/native";
+import { getCacheExpiration, onPublicServer } from "../utilities/utils";
+import { compact, sum } from "es-toolkit";
+import { defaults, max, minBy } from "es-toolkit/compat";
 
 interface SpawnGroupMemory {
   colonies: string[];
@@ -78,7 +79,8 @@ export class SpawnGroup {
     this.ref = initializer.ref + ":SG";
     this.stats = {
       avgDistance:
-        sum(this.memory.distances) / Object.keys(this.memory.distances ?? {}).length || 100,
+        sum(Object.values(this.memory.distances ?? {})) /
+          Object.keys(this.memory.distances ?? {}).length || 100,
     };
     this.requests = [];
     this.settings = defaults(settings, defaultSettings) as SpawnGroupSettings;
@@ -97,17 +99,16 @@ export class SpawnGroup {
     if (this.colonyNames.length == 0) {
       log.warning(`No colonies meet the requirements for SpawnGroup: ${this.ref}`);
     }
-    this.energyCapacityAvailable = max(
-      this.colonyNames,
-      (roomName) => Game.rooms[roomName].energyCapacityAvailable,
-    );
+    this.energyCapacityAvailable =
+      max(this.colonyNames.map((roomName) => Game.rooms[roomName].energyCapacityAvailable)) ??
+      -Infinity;
     this._colonies = undefined;
     Overmind.spawnGroups[this.ref] = this;
   }
 
   get colonies(): Colony[] {
     if (!this._colonies) {
-      this._colonies = compactMap(this.colonyNames, (roomName) => Overmind.colonies[roomName]);
+      this._colonies = compact(this.colonyNames.map((roomName) => Overmind.colonies[roomName]));
     }
     return this._colonies;
   }
@@ -128,7 +129,7 @@ export class SpawnGroup {
       (colony) =>
         Game.map.getRoomLinearDistance(colony.room.name, this.roomName) <= MAX_LINEAR_DISTANCE,
     );
-    const maxColonyLevel = max(coloniesInRange, (colony) => colony.level);
+    const maxColonyLevel = max(coloniesInRange.map((colony) => colony.level)) ?? -Infinity;
     coloniesInRange = coloniesInRange.filter(
       (colony) => maxColonyLevel - colony.level <= this.settings.maxLevelDifference,
     );
@@ -166,8 +167,8 @@ export class SpawnGroup {
    */
   init(): void {
     // Most initialization needs to be done at init phase because colonies are still being constructed earlier
-    const colonies = compactMap(this.colonyNames, (name) => Overmind.colonies[name]) as Colony[];
-    const hatcheries = compactMap(colonies, (colony) => colony.hatchery) as Hatchery[];
+    const colonies = compact(this.colonyNames.map((name) => Overmind.colonies[name])) as Colony[];
+    const hatcheries = compact(colonies.map((colony) => colony.hatchery)) as Hatchery[];
     const distanceTo = (hatchery: Hatchery) => this.memory.distances[hatchery.pos.roomName] + 25;
 
     // Enqueue each requests to the hatchery with least expected wait time, which is updated after each enqueue
@@ -175,10 +176,10 @@ export class SpawnGroup {
       // const maxCost = bodyCost(request.setup.generateBody(this.energyCapacityAvailable));
       // const okHatcheries = _.filter(hatcheries,
       // 							  hatchery => hatchery.room.energyCapacityAvailable >= maxCost);
-      const bestHatchery = minBy(
-        hatcheries,
-        (hatchery) => hatchery.getWaitTimeForPriority(request.priority) + distanceTo(hatchery),
-      );
+      const bestHatchery = minBy(hatcheries, (hatchery) => {
+        const score = hatchery.getWaitTimeForPriority(request.priority) + distanceTo(hatchery);
+        return score < Infinity ? score : undefined;
+      });
       if (bestHatchery) {
         bestHatchery.enqueue(request);
       } else {

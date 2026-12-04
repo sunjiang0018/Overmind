@@ -30,11 +30,11 @@ import {
   AttackStructureScores,
 } from "../priorities/priorities_structures";
 import { profile } from "../profiler/decorator";
-import { maxBy } from "../utilities/utils";
 import { Swarm } from "../zerg/Swarm";
 import { Zerg } from "../zerg/Zerg";
 import { MY_USERNAME } from "../~settings";
-import { defaults, sortBy, last, max } from "../utilities/native";
+import { defaults, max, maxBy, sortBy } from "es-toolkit/compat";
+import { last } from "es-toolkit";
 
 @profile
 export class CombatTargeting {
@@ -51,7 +51,7 @@ export class CombatTargeting {
     );
     return maxBy(nearbyHostiles, function (hostile) {
       if (hostile.hitsPredicted == undefined) hostile.hitsPredicted = hostile.hits;
-      if (roomPositionLookForStructure(hostile.pos, STRUCTURE_RAMPART)) return false;
+      if (roomPositionLookForStructure(hostile.pos, STRUCTURE_RAMPART)) return undefined;
       return hostile.hitsMax - hostile.hitsPredicted + CombatIntel.getHealPotential(hostile); // compute score
     });
   }
@@ -86,7 +86,7 @@ export class CombatTargeting {
   static findTarget(zerg: Zerg, targets = getRoomHostiles(zerg.room)): Creep | undefined {
     return maxBy(targets, function (hostile) {
       if (hostile.hitsPredicted == undefined) hostile.hitsPredicted = hostile.hits;
-      if (roomPositionLookForStructure(hostile.pos, STRUCTURE_RAMPART)) return false;
+      if (roomPositionLookForStructure(hostile.pos, STRUCTURE_RAMPART)) return undefined;
       return (
         hostile.hitsMax -
         hostile.hitsPredicted +
@@ -105,7 +105,7 @@ export class CombatTargeting {
   ): Creep | undefined {
     return maxBy(targets, function (hostile) {
       if (hostile.hitsPredicted == undefined) hostile.hitsPredicted = hostile.hits;
-      if (roomPositionLookForStructure(hostile.pos, STRUCTURE_RAMPART)) return false;
+      if (roomPositionLookForStructure(hostile.pos, STRUCTURE_RAMPART)) return undefined;
       return (
         hostile.hitsMax -
         hostile.hitsPredicted +
@@ -296,7 +296,7 @@ export class CombatTargeting {
       return { pos: s.pos, range: 0 };
     });
 
-    const maxWallHits = max(getRoomBarriers(room), (b) => b.hits) || 0;
+    const maxWallHits = (max(getRoomBarriers(room).map((b) => b.hits)) ?? -Infinity) || 0;
     // Compute path with wall position costs weighted by fraction of highest wall
     const ret = PathFinder.search(pos, approach, {
       maxRooms: 1,
@@ -393,7 +393,7 @@ export class CombatTargeting {
       return { pos: s.pos, range: 0 };
     });
 
-    const maxWallHits = max(getRoomBarriers(room), (b) => b.hits) || 0;
+    const maxWallHits = (max(getRoomBarriers(room).map((b) => b.hits)) ?? -Infinity) || 0;
     // Compute path with wall position costs weighted by fraction of highest wall
     const ret = PathFinder.search(swarm.anchor, approach, {
       maxRooms: 1,

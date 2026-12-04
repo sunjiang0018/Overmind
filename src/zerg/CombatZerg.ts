@@ -11,9 +11,9 @@ import { CombatMoveOptions, Movement } from "../movement/Movement";
 import { profile } from "../profiler/decorator";
 import { CombatTargeting } from "../targeting/CombatTargeting";
 import { GoalFinder } from "../targeting/GoalFinder";
-import { minBy, randomHex } from "../utilities/utils";
+import { randomHex } from "../utilities/utils";
 import { Zerg } from "./Zerg";
-import { groupBy, defaults, isObject } from "../utilities/native";
+import { defaults, isObject, minBy } from "es-toolkit/compat";
 
 interface CombatZergMemory extends CreepMemory {
   recovering: boolean;
@@ -89,18 +89,18 @@ export class CombatZerg extends Zerg {
       return this.memory.swarm;
     } else {
       // Find a swarm that isn't too old and that has space for the creep's role
-      const partnersBySwarm = groupBy(partners, (partner) => partner.memory.swarm);
-      for (const swarmRef in partnersBySwarm) {
-        if (swarmRef == undefined || swarmRef == "undefined") continue;
+      const partnersBySwarm = Object.groupBy(partners, (partner) => String(partner.memory.swarm));
+      for (const [swarmRef, swarm] of Object.entries(partnersBySwarm)) {
+        if (!swarm || swarmRef === "undefined") continue;
         if (
-          (partnersBySwarm[swarmRef] || []).every(
+          swarm.every(
             (c) =>
               Math.abs(
                 (this.ticksToLive || CREEP_LIFE_TIME) - (c.ticksToLive || CREEP_LIFE_TIME),
               ) <= tickDifference,
           )
         ) {
-          const swarmCreepsByRole = groupBy(partnersBySwarm[swarmRef], (c) => c.memory.role);
+          const swarmCreepsByRole = Object.groupBy(swarm, (c) => c.memory.role);
           if (
             (swarmCreepsByRole[this.memory.role] || []).length + 1 <=
             maxByRole[this.memory.role]

@@ -1,5 +1,5 @@
 import { log } from "../console/log";
-import { unique } from "../utilities/native";
+import { uniq } from "es-toolkit";
 
 export const PowerCreepNames: string[] = [
   "Zagara",
@@ -22,7 +22,7 @@ export const PowerCreepNames: string[] = [
   "Morik",
 ];
 
-if (PowerCreepNames.length != unique(PowerCreepNames).length) {
+if (PowerCreepNames.length != uniq(PowerCreepNames).length) {
   log.error(`PowerCreepNames not unique!`);
 }
 

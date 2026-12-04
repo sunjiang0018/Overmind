@@ -24,7 +24,8 @@ import { Pathing } from "../movement/Pathing";
 import { CombatOverlord } from "../overlords/CombatOverlord";
 import { ema, getCacheExpiration } from "../utilities/utils";
 import { CombatZerg } from "../zerg/CombatZerg";
-import { defaults, compact, range, randomInt, max, min, sum } from "../utilities/native";
+import { compact, randomInt, sumBy } from "es-toolkit";
+import { defaults, max, min, range } from "es-toolkit/compat";
 
 export interface Threat {
   directive: DefenseDirective;
@@ -300,16 +301,18 @@ export class CombatPlanner {
     const owner = getRoomOwner(room);
     const level = room.controller ? room.controller.level : 0;
     const towerDamageSamplePositions = range(20).map(
-      (_i) => new RoomPosition(randomInt(1, 48), randomInt(1, 48), room.name),
+      (_i) => new RoomPosition(randomInt(1, 49), randomInt(1, 49), room.name),
     );
-    const maxTowerDamage = max(towerDamageSamplePositions, (pos) =>
-      CombatIntel.towerDamageAtPos(pos, true),
-    );
+    const maxTowerDamage =
+      max(towerDamageSamplePositions.map((pos) => CombatIntel.towerDamageAtPos(pos, true))) ??
+      -Infinity;
     const minBarrierHits =
-      getRoomBarriers(room).length > 0 ? min(getRoomBarriers(room), (b) => b.hits) : 0;
+      getRoomBarriers(room).length > 0
+        ? (min(getRoomBarriers(room).map((b) => b.hits)) ?? Infinity)
+        : 0;
     const avgBarrierHits =
       getRoomBarriers(room).length > 0
-        ? sum(getRoomBarriers(room), (b) => b.hits) / getRoomBarriers(room).length
+        ? sumBy(getRoomBarriers(room), (b) => b.hits) / getRoomBarriers(room).length
         : 0;
 
     const numWalls = getRoomWalls(room).length;

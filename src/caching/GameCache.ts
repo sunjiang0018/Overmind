@@ -2,7 +2,6 @@ import { MEM } from "../memory/MemoryKeys";
 import { DirectiveOutpost } from "../directives/colony/outpost";
 import { DirectiveSKOutpost } from "../directives/colony/outpostSK";
 import { profile } from "../profiler/decorator";
-import { groupBy } from "../utilities/native";
 
 /**
  * GameCache does initial low-level preprocessing before each tick is run
@@ -10,7 +9,7 @@ import { groupBy } from "../utilities/native";
 @profile
 export class GameCache implements ICache {
   overlords: { [overlord: string]: { [roleName: string]: string[] } };
-  creepsByColony: { [colonyName: string]: Creep[] };
+  creepsByColony: { [colonyName: string]: Creep[] | undefined };
   targets: { [ref: string]: string[] };
   outpostFlags: Flag[];
 
@@ -24,9 +23,8 @@ export class GameCache implements ICache {
   }
 
   private cacheCreepsByColony() {
-    this.creepsByColony = groupBy(
-      Object.values(Game.creeps ?? {}),
-      (creep) => creep.memory[MEM.COLONY],
+    this.creepsByColony = Object.groupBy(Object.values(Game.creeps ?? {}), (creep) =>
+      String(creep.memory[MEM.COLONY]),
     );
   }
 
@@ -36,20 +34,15 @@ export class GameCache implements ICache {
   private cacheOverlords() {
     this.overlords = {};
     // keys: overlordRef, value: creepNames[]
-    const creepNamesByOverlord = groupBy(
-      Object.keys(Game.creeps ?? {}),
-      (name) => Game.creeps[name].memory[MEM.OVERLORD],
+    const creepNamesByOverlord = Object.groupBy(Object.keys(Game.creeps ?? {}), (name) =>
+      String(Game.creeps[name].memory[MEM.OVERLORD]),
     );
-    groupBy(
-      Object.keys(Game.powerCreeps ?? {}),
-      (name) => Game.powerCreeps[name].memory[MEM.OVERLORD],
-    );
-    for (const ref in creepNamesByOverlord) {
+    for (const [ref, names] of Object.entries(creepNamesByOverlord)) {
       // keys: roleName, value: creepNames[]
-      this.overlords[ref] = groupBy(
-        creepNamesByOverlord[ref],
+      this.overlords[ref] = Object.groupBy(
+        names!,
         (name) => (Game.creeps[name] || Game.powerCreeps[name]).memory.role,
-      );
+      ) as Record<string, string[]>;
     }
   }
 

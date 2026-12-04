@@ -9,7 +9,7 @@ import { Tasks } from "../../tasks/Tasks";
 import { packPos } from "../../utilities/packrat";
 import { Zerg } from "../../zerg/Zerg";
 import { Overlord } from "../Overlord";
-import { compact, uniqueBy, flatten } from "../../utilities/native";
+import { compact, flatten, uniqBy } from "es-toolkit";
 
 /**
  * Spawn roomPoisoner - upgrqde controller to lvl2, wall in controller then sources.
@@ -39,7 +39,7 @@ export class RoomPoisonerOverlord extends Overlord {
         this.room.controller,
         ...getRoomSources(this.room),
       ]) as RoomObject[];
-      const neighborTiles = uniqueBy(
+      const neighborTiles = uniqBy(
         flatten(thingsToBlock.map((obj) => getRoomPositionNeighbors(obj.pos))),
         (pos) => packPos(pos),
       );

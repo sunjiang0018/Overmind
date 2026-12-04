@@ -1,6 +1,7 @@
 import { profile } from "../profiler/decorator";
 import { getCacheExpiration } from "../utilities/utils";
-import { isObject, compactMap } from "../utilities/native";
+import { compact } from "es-toolkit";
+import { isObject } from "es-toolkit/compat";
 
 const CACHE_TIMEOUT = 50;
 const SHORT_CACHE_TIMEOUT = 10;
@@ -27,8 +28,8 @@ export class $ {
     } else {
       // Refresh structure list by ID if not already done on current tick
       if ((_cache.accessed[cacheKey] || 0) < Game.time) {
-        _cache.structures[cacheKey] = compactMap(_cache.structures[cacheKey] || [], (s) =>
-          Game.getObjectById(s.id),
+        _cache.structures[cacheKey] = compact(
+          (_cache.structures[cacheKey] || []).map((s) => Game.getObjectById(s.id)),
         ) as Structure[];
         _cache.accessed[cacheKey] = Game.time;
       }
@@ -135,8 +136,8 @@ export class $ {
       // Refresh structure list by ID if not already done on current tick
       if ((_cache.accessed[cacheKey] || 0) < Game.time) {
         if (Array.isArray(_cache.things[cacheKey])) {
-          _cache.things[cacheKey] = compactMap(_cache.things[cacheKey] as HasID[], (s) =>
-            Game.getObjectById(s.id),
+          _cache.things[cacheKey] = compact(
+            (_cache.things[cacheKey] as HasID[]).map((s) => Game.getObjectById(s.id)),
           ) as HasID[];
         } else {
           _cache.things[cacheKey] = Game.getObjectById(
@@ -156,7 +157,9 @@ export class $ {
     keys.forEach(function (key) {
       if (thing[key]) {
         if (Array.isArray(thing[key])) {
-          thing[key] = compactMap(thing[key] as HasID[], (s) => Game.getObjectById(s.id)) as T[K];
+          thing[key] = compact(
+            (thing[key] as HasID[]).map((s) => Game.getObjectById(s.id)),
+          ) as T[K];
         } else {
           thing[key] = Game.getObjectById((<HasID>thing[key]).id) as T[K];
         }
@@ -173,8 +176,8 @@ export class $ {
         for (const prop in thing[key]) {
           if (Array.isArray(thing[key][prop])) {
             // @ts-ignore
-            thing[key][prop] = compactMap(thing[key][prop] as HasID[], (s) =>
-              Game.getObjectById(s.id),
+            thing[key][prop] = compact(
+              (thing[key][prop] as HasID[]).map((s) => Game.getObjectById(s.id)),
             ) as HasID[];
           } else {
             // @ts-ignore

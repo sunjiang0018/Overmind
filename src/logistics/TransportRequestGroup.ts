@@ -4,7 +4,7 @@ import { roomPositionFindClosestByRangeThenPath } from "../game/RoomPosition";
 
 import { blankPriorityQueue, Priority } from "../priorities/priorities";
 import { profile } from "../profiler/decorator";
-import { defaults } from "../utilities/native";
+import { defaults } from "es-toolkit/compat";
 
 // export type TransportRequestTarget =
 // 	StructureContainer

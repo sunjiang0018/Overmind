@@ -4,7 +4,8 @@ import fs from "node:fs";
 import ts from "typescript";
 import type { TestScope } from "./helpers/types";
 import { constants } from "./helpers/constants";
-import * as native from "../src/utilities/native";
+import * as toolkit from "es-toolkit";
+import * as compat from "es-toolkit/compat";
 
 function load(file: string, deps: TestScope, scope: TestScope = {}) {
   const code = ts.transpileModule(fs.readFileSync(file, "utf8"), {
@@ -22,9 +23,11 @@ function load(file: string, deps: TestScope, scope: TestScope = {}) {
     (n: string) =>
       n.endsWith("profiler/decorator")
         ? { profile: <T>(x: T) => x }
-        : n.endsWith("utilities/native")
-          ? native
-          : deps[n] || {},
+        : n === "es-toolkit"
+          ? toolkit
+          : n === "es-toolkit/compat"
+            ? compat
+            : deps[n] || {},
   );
   return out;
 }
@@ -281,9 +284,6 @@ function support() {
       getRoomPlayerHostiles: r.roomDeps.getRoomPlayerHostiles,
     },
     "../../game/RoomStructures": { getRoomRamparts: () => [rampart] },
-    "../../utilities/utils": {
-      minBy: <T>(xs: T[], fn: (x: T) => number) => xs.slice().sort((a, b) => fn(a) - fn(b))[0],
-    },
     "../../intel/CombatIntel": { CombatIntel: { getRangedAttackDamage: () => 100 } },
   };
   const game: TestScope = { time: 100, rooms: {} };

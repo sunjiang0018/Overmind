@@ -24,9 +24,9 @@ import { Pathing } from "../movement/Pathing";
 import { Overlord } from "../overlords/Overlord";
 import { profile } from "../profiler/decorator";
 import { Cartographer, ROOMTYPE_SOURCEKEEPER } from "../utilities/Cartographer";
-import { minBy } from "../utilities/utils";
 import { NEW_OVERMIND_INTERVAL } from "../~settings";
-import { remove, defaults } from "../utilities/native";
+import { remove, sample } from "es-toolkit";
+import { defaults, minBy } from "es-toolkit/compat";
 
 export function getOverlord(creep: AnyZerg | AnyCreep): Overlord | null {
   if (creep.memory[MEM.OVERLORD]) {
@@ -503,7 +503,7 @@ export abstract class AnyZerg {
         const closestColony = minBy(nearbyColonies, (colony) => {
           const route = Pathing.findRoute(this.room.name, colony.room.name);
           if (route == ERR_NO_PATH) {
-            return false;
+            return undefined;
           } else {
             return route.length;
           }
@@ -573,6 +573,6 @@ export abstract class AnyZerg {
   }
 
   sayRandom(phrases: string[], pub?: boolean) {
-    return this.say(phrases[Math.floor(Math.random() * phrases.length)], pub);
+    return this.say(sample(phrases)!, pub);
   }
 }

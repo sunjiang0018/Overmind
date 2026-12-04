@@ -6,17 +6,18 @@ import {
 import { getCutTiles } from "../algorithms/minCut";
 import { Colony } from "../Colony";
 import { log } from "../console/log";
+import { isRampart } from "../declarations/typeGuards";
 import { Mem } from "../memory/Memory";
 import { profile } from "../profiler/decorator";
 import { packCoord, packCoordList, unpackCoordListAsPosList } from "../utilities/packrat";
-import { minMax } from "../utilities/utils";
 import { BUNKER_RADIUS, bunkerLayout, insideBunkerBounds } from "./layouts/bunker";
 import { colonyCriticalRamparts, isControllerRampartDeferred } from "../strategy/colonyDefense";
 import { getAllStructureCoordsFromLayout, RoomPlanner, translatePositions } from "./RoomPlanner";
-import { memoize, compact } from "../utilities/native";
+import { clamp, compact, memoize } from "es-toolkit";
 
 export interface BarrierPlannerMemory {
   barrierCoordsPacked: string;
+  wallCoordsPacked?: string;
 }
 
 const getDefaultBarrierPlannerMemory: () => BarrierPlannerMemory = () => ({
@@ -61,10 +62,10 @@ export class BarrierPlanner {
       let [x1, y1] = [Math.max(x - r - padding, 0), Math.max(y - r - padding, 0)];
       let [x2, y2] = [Math.min(x + r + padding, 49), Math.min(y + r + padding, 49)];
       // Make sure you don't leave open walls
-      x1 = minMax(x1, 3, 50 - 3);
-      x2 = minMax(x2, 3, 50 - 3);
-      y1 = minMax(y1, 3, 50 - 3);
-      y2 = minMax(y2, 3, 50 - 3);
+      x1 = clamp(x1, 3, 50 - 3);
+      x2 = clamp(x2, 3, 50 - 3);
+      y1 = clamp(y1, 3, 50 - 3);
+      y2 = clamp(y2, 3, 50 - 3);
       rectArray.push({ x1: x1, y1: y1, x2: x2, y2: y2 });
     }
     // Get Min cut
@@ -138,6 +139,8 @@ export class BarrierPlanner {
       colonyCriticalRamparts(this.colony).some((p) => p.isEqualTo(pos))
     )
       return true;
+    if (this.memory.wallCoordsPacked && this.memory.barrierCoordsPacked.includes(packCoord(pos)))
+      return true;
     // Once you are high level, only maintain ramparts at bunker or controller
     if (
       this.colony.layout == "bunker" &&
@@ -154,12 +157,36 @@ export class BarrierPlanner {
     return this._barrierLookup(pos);
   }
 
+  wallShouldBeHere(pos: RoomPosition): boolean {
+    if (pos.roomName !== this.colony.name || !this.memory.wallCoordsPacked) return false;
+    const coord = packCoord(pos);
+    return (
+      this.memory.wallCoordsPacked.includes(coord) &&
+      this.memory.barrierCoordsPacked.includes(coord)
+    );
+  }
+
+  private ownedRampartAt(pos: RoomPosition): StructureRampart | undefined {
+    const rampart = roomPositionLookForStructure(pos, STRUCTURE_RAMPART);
+    return rampart && isRampart(rampart) && rampart.my ? rampart : undefined;
+  }
+
+  fortificationTarget(barrier: StructureWall | StructureRampart, targetHits: number): number {
+    if (!this.barrierShouldBeHere(barrier.pos)) return 0;
+    if (!this.wallShouldBeHere(barrier.pos)) return targetHits;
+    if (barrier.structureType === STRUCTURE_WALL) {
+      // Retain the protection already invested in the rampart through the handoff.
+      return Math.max(targetHits, this.ownedRampartAt(barrier.pos)?.hits ?? 0);
+    }
+    const wall = roomPositionLookForStructure(barrier.pos, STRUCTURE_WALL);
+    return wall && wall.hits >= barrier.hits ? 0 : targetHits;
+  }
+
   /* Create construction sites for any buildings that need to be built */
-  private buildMissingRamparts(): void {
+  private buildMissingBarriers(): void {
     // Max buildings that can be placed each tick
     let count = RoomPlanner.settings.maxSitesPerColony - this.colony.constructionSites.length;
 
-    // Build missing ramparts
     const barrierPositions = unpackCoordListAsPosList(
       this.memory.barrierCoordsPacked,
       this.colony.room.name,
@@ -177,15 +204,21 @@ export class BarrierPlanner {
     }
 
     for (const pos of barrierPositions) {
-      if (
-        count > 0 &&
-        RoomPlanner.canBuild(STRUCTURE_RAMPART, pos) &&
-        this.barrierShouldBeHere(pos)
-      ) {
-        const ret = pos.createConstructionSite(STRUCTURE_RAMPART);
+      if (!this.barrierShouldBeHere(pos)) continue;
+      const structureType = this.wallShouldBeHere(pos) ? STRUCTURE_WALL : STRUCTURE_RAMPART;
+      if (structureType === STRUCTURE_WALL) {
+        const wall = roomPositionLookForStructure(pos, STRUCTURE_WALL);
+        if (wall) {
+          const rampart = this.ownedRampartAt(pos);
+          if (rampart && wall.hits >= rampart.hits) rampart.destroy();
+          continue;
+        }
+      }
+      if (count > 0 && RoomPlanner.canBuild(structureType, pos)) {
+        const ret = pos.createConstructionSite(structureType);
         if (ret != OK) {
           log.warning(
-            `${this.colony.name}: couldn't create rampart site at ${getRoomPositionPrint(pos)}. Result: ${ret}`,
+            `${this.colony.name}: couldn't create ${structureType} site at ${getRoomPositionPrint(pos)}. Result: ${ret}`,
           );
         } else {
           count--;
@@ -245,7 +278,7 @@ export class BarrierPlanner {
         this.colony.level >= BarrierPlanner.settings.buildBarriersAtRCL &&
         this.roomPlanner.shouldRecheck(2)
       ) {
-        this.buildMissingRamparts();
+        this.buildMissingBarriers();
         if (this.colony.layout == "bunker" && this.colony.level >= 7) {
           this.buildMissingBunkerRamparts();
         }

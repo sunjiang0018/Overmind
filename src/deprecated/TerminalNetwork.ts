@@ -11,8 +11,9 @@ import {Mem} from '../memory/Memory';
 import {profile} from '../profiler/decorator';
 import {RESOURCE_IMPORTANCE} from '../resources/map_resources';
 import {alignedNewline, bullet, rightArrow} from '../utilities/stringConstants';
-import {cyclicListPermutation, maxBy, mergeSum, minBy, minMax} from '../utilities/utils';
-import {clone, sum, remove, sortBy, max, min} from '../utilities/native';
+import { cyclicListPermutation, mergeSum } from '../utilities/utils';
+import { clamp, clone, remove, sum, sumBy } from "es-toolkit";
+import { max, maxBy, min, minBy, sortBy } from "es-toolkit/compat";
 
 interface TerminalNetworkMemory {
 	equalizeIndex: number;
@@ -121,7 +122,7 @@ export class TerminalNetwork /*implements ITerminalNetwork*/ {
 		this.exceptionTerminals = {}; 		// populated in init()
 		this.assets = {}; 					// populated in init()
 		this.notifications = [];
-		this.averageFullness = sum(this.terminals, t => sum(t.store) / t.store.getCapacity()) / this.terminals.length;
+		this.averageFullness = sumBy(this.terminals, t => sum(Object.values(t.store)) / t.store.getCapacity()) / this.terminals.length;
 	}
 
 	refresh(): void {
@@ -135,7 +136,7 @@ export class TerminalNetwork /*implements ITerminalNetwork*/ {
 		this.exceptionTerminals = {}; 		// populated in init()
 		this.assets = {}; 					// populated in init()
 		this.notifications = [];
-		this.averageFullness = sum(this.terminals, t => sum(t.store) / t.store.getCapacity()) / this.terminals.length;
+		this.averageFullness = sumBy(this.terminals, t => sum(Object.values(t.store)) / t.store.getCapacity()) / this.terminals.length;
 	}
 
 	/* Summarizes the total of all resources currently in a colony store structure */
@@ -178,10 +179,10 @@ export class TerminalNetwork /*implements ITerminalNetwork*/ {
 	private remainingRoomCapacity(room: Room): number {
 		let remainingCapacity = 0;
 		if (room.storage) {
-			remainingCapacity += room.storage.store.getCapacity() - sum(room.storage.store);
+			remainingCapacity += room.storage.store.getCapacity() - sum(Object.values(room.storage.store));
 		}
 		if (room.terminal) {
-			remainingCapacity += room.terminal.store.getCapacity() - sum(room.terminal.store);
+			remainingCapacity += room.terminal.store.getCapacity() - sum(Object.values(room.terminal.store));
 		}
 		return remainingCapacity;
 	}
@@ -366,7 +367,7 @@ export class TerminalNetwork /*implements ITerminalNetwork*/ {
 			sendAmount = Math.floor(Math.max(sendAmount, 0));
 			const sendCost = Game.market.calcTransactionCost(sendAmount, sender.room.name, receiver.room.name);
 			sendAmount = Math.min(sendAmount, (sender.store[resourceType] || 0) - sendCost - 10,
-								  (receiver.store.getCapacity() - sum(receiver.store)));
+								  (receiver.store.getCapacity() - sum(Object.values(receiver.store))));
 
 			if (sendAmount < TERMINAL_MIN_SEND) {
 				if (verbose) log.debug(`    Size too small`);
@@ -399,7 +400,7 @@ export class TerminalNetwork /*implements ITerminalNetwork*/ {
 			const amounts = this.terminals.map(terminal => colonyOf(terminal).assets[resource] || 0);
 			const tolerance = TerminalNetwork.settings.equalize.tolerance[resource]
 							  || TerminalNetwork.settings.equalize.tolerance.default;
-			return max(amounts) - min(amounts) > tolerance;
+			return (max(amounts) ?? -Infinity) - (min(amounts) ?? Infinity) > tolerance;
 		});
 		// Set next equalize resource index
 		this.memory.equalizeIndex = equalizeResources.findIndex(resource => resource == nextResourceType);
@@ -430,7 +431,7 @@ export class TerminalNetwork /*implements ITerminalNetwork*/ {
 					// Request needed resources from most plentiful colony
 					const sender = maxBy(this.readyTerminals, t => t.store[resource] || 0);
 					if (sender) {
-						const receiveAmount = minMax(targetAmount - amount, TERMINAL_MIN_SEND, maxSendSize);
+						const receiveAmount = clamp(targetAmount - amount, TERMINAL_MIN_SEND, maxSendSize);
 						if ((sender.store[resource] || 0) > TERMINAL_MIN_SEND) {
 							this.transfer(sender, terminal, resource, receiveAmount, 'exception state in');
 							remove(this.readyTerminals, t => getRoomObjectRef(t) == getRoomObjectRef(sender!));
@@ -441,16 +442,16 @@ export class TerminalNetwork /*implements ITerminalNetwork*/ {
 			// Terminal output state - push resources away from this colony
 			if (state.type == 'out' || state.type == 'in/out') {
 				if (terminal.cooldown == 0 && amount > targetAmount + tolerance) {
-					const receiver = minBy(this.terminals, t => sum(t.store));
+					const receiver = minBy(this.terminals, t => sum(Object.values(t.store)));
 					if (receiver) {
 						let sendAmount: number;
 						if (resource == RESOURCE_ENERGY) {
 							const cost = Game.market.calcTransactionCost(amount, terminal.room.name, receiver.room.name);
-							sendAmount = minMax(amount - targetAmount - cost, TERMINAL_MIN_SEND, maxSendSize);
+							sendAmount = clamp(amount - targetAmount - cost, TERMINAL_MIN_SEND, maxSendSize);
 						} else {
-							sendAmount = minMax(amount - targetAmount, TERMINAL_MIN_SEND, maxSendSize);
+							sendAmount = clamp(amount - targetAmount, TERMINAL_MIN_SEND, maxSendSize);
 						}
-						if (receiver.store.getCapacity() - sum(receiver.store) > sendAmount) {
+						if (receiver.store.getCapacity() - sum(Object.values(receiver.store)) > sendAmount) {
 							this.transfer(terminal, receiver, resource, sendAmount, 'exception state out');
 							return;
 						}
@@ -513,7 +514,7 @@ export class TerminalNetwork /*implements ITerminalNetwork*/ {
 			}
 			// Order more energy if needed
 			if (Game.market.credits > TraderJoe.settings.market.credits.canBuyEnergyAbove) {
-				const averageEnergy = sum(this.terminals, terminal => colonyOf(terminal).assets[RESOURCE_ENERGY] || 0)
+				const averageEnergy = sumBy(this.terminals, terminal => colonyOf(terminal).assets[RESOURCE_ENERGY] || 0)
 									  / this.terminals.length;
 				if (averageEnergy < TerminalNetwork.settings.buyEnergyThreshold) {
 					const poorestTerminal = minBy(this.terminals,

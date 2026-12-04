@@ -6,7 +6,7 @@ import { TemplateOverlord } from "../../overlords/~template/templateOverlord";
 import { profile } from "../../profiler/decorator";
 import { Directive } from "../Directive";
 import { NotifierPriority } from "../Notifier";
-import { defaultsDeep } from "../../utilities/native";
+import { defaultsDeep } from "es-toolkit/compat";
 
 // Memory should have an interface extending flag memory and should not be exported
 interface DirectiveTemplateMemory extends FlagMemory {

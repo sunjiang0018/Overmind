@@ -1,6 +1,6 @@
 /* Generate stable matching between string-indexed bipartite groups with possibly unequal numbers using Gale-Shapley */
 import { profile } from "../profiler/decorator";
-import { zipObject, remove, findKey } from "../utilities/native";
+import { findKey, remove, zipObject } from "es-toolkit";
 
 @profile
 export class Matcher {

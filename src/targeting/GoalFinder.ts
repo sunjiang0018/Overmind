@@ -12,10 +12,10 @@ import { isCombatZerg } from "../declarations/typeGuards";
 import { CombatIntel } from "../intel/CombatIntel";
 import { RoomIntel } from "../intel/RoomIntel";
 import { profile } from "../profiler/decorator";
-import { maxBy, minBy } from "../utilities/utils";
 import { CombatZerg } from "../zerg/CombatZerg";
 import { Swarm } from "../zerg/Swarm";
-import { sum, min } from "../utilities/native";
+import { sumBy } from "es-toolkit";
+import { maxBy, min, minBy } from "es-toolkit/compat";
 
 interface SkirmishAnalysis {
   attack: number;
@@ -50,7 +50,7 @@ export class GoalFinder {
 
     const preferCloseCombat = myAttack > 0;
     const myRating = CombatIntel.rating(zerg);
-    const nearbyRating = sum(zerg.pos.findInRange(getRoomCreeps(room), 6), (c) =>
+    const nearbyRating = sumBy(zerg.pos.findInRange(getRoomCreeps(room), 6), (c) =>
       CombatIntel.rating(c),
     );
     const braveMode = zerg.hits * (nearbyRating / myRating) * 0.5 > zerg.hitsMax;
@@ -141,16 +141,16 @@ export class GoalFinder {
       (room) => getRoomHostiles(room).length + getRoomHostileStructures(room).length,
     ) as Room;
 
-    const myAttack = sum(swarm.creeps, (creep) => CombatIntel.getAttackDamage(creep));
-    const myRangedAttack = sum(swarm.creeps, (creep) => CombatIntel.getRangedAttackDamage(creep));
-    const myHealing = sum(swarm.creeps, (creep) => CombatIntel.getHealAmount(creep));
+    const myAttack = sumBy(swarm.creeps, (creep) => CombatIntel.getAttackDamage(creep));
+    const myRangedAttack = sumBy(swarm.creeps, (creep) => CombatIntel.getRangedAttackDamage(creep));
+    const myHealing = sumBy(swarm.creeps, (creep) => CombatIntel.getHealAmount(creep));
     const myDamageMultiplier = CombatIntel.minimumDamageMultiplierForGroup(
       swarm.creeps.map((c) => c.creep),
     );
 
     const preferCloseCombat = myAttack > myRangedAttack;
 
-    sum(swarm.creeps, (creep) => CombatIntel.rating(creep));
+    sumBy(swarm.creeps, (creep) => CombatIntel.rating(creep));
 
     const hostileSwarms = Swarm.findEnemySwarms(room, { pos: swarm.anchor });
 
@@ -158,22 +158,22 @@ export class GoalFinder {
     for (const i in hostileSwarms) {
       const hostiles = hostileSwarms[i].creeps as Creep[];
 
-      const attack = sum(hostiles, (creep) => CombatIntel.getAttackDamage(creep));
-      const rangedAttack = sum(hostiles, (creep) => CombatIntel.getRangedAttackDamage(creep));
-      const healing = sum(hostiles, (creep) => CombatIntel.getHealAmount(creep));
+      const attack = sumBy(hostiles, (creep) => CombatIntel.getAttackDamage(creep));
+      const rangedAttack = sumBy(hostiles, (creep) => CombatIntel.getRangedAttackDamage(creep));
+      const healing = sumBy(hostiles, (creep) => CombatIntel.getHealAmount(creep));
       const damageMultiplier = CombatIntel.minimumDamageMultiplierForGroup(hostiles);
 
       const canPopShield =
         (attack + rangedAttack + CombatIntel.towerDamageAtPos(swarm.anchor)) * myDamageMultiplier >
-        min(swarm.creeps, (creep) => 100 * creep.getActiveBodyparts(TOUGH));
+        (min(swarm.creeps.map((creep) => 100 * creep.getActiveBodyparts(TOUGH))) ?? Infinity);
 
       const isRetreating =
-        sum(hostiles, (creep) => +CombatIntel.isRetreating(creep, swarm.anchor)) /
+        sumBy(hostiles, (creep) => +CombatIntel.isRetreating(creep, swarm.anchor)) /
           hostiles.length >=
         0.5;
 
       const isApproaching =
-        sum(hostiles, (creep) => +CombatIntel.isApproaching(creep, swarm.anchor)) /
+        sumBy(hostiles, (creep) => +CombatIntel.isApproaching(creep, swarm.anchor)) /
           hostiles.length >=
         0.5;
 
@@ -286,7 +286,7 @@ export class GoalFinder {
     if (!target) {
       target = minBy(getRoomCreeps(healer.room), (creep) => {
         const range = healer.pos.getRangeTo(creep);
-        return range > 0 ? CombatIntel.maxFriendlyHealingTo(creep) / healAmount + range : false;
+        return range > 0 ? CombatIntel.maxFriendlyHealingTo(creep) / healAmount + range : undefined;
       });
     }
     if (target) {

@@ -8,7 +8,7 @@ import { profile } from "../../profiler/decorator";
 import { Tasks } from "../../tasks/Tasks";
 import { Zerg } from "../../zerg/Zerg";
 import { Overlord } from "../Overlord";
-import { sum, flatten } from "../../utilities/native";
+import { flatten, sum } from "es-toolkit";
 
 /**
  * Spawns special-purpose haulers for transporting resources to/from a specified target
@@ -50,7 +50,7 @@ export class PowerHaulingOverlord extends Overlord {
   init() {}
 
   private handleHauler(hauler: Zerg) {
-    if (sum(hauler.store) == 0) {
+    if (sum(Object.values(hauler.store)) == 0) {
       if (this.directive.memory.state >= 4) {
         // FIXME: Maybe ditch this and put it as a separate on-finishing method to reassign
         hauler.say("💀 RIP 💀", true);
@@ -105,12 +105,15 @@ export class PowerHaulingOverlord extends Overlord {
           if (amount == 0) continue;
           if (resourceType == RESOURCE_ENERGY) {
             // prefer to put energy in storage
-            if (this.colony.storage && sum(this.colony.storage.store) < STORAGE_CAPACITY) {
+            if (
+              this.colony.storage &&
+              sum(Object.values(this.colony.storage.store)) < STORAGE_CAPACITY
+            ) {
               hauler.task = Tasks.transfer(this.colony.storage, resourceType);
               return;
             } else if (
               this.colony.terminal &&
-              sum(this.colony.terminal.store) < TERMINAL_CAPACITY
+              sum(Object.values(this.colony.terminal.store)) < TERMINAL_CAPACITY
             ) {
               hauler.task = Tasks.transfer(this.colony.terminal, resourceType);
               return;
@@ -118,10 +121,16 @@ export class PowerHaulingOverlord extends Overlord {
           } else {
             // prefer to put minerals in terminal
             this.directive.memory.totalCollected += hauler.store.power || 0;
-            if (this.colony.terminal && sum(this.colony.terminal.store) < TERMINAL_CAPACITY) {
+            if (
+              this.colony.terminal &&
+              sum(Object.values(this.colony.terminal.store)) < TERMINAL_CAPACITY
+            ) {
               hauler.task = Tasks.transfer(this.colony.terminal, resourceType);
               return;
-            } else if (this.colony.storage && sum(this.colony.storage.store) < STORAGE_CAPACITY) {
+            } else if (
+              this.colony.storage &&
+              sum(Object.values(this.colony.storage.store)) < STORAGE_CAPACITY
+            ) {
               hauler.task = Tasks.transfer(this.colony.storage, resourceType);
               return;
             }

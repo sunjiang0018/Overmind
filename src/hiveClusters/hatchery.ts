@@ -29,7 +29,8 @@ import { Stats } from "../stats/stats";
 import { ema, hasMinerals } from "../utilities/utils";
 import { Zerg } from "../zerg/Zerg";
 import { HiveCluster } from "./_HiveCluster";
-import { difference, sum, sortBy, sortedIndex, remove, compact } from "../utilities/native";
+import { sortBy, sortedIndex } from "es-toolkit/compat";
+import { compact, difference, remove, sumBy } from "es-toolkit";
 
 const ERR_ROOM_ENERGY_CAPACITY_NOT_ENOUGH = -20;
 const ERR_SPECIFIED_SPAWN_BUSY = -21;
@@ -182,7 +183,7 @@ export class Hatchery extends HiveCluster {
 
       // Initialize wait time to what is currently spawning
       let waitTime =
-        sum(this.spawns, (spawn) => (spawn.spawning ? spawn.spawning.remainingTime : 0)) /
+        sumBy(this.spawns, (spawn) => (spawn.spawning ? spawn.spawning.remainingTime : 0)) /
         this.spawns.length;
 
       // Add in expected time for whatever else needs to be spawned, cumulative up to each priority

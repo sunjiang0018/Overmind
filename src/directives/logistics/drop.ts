@@ -2,7 +2,7 @@ import { isPositionVisible } from "../../game/RoomPosition";
 import { log } from "../../console/log";
 import { profile } from "../../profiler/decorator";
 import { Directive } from "../Directive";
-import { groupBy, sum } from "../../utilities/native";
+import { groupBy, sum, sumBy } from "es-toolkit";
 
 interface DirectiveDropMemory extends FlagMemory {
   amount: number;
@@ -53,7 +53,7 @@ export class DirectiveDrop extends Directive {
       const store: { [resourceType: string]: number } = { energy: 0 };
       // Merge with drops
       for (const resourceType of Object.keys(this.drops ?? {}) as ResourceConstant[]) {
-        const totalResourceAmount = sum(this.drops[resourceType], (drop) => drop.amount);
+        const totalResourceAmount = sumBy(this.drops[resourceType], (drop) => drop.amount);
         if (store[resourceType]) {
           store[resourceType]! += totalResourceAmount;
         } else {
@@ -79,7 +79,7 @@ export class DirectiveDrop extends Directive {
 
   init(): void {
     this.registerEnergyRequests();
-    this.alert(`Drop directive active - ${sum(this.store)}`);
+    this.alert(`Drop directive active - ${sum(Object.values(this.store))}`);
   }
 
   run(): void {

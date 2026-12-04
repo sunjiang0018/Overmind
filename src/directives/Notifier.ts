@@ -1,6 +1,6 @@
 import { log } from "../console/log";
 import { printRoomName } from "../utilities/utils";
-import { sortBy } from "../utilities/native";
+import { sortBy } from "es-toolkit/compat";
 
 export enum NotifierPriority {
   SystemUpdate = -1,

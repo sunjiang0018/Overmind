@@ -2,7 +2,8 @@ import { Colony } from "../Colony";
 import { profile } from "../profiler/decorator";
 import { BoostType, BoostTypeBodyparts } from "../resources/map_resources";
 import { BodyGeneratorReturn } from "./CombatCreepSetup";
-import { defaults, countBy, max, compactMap } from "../utilities/native";
+import { defaults, max } from "es-toolkit/compat";
+import { compact, countBy, identity } from "es-toolkit";
 
 export interface BodySetup {
   pattern: BodyPartConstant[]; // body pattern to be repeated
@@ -72,7 +73,7 @@ export class CreepSetup {
 
     // Otherwise recompute
     const body = this.generateBody(colony.room.energyCapacityAvailable);
-    const bodyCounts = countBy(body);
+    const bodyCounts = countBy(body, identity);
 
     const boosts: ResourceConstant[] = [];
 
@@ -176,11 +177,11 @@ export class CreepSetup {
     // 							  colony.incubator ? colony.incubator.room.energyCapacityAvailable : 0);
     let energyCapacity = colony.room.energyCapacityAvailable;
     if (colony.spawnGroup) {
-      const colonies = compactMap(
-        colony.spawnGroup.memory.colonies || [],
-        (name) => Overmind.colonies[name],
+      const colonies = compact(
+        (colony.spawnGroup.memory.colonies || []).map((name) => Overmind.colonies[name]),
       ) as Colony[];
-      energyCapacity = max(colonies, (colony) => colony.room.energyCapacityAvailable);
+      energyCapacity =
+        max(colonies.map((colony) => colony.room.energyCapacityAvailable)) ?? -Infinity;
     }
     const body = this.generateBody(energyCapacity);
     return body.filter((part: BodyPartConstant) => part == partType).length;

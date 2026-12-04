@@ -7,8 +7,9 @@ import {
   getStoredEnergy,
 } from "../game/Structures";
 import { Colony } from "../Colony";
-import { getCacheExpiration, maxBy, minBy } from "../utilities/utils";
-import { defaults, sum } from "../utilities/native";
+import { getCacheExpiration } from "../utilities/utils";
+import { sumBy } from "es-toolkit";
+import { defaults, maxBy, minBy } from "es-toolkit/compat";
 
 const structureScores: { [structureType: string]: number } = {
   [STRUCTURE_TERMINAL]: 30,
@@ -91,7 +92,7 @@ export class NukePlanner {
     const scanStructures = getRoomStructures(room).filter((s) => structureScores[s.structureType]);
 
     const structureScore = (structure: Structure) =>
-      sum(
+      sumBy(
         structure.pos.findInRange(scanStructures, 2),
         (s) => structureScores[s.structureType] || 0,
       );
@@ -130,7 +131,7 @@ export class NukePlanner {
       ) {
         return this.memory.targetRooms[roomName].operation!.priority;
       }
-      return false;
+      return undefined;
     });
 
     if (!targetRoomName) {

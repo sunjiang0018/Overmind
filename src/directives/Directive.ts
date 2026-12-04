@@ -7,10 +7,9 @@ import { log } from "../console/log";
 import { Pathing } from "../movement/Pathing";
 import { Overlord } from "../overlords/Overlord";
 import { profile } from "../profiler/decorator";
-import { randint } from "../utilities/random";
 import { equalXYR, randomHex, toColumns } from "../utilities/utils";
 import { NotifierPriority } from "./Notifier";
-import { mapValues, sum, remove, compactMap } from "../utilities/native";
+import { compact, mapValues, randomInt, remove, sumBy } from "es-toolkit";
 
 interface DirectiveCreationOptions {
   memory?: FlagMemory;
@@ -152,12 +151,12 @@ export abstract class Directive {
       const overlord = this.overlords[overlordName] as any;
       olInfo[tab + tab + "Creep usage:"] = JSON.stringify(overlord.creepUsageReport);
       olInfo[tab + tab + "Zerg:"] = String(
-        mapValues(overlord._zerg, (zergOfRole: { print: string }[]) =>
+        mapValues(overlord._zerg ?? {}, (zergOfRole: { print: string }[]) =>
           zergOfRole.map((zerg) => zerg.print),
         ),
       );
       olInfo[tab + tab + "CombatZerg:"] = String(
-        mapValues(overlord._combatZerg, (zergOfRole: { print: string }[]) =>
+        mapValues(overlord._combatZerg ?? {}, (zergOfRole: { print: string }[]) =>
           zergOfRole.map((zerg) => zerg.print),
         ),
       );
@@ -212,7 +211,7 @@ export abstract class Directive {
     if (!this.memory[MEM.DISTANCE] || Game.time >= this.memory[MEM.DISTANCE]![MEM.EXPIRATION]) {
       const ret = Pathing.findPath(this.colony.pos, this.pos, { maxOps: DIRECTIVE_PATH_TIMEOUT });
       const terrainCache: { [room: string]: RoomTerrain } = {};
-      const terrainWeighted = sum(ret.path, (pos) => {
+      const terrainWeighted = sumBy(ret.path, (pos) => {
         let terrain: RoomTerrain;
         if (!terrainCache[pos.roomName]) {
           terrainCache[pos.roomName] = Game.map.getRoomTerrain(pos.roomName);
@@ -223,7 +222,7 @@ export abstract class Directive {
       this.memory[MEM.DISTANCE] = {
         [MEM_DISTANCE.UNWEIGHTED]: ret.path.length,
         [MEM_DISTANCE.WEIGHTED]: terrainWeighted,
-        [MEM.EXPIRATION]: Game.time + 10000 + randint(0, 100),
+        [MEM.EXPIRATION]: Game.time + 10000 + randomInt(0, 101),
       };
       if (ret.incomplete) {
         this.memory[MEM.DISTANCE]!.incomplete = true;
@@ -487,7 +486,7 @@ export abstract class Directive {
    */
   static find(flags: Flag[]): Directive[] {
     flags = flags.filter((flag) => this.filter(flag));
-    return compactMap(flags, (flag) => Overmind.directives[flag.name]);
+    return compact(flags.map((flag) => Overmind.directives[flag.name]));
   }
 
   /**

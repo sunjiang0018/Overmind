@@ -35,10 +35,10 @@ export class UpgradingOverlord extends Overlord {
       // can't spawn upgraders at early levels
       return;
     }
-    if (
-      this.colony.assets.energy > UpgradeSite.settings.energyBuffer ||
-      this.upgradeSite.controller.ticksToDowngrade < 500
-    ) {
+    const canSpawn = this.colony.prioritizesController
+      ? this.upgradeSite.surplusEnergy >= this.room.energyCapacityAvailable
+      : this.colony.assets.energy > UpgradeSite.settings.energyBuffer;
+    if (canSpawn || this.upgradeSite.controller.ticksToDowngrade < 500) {
       let setup = Setups.upgraders.default;
       if (this.colony.level == 8) {
         setup = Setups.upgraders.rcl8;
@@ -54,6 +54,7 @@ export class UpgradingOverlord extends Overlord {
         this.wishlist(1, setup);
       } else {
         const upgradePowerEach = setup.getBodyPotential(WORK, this.colony);
+        if (!upgradePowerEach) return;
         const upgradersNeeded = Math.ceil(this.upgradeSite.upgradePowerNeeded / upgradePowerEach);
         this.wishlist(upgradersNeeded, setup);
       }
@@ -100,7 +101,19 @@ export class UpgradingOverlord extends Overlord {
       // Find somewhere else to recharge from
       else {
         // TODO: BUG HERE IF NO UPGRADE CONTAINER
-        if (this.upgradeSite.battery && getTargetedBy(this.upgradeSite.battery).length == 0) {
+        if (this.colony.prioritizesController && this.colony.storage) {
+          if (!this.upgradeSite.battery && !this.upgradeSite.link) {
+            const amount = Math.min(
+              upgrader.store.getFreeCapacity(),
+              this.upgradeSite.surplusEnergy,
+            );
+            if (amount > 0)
+              upgrader.task = Tasks.withdraw(this.colony.storage, RESOURCE_ENERGY, amount);
+          }
+        } else if (
+          this.upgradeSite.battery &&
+          getTargetedBy(this.upgradeSite.battery).length == 0
+        ) {
           upgrader.task = Tasks.recharge();
         }
       }

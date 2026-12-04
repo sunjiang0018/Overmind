@@ -1,3 +1,4 @@
+import { maxBy } from "es-toolkit/compat";
 import { RMEM, RMEM_MNRL } from "../memory/MemoryKeys";
 import { getRoomMineral } from "../game/RoomStructures";
 import { assimilationLocked } from "../assimilation/decorator";
@@ -9,10 +10,9 @@ import { Autonomy, getAutonomyLevel, Mem } from "../memory/Memory";
 import { Pathing } from "../movement/Pathing";
 import { profile } from "../profiler/decorator";
 import { Cartographer } from "../utilities/Cartographer";
-import { maxBy } from "../utilities/utils";
 import { MAX_OWNED_ROOMS, SHARD3_MAX_OWNED_ROOMS } from "../~settings";
 import { MIN_EXPANSION_DISTANCE } from "./ExpansionEvaluator";
-import { sum, compactMap } from "../utilities/native";
+import { compact, sum } from "es-toolkit";
 import { isRoomExpansionBlocked } from "./roomExpansionPolicy";
 
 const CHECK_EXPANSION_FREQUENCY = 1000;
@@ -77,8 +77,8 @@ export class ExpansionPlanner implements IExpansionPlanner {
         possibleColonizers.push(colony);
       }
     }
-    const possibleBestExpansions = compactMap(possibleColonizers, (col) =>
-      this.getBestExpansionRoomFor(col),
+    const possibleBestExpansions = compact(
+      possibleColonizers.map((col) => this.getBestExpansionRoomFor(col)),
     );
     log.debug(JSON.stringify(possibleBestExpansions));
     const bestExpansion = maxBy(possibleBestExpansions, (choice) => choice!.score);

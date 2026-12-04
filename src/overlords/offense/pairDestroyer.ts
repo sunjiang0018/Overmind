@@ -11,7 +11,7 @@ import { profile } from "../../profiler/decorator";
 import { CombatTargeting } from "../../targeting/CombatTargeting";
 import { CombatZerg } from "../../zerg/CombatZerg";
 import { Overlord } from "../Overlord";
-import { compactMap } from "../../utilities/native";
+import { compact } from "es-toolkit";
 
 /**
  *  Destroyer overlord - spawns attacker/healer pairs for combat within a hostile room
@@ -40,8 +40,8 @@ export class PairDestroyerOverlord extends Overlord {
       const targetingDirectives = DirectiveTargetSiege.find(
         getRoomFlags(this.room),
       ) as DirectiveTargetSiege[];
-      const targetedStructures = compactMap(targetingDirectives, (directive) =>
-        directive.getTarget(),
+      const targetedStructures = compact(
+        targetingDirectives.map((directive) => directive.getTarget()),
       ) as Structure[];
       if (targetedStructures.length > 0) {
         return CombatTargeting.findClosestReachable(attacker.pos, targetedStructures);

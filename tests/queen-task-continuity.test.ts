@@ -6,7 +6,8 @@ import fs from "node:fs";
 import ts from "typescript";
 import { constants } from "./helpers/constants";
 
-import * as native from "../src/utilities/native";
+import * as toolkit from "es-toolkit";
+import * as compat from "es-toolkit/compat";
 
 function loadModule(file: string, deps: TestScope = {}) {
   const code = ts.transpileModule(fs.readFileSync(file, "utf8"), {
@@ -208,8 +209,12 @@ function bunkerSupplyPlan(
     "../Overlord": { Overlord: class {} },
     "./queenDelivery": queenDelivery,
     "../../profiler/decorator": { profile: <T>(x: T) => x },
-    "../../utilities/native": native,
-    "../../utilities/utils": loadModule("src/utilities/utils.ts", { "./native": native }),
+    "es-toolkit": toolkit,
+    "es-toolkit/compat": compat,
+    "../../utilities/utils": loadModule("src/utilities/utils.ts", {
+      "es-toolkit": toolkit,
+      "es-toolkit/compat": compat,
+    }),
     "../../movement/Pathing": { Pathing: { distance: (_from: number, to: number) => to } },
     "../../tasks/Tasks": {
       Tasks: {

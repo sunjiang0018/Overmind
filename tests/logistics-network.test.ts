@@ -6,7 +6,9 @@ import { test, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 import ts from "typescript";
 import { constants } from "./helpers/constants";
-import * as native from "../src/utilities/native";
+import * as toolkit from "es-toolkit";
+import { sortBy } from "es-toolkit/compat";
+const helpers = { ...toolkit, sortBy };
 const compile = (source: string) =>
   ts.transpileModule(source, {
     compilerOptions: {
@@ -32,9 +34,8 @@ function load(
 }
 test("transport predictions leave read-only live cargo unchanged for energy and mineral loads", () => {
   const scope: TestScope = {
-    ...native,
+    ...helpers,
     getRoomObjectRef: (o: { id: string }) => o.id,
-    minMax: (n: number, min: number, max: number) => Math.min(max, Math.max(min, n)),
     isResource: () => false,
     getStoreContents: (store: Record<string, number>) => Object.entries(store),
   };
@@ -68,7 +69,7 @@ test("a singleton logistics request can be assigned without a precomputed rate c
     `export class Network {${["transporterPreferences", "invalidateCache"]
       .map((name) => method("src/logistics/LogisticsNetwork.ts", "LogisticsNetwork", name))
       .join("\n")}}`,
-    native,
+    helpers,
   ).Network;
   const request = { id: "0" },
     transport = { name: "transport_1" };
@@ -114,7 +115,7 @@ function transporterHarness(
     ]),
   );
   const scope: TestScope = {
-    ...native,
+    ...helpers,
     ...constants,
     Tasks,
     TaskCollectMine: class {
@@ -396,7 +397,7 @@ test("remote dispatch sees a same-tick booking, partially loaded trucks and the 
       "transporterPreferences",
     ])}}`,
     {
-      ...native,
+      ...helpers,
       ...constants,
       chooseMineTrip,
       mineWaitBudget,

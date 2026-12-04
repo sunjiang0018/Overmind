@@ -1,7 +1,8 @@
 import { roomPositionLookForStructure } from "./RoomPosition";
 import { createTickCache } from "./cache";
 import { getBodyBoosts } from "../utilities/creepUtils";
-import { countBy, defaults } from "../utilities/native";
+import { countBy } from "es-toolkit";
+import { defaults } from "es-toolkit/compat";
 
 class CreepCache {
   boosts: ResourceConstant[] | undefined = undefined;
@@ -26,7 +27,9 @@ export function getCreepBoosts(creep: Creep): ResourceConstant[] {
 export function getCreepBoostCounts(creep: Creep): { [boostType: string]: number } {
   const cache = getCreepCache(creep);
   if (!cache.boostCounts) {
-    cache.boostCounts = countBy(creep.body as BodyPartDefinition[], (bodyPart) => bodyPart.boost);
+    cache.boostCounts = countBy(creep.body as BodyPartDefinition[], (bodyPart) =>
+      String(bodyPart.boost),
+    );
   }
   return cache.boostCounts;
 }

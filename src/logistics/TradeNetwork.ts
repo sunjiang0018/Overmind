@@ -8,9 +8,10 @@ import { Mem } from "../memory/Memory";
 import { profile } from "../profiler/decorator";
 import { Abathur } from "../resources/Abathur";
 import { alignedNewline, bullet, leftArrow, rightArrow } from "../utilities/stringConstants";
-import { maxBy, minBy, printRoomName } from "../utilities/utils";
+import { printRoomName } from "../utilities/utils";
 import { RESERVE_CREDITS } from "../~settings";
-import { groupBy, max, min, sortBy, last, sum, sample, defaults } from "../utilities/native";
+import { defaults, max, maxBy, min, minBy, sortBy } from "es-toolkit/compat";
+import { groupBy, last, shuffle, take, sumBy } from "es-toolkit";
 
 interface MarketCache {
   sell: { [resourceType: string]: { high: number; low: number } };
@@ -208,20 +209,20 @@ export class TraderJoe implements ITradeNetwork {
       allOrders.filter((o) => o.type == ORDER_SELL),
       (o) => o.resourceType,
     );
-    for (const resourceType in groupedBuyOrders) {
+    for (const [resourceType, orders] of Object.entries(groupedBuyOrders)) {
       // Store buy order with maximum price in cache
-      const prices = (groupedBuyOrders[resourceType] || []).map((o) => o.price);
-      const high = max(prices);
-      const low = min(prices);
+      const prices = orders.map((o) => o.price);
+      const high = max(prices) ?? -Infinity;
+      const low = min(prices) ?? Infinity;
       if (verbose) console.log(`${resourceType} BUY: high: ${high}  low: ${low}`);
       // this.memory.cache.buy[resourceType] = minBy(groupedBuyOrders[resourceType], (o:Order) => -1 * o.price);
       this.memory.cache.buy[resourceType] = { high: high, low: low };
     }
-    for (const resourceType in groupedSellOrders) {
+    for (const [resourceType, orders] of Object.entries(groupedSellOrders)) {
       // Store sell order with minimum price in cache
-      const prices = (groupedSellOrders[resourceType] || []).map((o) => o.price);
-      const high = max(prices);
-      const low = min(prices);
+      const prices = orders.map((o) => o.price);
+      const high = max(prices) ?? -Infinity;
+      const low = min(prices) ?? Infinity;
       if (verbose) console.log(`${resourceType} SELL: high: ${high}  low: ${low}`);
       // this.memory.cache.sell[resourceType] = minBy(groupedSellOrders[resourceType], (o:Order) => o.price);
       this.memory.cache.sell[resourceType] = { high: high, low: low };
@@ -237,21 +238,20 @@ export class TraderJoe implements ITradeNetwork {
     const history = Game.market.getHistory();
     const historyByResource = groupBy(history, (hist) => hist.resourceType);
     // Compute stats for each resource
-    for (const resource in historyByResource) {
-      const resourceHistory = sortBy(historyByResource[resource], (hist) => hist.date); // oldest to newest
+    for (const [resource, history] of Object.entries(historyByResource)) {
+      const resourceHistory = sortBy(history, (hist) => hist.date); // oldest to newest
 
       // Get average price and standard deviation for today
-      const avg = last(resourceHistory).avgPrice;
-      const std = last(resourceHistory).stddevPrice;
+      const { avgPrice: avg, stddevPrice: std } = last(resourceHistory)!;
 
       // Compute average price over last 14 days
       const avg14 =
-        sum(resourceHistory, (hist) => hist.avgPrice * hist.volume) /
-        sum(resourceHistory, (hist) => hist.volume); // this could be Infinity
+        sumBy(resourceHistory, (hist) => hist.avgPrice * hist.volume) /
+        sumBy(resourceHistory, (hist) => hist.volume); // this could be Infinity
       // Compute average standard deviation over last 14 days using Bessel-corrected variance summation
       const std14 = Math.sqrt(
-        sum(resourceHistory, (h) => h.volume * (h.avgPrice - avg14) ** 2 + h.stddevPrice ** 2) /
-          sum(resourceHistory, (h) => h.volume),
+        sumBy(resourceHistory, (h) => h.volume * (h.avgPrice - avg14) ** 2 + h.stddevPrice ** 2) /
+          sumBy(resourceHistory, (h) => h.volume),
       ); // this could be Infinity
       this.memory.cache.history[resource] = {
         avg,
@@ -275,7 +275,7 @@ export class TraderJoe implements ITradeNetwork {
     const sellOrders = energyOrders[ORDER_SELL];
     const buyOrders = energyOrders[ORDER_BUY];
 
-    for (const colony of sample(getAllColonies(), 5)) {
+    for (const colony of take(shuffle(getAllColonies()), 5)) {
       const room = colony.room.name;
       maxBy(buyOrders, (order) => order.price - this.marginalTransactionPrice(order, room));
       minBy(sellOrders, (order) => order.price + this.marginalTransactionPrice(order, room));
@@ -369,6 +369,15 @@ export class TraderJoe implements ITradeNetwork {
     }
   }
 
+  private adjustedOrderPrice(
+    order: Order,
+    roomName: string,
+    costDirection: 1 | -1,
+  ): number | undefined {
+    const price = order.price + costDirection * this.marginalTransactionPrice(order, roomName);
+    return price !== costDirection * Infinity ? price : undefined;
+  }
+
   /**
    * Computes the **approximate** cost to obtain the base resources needed to synthesize a compound.
    * Could be more optimized to include stuff like energy transfer cost, etc.
@@ -378,7 +387,7 @@ export class TraderJoe implements ITradeNetwork {
     const ingredients = Abathur.enumerateReactionBaseIngredients(resource);
     if (ingredients.length > 0) {
       // a synthesizeable compound
-      return sum(ingredients, (res) =>
+      return sumBy(ingredients, (res) =>
         this.memory.cache.history[res]
           ? this.memory.cache.history[res].avg14 || Infinity
           : Infinity,
@@ -420,14 +429,10 @@ export class TraderJoe implements ITradeNetwork {
 
     // Find most competitive orders, ignoring small orders and orders which are mine
     const highestBuyOrder = maxBy(allBuyOrders, (o) =>
-      o.amount < 100 || this.isOrderMine(o)
-        ? false
-        : o.price - this.marginalTransactionPrice(o, room),
+      o.amount < 100 || this.isOrderMine(o) ? undefined : this.adjustedOrderPrice(o, room, -1),
     );
     const lowestSellOrder = minBy(allSellOrders, (o) =>
-      o.amount < 100 || this.isOrderMine(o)
-        ? false
-        : o.price + this.marginalTransactionPrice(o, room),
+      o.amount < 100 || this.isOrderMine(o) ? undefined : this.adjustedOrderPrice(o, room, 1),
     );
     if (!highestBuyOrder || !lowestSellOrder) {
       log.error(`No buy orders or no sell orders for ${resource}!`);
@@ -628,6 +633,13 @@ export class TraderJoe implements ITradeNetwork {
   private cleanOrders() {
     const ordersToClean = Object.values(Game.market.orders ?? {}).filter((order) => {
       if (
+        order.roomName &&
+        Overmind.colonies[order.roomName]?.prioritizesController &&
+        order.resourceType === RESOURCE_ENERGY &&
+        order.type === ORDER_SELL
+      )
+        return true;
+      if (
         order.type == ORDER_BUY &&
         order.roomName &&
         (RESOURCES_ALL as string[]).includes(order.resourceType)
@@ -714,13 +726,10 @@ export class TraderJoe implements ITradeNetwork {
       .filter((order) => order.amount >= minAmount);
 
     // Find the cheapest order, minimizing by (buying price + marginal cost of transaction)
-    const order = minBy(
-      validOrders,
-      (order) =>
-        order.price +
-        this.marginalTransactionPrice(order, terminal.room.name) -
-        order.amount / 1000000000,
-    ); // last bit prioritizes biggest orders
+    const order = minBy(validOrders, (order) => {
+      const price = this.adjustedOrderPrice(order, terminal.room.name, 1);
+      return price === undefined ? undefined : price - order.amount / 1000000000;
+    }); // last bit prioritizes biggest orders
 
     // If no valid order, notify a warning and return an error so it can be handled in .buy()
     if (!order) {
@@ -821,13 +830,10 @@ export class TraderJoe implements ITradeNetwork {
       .filter((order) => order.amount >= minAmount);
 
     // Find the best order, maximizing by (buying price - marginal loss from transaction)
-    const order = maxBy(
-      validOrders,
-      (order) =>
-        order.price -
-        this.marginalTransactionPrice(order, terminal.room.name) +
-        order.amount / 1000000000,
-    ); // last bit prioritizes biggest orders
+    const order = maxBy(validOrders, (order) => {
+      const price = this.adjustedOrderPrice(order, terminal.room.name, -1);
+      return price === undefined ? undefined : price + order.amount / 1000000000;
+    }); // last bit prioritizes biggest orders
 
     // If no order found, notify a warning and return an error so it can be handled in .sell()
     if (!order) {

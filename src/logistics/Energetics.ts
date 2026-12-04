@@ -1,5 +1,5 @@
 import { Colony, ColonyStage } from "../Colony";
-import { sum } from "../utilities/native";
+import { sum } from "es-toolkit";
 
 /**
  * Energetics manager; makes high-level decisions based on energy amounts
@@ -33,9 +33,9 @@ export class Energetics {
   static lowPowerMode(colony: Colony): boolean {
     if (colony.stage == ColonyStage.Adult) {
       if (
-        sum(colony.storage!.store) > this.settings.storage.total.cap &&
+        sum(Object.values(colony.storage!.store)) > this.settings.storage.total.cap &&
         colony.terminal &&
-        sum(colony.terminal.store) > this.settings.terminal.total.cap
+        sum(Object.values(colony.terminal.store)) > this.settings.terminal.total.cap
       ) {
         return true;
       }

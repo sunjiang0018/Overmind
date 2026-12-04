@@ -1,4 +1,4 @@
-import { mapValues, without, zipObject, invert } from "../utilities/native";
+import { invert, mapValues, without, zipObject } from "es-toolkit";
 
 export const RESOURCES_ALL_EXCEPT_ENERGY = without(
   RESOURCES_ALL,

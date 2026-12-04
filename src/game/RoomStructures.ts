@@ -1,5 +1,5 @@
 import { getCacheExpiration, onPublicServer } from "../utilities/utils";
-import { compact } from "../utilities/native";
+import { compact } from "es-toolkit";
 import { createTickCache } from "./cache";
 import { getRoomDroppedEnergy, getRoomRuins, getRoomStructures, getRoomTombstones } from "./Room";
 import { isStructureWalkable } from "./Structures";

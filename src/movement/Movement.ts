@@ -19,21 +19,13 @@ import { MatrixLib, MatrixOptions } from "../matrix/MatrixLib";
 import { profile } from "../profiler/decorator";
 import { insideBunkerBounds } from "../roomPlanner/layouts/bunker";
 import { rightArrow } from "../utilities/stringConstants";
-import { minBy } from "../utilities/utils";
 import { AnyZerg, normalizeAnyZerg } from "../zerg/AnyZerg";
 import { Swarm } from "../zerg/Swarm";
 import { Zerg } from "../zerg/Zerg";
 import { getTerrainCosts, isExit, normalizePos, sameCoord } from "./helpers";
 import { Pathing, PathOptions } from "./Pathing";
-import {
-  defaultsDeep,
-  unique,
-  sortBy,
-  defaults,
-  last,
-  flatten,
-  compactMap,
-} from "../utilities/native";
+import { compact, flatten, last, uniq } from "es-toolkit";
+import { defaults, minBy, sortBy } from "es-toolkit/compat";
 
 export const CROSSING_PORTAL = 21;
 export const ERR_CANNOT_PUSH_CREEP = -30;
@@ -160,7 +152,7 @@ export class Movement {
     }
 
     // Set default options
-    defaultsDeep(opts, getDefaultMoveOptions());
+    defaults(opts, getDefaultMoveOptions());
     const pathOpts = opts.pathOpts as PathOptions; // modifications to pathOpts show up on opts.pathOpts
 
     // initialize data object
@@ -346,7 +338,7 @@ export class Movement {
       }
       moveData.path = Pathing.serializePath(creep.pos, ret.path);
 
-      const roomsVisited = unique(ret.path.map((pos) => pos.roomName));
+      const roomsVisited = uniq(ret.path.map((pos) => pos.roomName));
       if (!moveData.roomVisibility) {
         moveData.roomVisibility = {};
       }
@@ -605,9 +597,8 @@ export class Movement {
    */
   static vacatePos(pos: RoomPosition, suicide = false): boolean {
     // prevent creeps from moving onto pos
-    const nearbyCreeps = compactMap(
-      pos.findInRange(FIND_MY_CREEPS, 2),
-      (creep) => Overmind.zerg[creep.name],
+    const nearbyCreeps = compact(
+      pos.findInRange(FIND_MY_CREEPS, 2).map((creep) => Overmind.zerg[creep.name]),
     ) as Zerg[];
     nearbyCreeps.forEach((creep) => (creep.blockMovement = true));
     // recurively move creeps off of the position
@@ -777,7 +768,7 @@ export class Movement {
     const terrain = creep.room.getTerrain();
     const pos = minBy(getRoomPositionNeighbors(creep.pos), (pos) => {
       if (isPositionOnEdge(pos) || !roomPositionIsWalkable(pos)) {
-        return false;
+        return undefined;
       }
       let penalty = 0;
       if (avoidSwamp && terrain.get(pos.x, pos.y) == TERRAIN_MASK_SWAMP) {
@@ -1401,7 +1392,7 @@ export class Movement {
         if (ret.path.length == 0) {
           return NO_ACTION;
         }
-        moveData.destination = last(ret.path);
+        moveData.destination = last(ret.path)!;
         moveData.path = Pathing.serializePath(creep.pos, ret.path);
       }
 

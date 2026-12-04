@@ -12,7 +12,8 @@ import { initializeTask } from "../tasks/initializer";
 import { MIN_LIFETIME_FOR_BOOST } from "../tasks/instances/getBoosted";
 import { Task } from "../tasks/Task";
 import { AnyZerg } from "./AnyZerg";
-import { countBy, isEmpty, cloneDeep, pull, remove } from "../utilities/native";
+import { clone, countBy, pull, remove } from "es-toolkit";
+import { isEmpty } from "es-toolkit/compat";
 
 export function normalizeStandardZerg(creep: Zerg | Creep): Zerg | Creep {
   return Overmind.zerg[creep.name] || creep;
@@ -440,7 +441,7 @@ export class Zerg extends AnyZerg {
   // Boosting logic --------------------------------------------------------------------------------------------------
 
   get boostCounts(): { [boostType: string]: number } {
-    return countBy(this.body, (bodyPart) => bodyPart.boost);
+    return countBy(this.body, (bodyPart) => String(bodyPart.boost));
   }
 
   get bodypartCounts(): { [bodypart in BodyPartConstant]: number } {
@@ -470,7 +471,7 @@ export class Zerg extends AnyZerg {
         const boostCounts = this.boostCounts;
         const bodyCounts = this.bodypartCounts;
 
-        for (const boost of cloneDeep(this.memory.needBoosts)) {
+        for (const boost of clone(this.memory.needBoosts)) {
           const bodypartType = BOOST_PARTS[boost];
           if (!bodypartType) {
             log.error(`${boost} is not a valid boost!`);
@@ -480,7 +481,7 @@ export class Zerg extends AnyZerg {
           if (numBoostedParts < numParts) {
             neededBoosts[boost] = LAB_BOOST_MINERAL * (numParts - numBoostedParts);
           } else {
-            pull(this.memory.needBoosts, boost);
+            pull(this.memory.needBoosts, [boost]);
           }
         }
 

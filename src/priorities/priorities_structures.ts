@@ -1,4 +1,3 @@
-import { zipObject } from "../utilities/native";
 /**
  * Prioritized list of what order structures should be built in
  */
@@ -54,7 +53,7 @@ export const AttackStructurePriorities: BuildableStructureConstant[] = [
   STRUCTURE_WALL,
 ];
 
-export const AttackStructureScores = zipObject(
+export const AttackStructureScores = Object.fromEntries(
   AttackStructurePriorities.map((type) => [
     type,
     AttackStructurePriorities.length - AttackStructurePriorities.indexOf(type),

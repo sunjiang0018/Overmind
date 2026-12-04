@@ -5,10 +5,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
-import { installNative } from "./helpers/native-runtime";
+import { installToolkit } from "./helpers/toolkit-runtime";
 
 function evaluate(source: string, context: TestScope) {
-  installNative(context);
+  installToolkit(context);
   vm.runInNewContext(
     ts.transpileModule(source, {
       compilerOptions: {

@@ -1,6 +1,6 @@
 import { getRoomHostiles } from "../game/Room";
 import { NeuralZerg } from "../zerg/NeuralZerg";
-import { randomInt, sample } from "../utilities/native";
+import { randomInt, sample } from "es-toolkit";
 
 export class TrainingOpponents {
   /**
@@ -20,7 +20,7 @@ export class TrainingOpponents {
    * Stupid combat behavior. Moves in a random direction and attacks a random target in range if combat is allowed
    */
   static stupidCombat(zerg: NeuralZerg, allowAttack = false, allowHeal = false) {
-    const direction = randomInt(1, 8) as DirectionConstant;
+    const direction = randomInt(1, 9) as DirectionConstant;
     zerg.move(direction);
 
     if (allowAttack) {

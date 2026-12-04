@@ -15,7 +15,7 @@ import {
   ROOMTYPE_CROSSROAD,
   ROOMTYPE_SOURCEKEEPER,
 } from "../utilities/Cartographer";
-import { sortBy } from "../utilities/native";
+import { sortBy } from "es-toolkit/compat";
 
 export const EXPANSION_EVALUATION_FREQ = 500;
 export const MIN_EXPANSION_DISTANCE = 2;

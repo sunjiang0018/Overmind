@@ -10,7 +10,7 @@ import { profile } from "../../profiler/decorator";
 import { Tasks } from "../../tasks/Tasks";
 import { Zerg } from "../../zerg/Zerg";
 import { Overlord } from "../Overlord";
-import { sum, flatten } from "../../utilities/native";
+import { flatten, sum } from "es-toolkit";
 
 /**
  * Spawns special-purpose haulers for transporting resources to/from a specified target
@@ -36,7 +36,7 @@ export class HaulingOverlord extends Overlord {
   init() {
     if (
       !this.colony.storage ||
-      sum(this.colony.storage.store) > Energetics.settings.storage.total.cap
+      sum(Object.values(this.colony.storage.store)) > Energetics.settings.storage.total.cap
     ) {
       return;
     }
@@ -48,7 +48,7 @@ export class HaulingOverlord extends Overlord {
     const haulingPowerNeeded =
       Math.min(
         this.directive.totalResources,
-        this.colony.storage.store.getCapacity() - sum(this.colony.storage.store),
+        this.colony.storage.store.getCapacity() - sum(Object.values(this.colony.storage.store)),
       ) * tripDistance;
     // Calculate amount of hauling each hauler provides in a lifetime
     const haulerCarryParts = Setups.transporters.early.getBodyPotential(CARRY, this.colony);
@@ -63,7 +63,7 @@ export class HaulingOverlord extends Overlord {
   }
 
   private handleHauler(hauler: Zerg) {
-    if (sum(hauler.store) == 0) {
+    if (sum(Object.values(hauler.store)) == 0) {
       // Travel to directive and collect resources
       if (hauler.inSameRoomAs(this.directive)) {
         // Pick up drops first
@@ -118,12 +118,15 @@ export class HaulingOverlord extends Overlord {
           if (amount == 0) continue;
           if (resourceType == RESOURCE_ENERGY) {
             // prefer to put energy in storage
-            if (this.colony.storage && sum(this.colony.storage.store) < STORAGE_CAPACITY) {
+            if (
+              this.colony.storage &&
+              sum(Object.values(this.colony.storage.store)) < STORAGE_CAPACITY
+            ) {
               hauler.task = Tasks.transfer(this.colony.storage, resourceType);
               return;
             } else if (
               this.colony.terminal &&
-              sum(this.colony.terminal.store) < TERMINAL_CAPACITY
+              sum(Object.values(this.colony.terminal.store)) < TERMINAL_CAPACITY
             ) {
               hauler.task = Tasks.transfer(this.colony.terminal, resourceType);
               return;
@@ -133,11 +136,14 @@ export class HaulingOverlord extends Overlord {
             if (
               this.colony.terminal &&
               this.colony.terminal.my &&
-              sum(this.colony.terminal.store) < TERMINAL_CAPACITY
+              sum(Object.values(this.colony.terminal.store)) < TERMINAL_CAPACITY
             ) {
               hauler.task = Tasks.transfer(this.colony.terminal, resourceType);
               return;
-            } else if (this.colony.storage && sum(this.colony.storage.store) < STORAGE_CAPACITY) {
+            } else if (
+              this.colony.storage &&
+              sum(Object.values(this.colony.storage.store)) < STORAGE_CAPACITY
+            ) {
               hauler.task = Tasks.transfer(this.colony.storage, resourceType);
               return;
             }
@@ -161,7 +167,7 @@ export class HaulingOverlord extends Overlord {
     // TODO: fix the way this is done
     if (
       this.directive.memory.totalResources == 0 &&
-      this.haulers.filter((hauler) => sum(hauler.store) > 0).length == 0
+      this.haulers.filter((hauler) => sum(Object.values(hauler.store)) > 0).length == 0
     ) {
       this.directive.remove();
     }

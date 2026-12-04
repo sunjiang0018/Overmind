@@ -29,9 +29,9 @@ import { DirectiveDrop } from "../directives/logistics/drop";
 import { Mem } from "../memory/Memory";
 import { Pathing } from "../movement/Pathing";
 import { profile } from "../profiler/decorator";
-import { minMax } from "../utilities/utils";
 import { Zerg } from "../zerg/Zerg";
-import { mapValues, compact, defaults, sum, remove, max, sortBy } from "../utilities/native";
+import { clamp, compact, mapValues, remove, sum, sumBy } from "es-toolkit";
+import { defaults, max, sortBy } from "es-toolkit/compat";
 
 export type LogisticsTarget =
   | StructureContainer
@@ -201,7 +201,7 @@ export class LogisticsNetwork {
       dAmountdt: 0,
     });
     if (opts.resourceType == "all" && !isResource(target)) {
-      if (sum(target.store) == target.store.energy) {
+      if (sum(Object.values(target.store)) == target.store.energy) {
         opts.resourceType = RESOURCE_ENERGY; // convert "all" requests to energy if that's all they have
       }
     }
@@ -414,7 +414,7 @@ export class LogisticsNetwork {
         if (request) {
           // Predict on a copy: Screeps Store properties are read-only, and forecasts must not alter live cargo.
           const carry = { ...transporter.store } as ResourceAmounts;
-          const remainingCapacity = transporter.store.getCapacity() - sum(carry);
+          const remainingCapacity = transporter.store.getCapacity() - sum(Object.values(carry));
           const resourceAmount =
             -1 * this.predictedRequestAmount(transporter, request, nextAvailability);
           // ^ need to multiply amount by -1 since transporter is doing complement of what request needs
@@ -423,18 +423,18 @@ export class LogisticsNetwork {
               log.error(ALL_RESOURCE_TYPE_ERROR);
               return { energy: 0 };
             }
-            const stored = sum(request.target.store);
-            const pickup = minMax(resourceAmount, 0, remainingCapacity);
+            const stored = sum(Object.values(request.target.store));
+            const pickup = clamp(resourceAmount, 0, Math.max(0, remainingCapacity));
             for (const [resourceType, storeAmt] of getStoreContents(request.target.store)) {
               const resourceFraction = stored > 0 ? storeAmt / stored : 0;
               carry[resourceType] = (carry[resourceType] || 0) + pickup * resourceFraction;
             }
           } else {
             const current = carry[request.resourceType] || 0;
-            carry[request.resourceType] = minMax(
+            carry[request.resourceType] = clamp(
               current + resourceAmount,
               0,
-              current + remainingCapacity,
+              Math.max(0, current + remainingCapacity),
             );
           }
           return carry;
@@ -495,15 +495,15 @@ export class LogisticsNetwork {
       // }
 
       if (!isResource(request.target)) {
-        predictedAmount = minMax(
+        predictedAmount = clamp(
           predictedAmount,
           0,
           // @ts-ignore
-          request.target.store.getCapacity(request.resourceType),
+          request.target.store.getCapacity(request.resourceType) ?? 0,
         );
       }
       // TODO: this is incorrect; should incorporate request amount
-      const resourceInflux = sum(
+      const resourceInflux = sumBy(
         otherTargetingTransporters,
         (other) => other.store[<ResourceConstant>request.resourceType] || 0,
       );
@@ -518,16 +518,16 @@ export class LogisticsNetwork {
       // 	predictedAmount = Math.min(predictedAmount, -1 * request.target.energyCapacity);
       // }
       if (!isResource(request.target)) {
-        predictedAmount = minMax(
+        predictedAmount = clamp(
           predictedAmount,
           // @ts-ignore
           -1 * request.target.store.getCapacity(request.resourceType),
           0,
         );
       }
-      const resourceOutflux = sum(
+      const resourceOutflux = sumBy(
         otherTargetingTransporters,
-        (other) => other.store.getCapacity() - sum(other.store),
+        (other) => other.store.getCapacity() - sum(Object.values(other.store)),
       );
       predictedAmount = Math.min(predictedAmount + resourceOutflux, 0);
       return predictedAmount;
@@ -692,7 +692,7 @@ export class LogisticsNetwork {
       });
       if (
         (carry[request.resourceType] || 0) > amount ||
-        sum(carry) == transporter.store.getCapacity()
+        sum(Object.values(carry)) == transporter.store.getCapacity()
       ) {
         return choices; // Return early if you already have enough resources to go direct or are already full
       }
@@ -719,7 +719,7 @@ export class LogisticsNetwork {
     // requestOutput instance, needs pickup
     else if (amount < 0) {
       // Change in resources if transporter goes straight to the output
-      const remainingCarryCapacity = transporter.store.getCapacity() - sum(carry);
+      const remainingCarryCapacity = transporter.store.getCapacity() - sum(Object.values(carry));
       const dQ_direct = Math.min(Math.abs(amount), remainingCarryCapacity);
       const dt_direct =
         roomPositionGetMultiRoomRangeTo(newPos, request.target.pos) *
@@ -741,7 +741,7 @@ export class LogisticsNetwork {
         const dQ_buffer = Math.min(
           Math.abs(amount),
           transporter.store.getCapacity(),
-          buffer.store.getCapacity() - sum(buffer.store),
+          buffer.store.getCapacity() - sum(Object.values(buffer.store)),
         );
         const dt_buffer =
           roomPositionGetMultiRoomRangeTo(newPos, buffer.pos) *
@@ -793,7 +793,7 @@ export class LogisticsNetwork {
       const dQ_dt = choices.map(
         (choice) => (request.multiplier * choice.dQ) / Math.max(choice.dt, 0.1),
       );
-      this.cache.resourceChangeRate[request.id][transporter.name] = max(dQ_dt);
+      this.cache.resourceChangeRate[request.id][transporter.name] = max(dQ_dt) ?? -Infinity;
     }
     return this.cache.resourceChangeRate[request.id][transporter.name];
   }
@@ -888,7 +888,7 @@ export class LogisticsNetwork {
       } else {
         if (request.resourceType == "all") {
           if (!isResource(request.target)) {
-            amount = sum(request.target.store);
+            amount = sum(Object.values(request.target.store));
           } else {
             amount = -0.001;
           }

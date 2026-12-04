@@ -12,7 +12,8 @@ import { profile } from "../../profiler/decorator";
 import { CombatZerg } from "../../zerg/CombatZerg";
 import { Swarm } from "../../zerg/Swarm";
 import { SwarmOverlord } from "../SwarmOverlord";
-import { groupBy, sum, min } from "../../utilities/native";
+import { min } from "es-toolkit/compat";
+import { sumBy } from "es-toolkit";
 
 const DEBUG = false;
 
@@ -80,18 +81,19 @@ export class SwarmDestroyerOverlord extends SwarmOverlord {
     const meleeZerg: CombatZerg[] = [...this.zerglings, ...this.healers];
     // let rangedZerg: CombatZerg[] = this.hydralisks;
     const maxPerSwarm = { [Roles.melee]: 2, [Roles.healer]: 2, [Roles.ranged]: 4 };
-    const meleeZergBySwarm = groupBy(meleeZerg, (zerg) => zerg.findSwarm(meleeZerg, maxPerSwarm));
+    const meleeZergBySwarm = Object.groupBy(meleeZerg, (zerg) =>
+      String(zerg.findSwarm(meleeZerg, maxPerSwarm)),
+    );
     // let rangedZergBySwarm = _.groupBy(rangedZerg, zerg => zerg.findSwarm(rangedZerg, maxPerSwarm));
     // let zergBySwarm = _.merge(meleeZergBySwarm, rangedZergBySwarm);
-    for (const ref in meleeZergBySwarm) {
-      if (ref != undefined) {
-        if (DEBUG)
-          log.debug(`Making swarm for ${(meleeZergBySwarm[ref] || []).map((z) => z.name)}`);
-        this.swarms[ref] = new Swarm(this, ref, meleeZergBySwarm[ref]);
+    for (const [ref, swarm] of Object.entries(meleeZergBySwarm)) {
+      if (swarm) {
+        if (DEBUG) log.debug(`Making swarm for ${swarm.map((z) => z.name)}`);
+        this.swarms[ref] = new Swarm(this, ref, swarm);
       }
     }
     // for (let ref in rangedZergBySwarm) { // todo: finish changing
-    // 	if (ref != undefined) {
+    // 	if (swarm) {
     // 		if (DEBUG) log.debug(`Making swarm for ${_.map(meleeZergBySwarm[ref], z => z.name)}`);
     // 		this.swarms[ref] = new Swarm(this, ref, meleeZergBySwarm[ref]);
     // 	}
@@ -118,15 +120,15 @@ export class SwarmDestroyerOverlord extends SwarmOverlord {
     const nearbyHostiles = getRoomHostiles(room).filter(
       (creep) => swarm.minRangeTo(creep) <= 3 + 1,
     );
-    const attack = sum(nearbyHostiles, (creep) => CombatIntel.getAttackDamage(creep));
-    const rangedAttack = sum(nearbyHostiles, (creep) => CombatIntel.getRangedAttackDamage(creep));
+    const attack = sumBy(nearbyHostiles, (creep) => CombatIntel.getAttackDamage(creep));
+    const rangedAttack = sumBy(nearbyHostiles, (creep) => CombatIntel.getRangedAttackDamage(creep));
     const myDamageMultiplier = CombatIntel.minimumDamageMultiplierForGroup(
       swarm.creeps.map((c) => c.creep),
     );
 
     const canPopShield =
       (attack + rangedAttack + CombatIntel.towerDamageAtPos(swarm.anchor)) * myDamageMultiplier >
-      min(swarm.creeps, (creep) => 100 * creep.getActiveBodyparts(TOUGH));
+      (min(swarm.creeps.map((creep) => 100 * creep.getActiveBodyparts(TOUGH))) ?? Infinity);
 
     if (
       canPopShield ||

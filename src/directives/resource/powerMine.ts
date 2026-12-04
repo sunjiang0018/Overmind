@@ -12,7 +12,7 @@ import { PowerHaulingOverlord } from "../../overlords/powerMining/PowerHauler";
 import { profile } from "../../profiler/decorator";
 import { calculateFormationStrength } from "../../utilities/creepUtils";
 import { Directive } from "../Directive";
-import { groupBy } from "../../utilities/native";
+import { groupBy } from "es-toolkit";
 
 export enum PowerMineState {
   init = 0,

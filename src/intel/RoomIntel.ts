@@ -52,7 +52,8 @@ import {
 import { ema, getCacheExpiration } from "../utilities/utils";
 import { isRoomTick } from "../utilities/scheduler";
 import { CombatIntel } from "./CombatIntel";
-import { defaultsDeep, compact, uniqueBy, pull } from "../utilities/native";
+import { compact, pull, uniqBy } from "es-toolkit";
+import { defaultsDeep } from "es-toolkit/compat";
 
 const RECACHE_TIME = 5000;
 const OWNED_RECACHE_TIME = 1000;
@@ -438,7 +439,7 @@ export class RoomIntel {
           portal.ticksToDecay != undefined ? Game.time + portal.ticksToDecay : Game.time + 1000000;
         return { c: packCoord(portal.pos), dest: dest, [MEM.EXPIRATION]: expiration };
       });
-      uniqueBy(getRoomPortals(room), (portal) =>
+      uniqBy(getRoomPortals(room), (portal) =>
         portal.destination instanceof RoomPosition
           ? packPos(portal.destination)
           : portal.destination,
@@ -448,7 +449,7 @@ export class RoomIntel {
       }
     } else {
       delete room.memory[RMEM.PORTALS];
-      pull(this.memory.portalRooms, room.name);
+      pull(this.memory.portalRooms, [room.name]);
     }
   }
 

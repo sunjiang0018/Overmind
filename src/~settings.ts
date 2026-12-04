@@ -80,6 +80,11 @@ export const NEW_OVERMIND_INTERVAL = onPublicServer() ? 20 : 5;
 /** Random roaming scouts per colony. Zero retires existing scouts and stops replacement spawning. */
 export const RANDOM_SCOUT_COUNT = 0;
 
+/** Colonies that spend their operating surplus on their own controller. */
+export const CONTROLLER_FOCUS_ROOMS: Record<string, readonly string[]> = {
+  shard3: ["E38N46"],
+};
+
 /**
  * If this is set to true, a stripped-down version of Overmind suitable for training with my python screeps environment
  * will be run instead. The main loop will be disabled and creeps will be controlled based on serialized actions

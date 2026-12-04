@@ -15,7 +15,8 @@ import { getOverlord, setOverlord } from "../zerg/AnyZerg";
 import { CombatZerg } from "../zerg/CombatZerg";
 import { Zerg } from "../zerg/Zerg";
 import { getNameLookup } from "../utilities/creepUtils";
-import { mapValues, remove, defaults, sortBy, sum, partition, flatten } from "../utilities/native";
+import { flatten, mapValues, partition, remove, sum } from "es-toolkit";
+import { defaults, sortBy } from "es-toolkit/compat";
 
 export interface OverlordInitializer {
   ref: string;
@@ -163,7 +164,7 @@ export abstract class Overlord {
 
   recalculateCreeps(): void {
     // Recalculate the sets of creeps for each role in this overlord
-    this._creeps = mapValues(Overmind.cache.overlords[this.ref], (creepsOfRole) =>
+    this._creeps = mapValues(Overmind.cache.overlords[this.ref] ?? {}, (creepsOfRole) =>
       (creepsOfRole || []).map((creepName) => Game.creeps[creepName]),
     );
     // Update zerg and combatZerg records

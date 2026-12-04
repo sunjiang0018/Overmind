@@ -30,7 +30,7 @@ import {
   USE_SCREEPS_PROFILER,
   USE_TRY_CATCH,
 } from "./~settings";
-import { groupBy, sample } from "./utilities/native";
+import { shuffle, take } from "es-toolkit";
 
 declare global {
   interface IOvermindMemory {
@@ -46,8 +46,8 @@ if (USE_SCREEPS_PROFILER) {
   const myRoomNames = Object.keys(Game.rooms ?? {}).filter(
     (roomName) => Game.rooms[roomName] && isRoomMine(Game.rooms[roomName]),
   );
-  for (const name of sample(
-    myRoomNames,
+  for (const name of take(
+    shuffle(myRoomNames),
     PROFILER_COLONY_LIMIT - PROFILER_INCLUDE_COLONIES.length,
   )) {
     profilerRooms[name] = true;
@@ -178,9 +178,8 @@ export default class Overmind implements IOvermind {
   private registerColonies(): void {
     const colonyOutposts: { [colonyName: string]: string[] } = {};
     this.colonyMap = {};
-    const outpostFlagsByColony = groupBy(
-      this.cache.outpostFlags,
-      (flag) => flag.memory[MEM.COLONY],
+    const outpostFlagsByColony = Object.groupBy(this.cache.outpostFlags, (flag) =>
+      String(flag.memory[MEM.COLONY]),
     );
 
     for (const name in Game.rooms) {

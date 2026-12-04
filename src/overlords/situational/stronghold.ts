@@ -20,7 +20,7 @@ import { profile } from "../../profiler/decorator";
 import { getCacheExpiration, posFromReadableName } from "../../utilities/utils";
 import { CombatZerg } from "../../zerg/CombatZerg";
 import { CombatOverlord, CombatOverlordMemory } from "../CombatOverlord";
-import { flatten } from "../../utilities/native";
+import { flatten } from "es-toolkit";
 
 /**
  * Prioritized list of what order enemy structures should be attacked in

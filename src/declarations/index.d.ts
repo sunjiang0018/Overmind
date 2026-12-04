@@ -65,7 +65,7 @@ interface IGlobalCache {
 
 interface ICache {
   overlords: { [overlord: string]: { [roleName: string]: string[] } };
-  creepsByColony: { [colonyName: string]: Creep[] };
+  creepsByColony: { [colonyName: string]: Creep[] | undefined };
   targets: { [ref: string]: string[] };
   outpostFlags: Flag[];
 

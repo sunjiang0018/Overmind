@@ -9,7 +9,8 @@ import {
 } from "../game/RoomPosition";
 import { getRoomContainers } from "../game/RoomStructures";
 import { $ } from "../caching/GlobalCache";
-import { Colony, ColonyStage } from "../Colony";
+import { Colony, ColonyStage, DEFCON } from "../Colony";
+import { Setups } from "../creepSetups/setups";
 import { log } from "../console/log";
 import { Mem } from "../memory/Memory";
 import { UpgradingOverlord } from "../overlords/core/upgrader";
@@ -17,7 +18,8 @@ import { profile } from "../profiler/decorator";
 import { Stats } from "../stats/stats";
 import { hasMinerals } from "../utilities/utils";
 import { HiveCluster } from "./_HiveCluster";
-import { sum, max, defaults as nativeDefaults } from "../utilities/native";
+import { max, defaults as nativeDefaults } from "es-toolkit/compat";
+import { sumBy } from "es-toolkit";
 
 interface UpgradeSiteMemory {
   stats: { downtime: number };
@@ -51,7 +53,6 @@ export class UpgradeSite extends HiveCluster {
     super(colony, controller, "upgradeSite");
     this.controller = controller;
     this.memory = Mem.wrap(this.colony.memory, "upgradeSite");
-    this.upgradePowerNeeded = this.getUpgradePowerNeeded();
     // Register bettery
     $.set(this, "battery", () => {
       const allowableContainers = getRoomContainers(this.room).filter(
@@ -78,6 +79,7 @@ export class UpgradeSite extends HiveCluster {
       roomPositionFindClosestByLimitedRange(this.pos, colony.availableLinks, 3),
     );
     this.colony.linkNetwork.claimLink(this.link);
+    this.upgradePowerNeeded = this.getUpgradePowerNeeded();
     // // Energy per tick is sum of upgrader body parts and nearby worker body parts
     // this.energyPerTick = $.number(this, 'energyPerTick', () =>
     // 	_.sum(this.overlord.upgraders, upgrader => upgrader.getActiveBodyparts(WORK)) +
@@ -92,6 +94,7 @@ export class UpgradeSite extends HiveCluster {
     this.memory = Mem.wrap(this.colony.memory, "upgradeSite");
     $.refreshRoom(this);
     $.refresh(this, "controller", "battery", "link");
+    if (this.colony.prioritizesController) this.upgradePowerNeeded = this.getUpgradePowerNeeded();
   }
 
   spawnMoarOverlords() {
@@ -107,7 +110,32 @@ export class UpgradeSite extends HiveCluster {
     return nearbyInputSites[0];
   }
 
+  get surplusEnergy(): number {
+    if (this.colony.state.bootstrapping || this.colony.defcon > DEFCON.safe) return 0;
+    const operatingReserve = Math.max(5000, 2 * this.room.energyCapacityAvailable);
+    return Math.max(0, (this.colony.storage?.store.energy ?? 0) - operatingReserve);
+  }
+
   private getUpgradePowerNeeded(): number {
+    if (this.colony.prioritizesController) {
+      const surplus = this.surplusEnergy;
+      if (!surplus) return 0;
+      const target = Math.ceil(surplus / CREEP_LIFE_TIME);
+      if (this.controller.level === 8) return Math.min(target, CONTROLLER_MAX_UPGRADE_PER_TICK);
+      const input = this.link ?? this.battery;
+      const slots = input
+        ? $.number(
+            this,
+            "upgradeSlots:" + input.id,
+            () =>
+              roomPositionAvailableNeighbors(input.pos, true).filter((pos) =>
+                pos.inRangeTo(this.controller, 3),
+              ).length,
+          )
+        : 1;
+      const workPerUpgrader = Setups.upgraders.default.getBodyPotential(WORK, this.colony);
+      return Math.min(target, Math.max(1, slots) * workPerUpgrader);
+    }
     return $.number(this, "upgradePowerNeeded", () => {
       if (this.room.storage) {
         // Workers perform upgrading until storage is set up
@@ -143,7 +171,17 @@ export class UpgradeSite extends HiveCluster {
 
   init(): void {
     // Register energy requests
-    if (this.link && getStoredEnergy(this.link) < UpgradeSite.settings.linksRequestBelow) {
+    const budget =
+      this.colony.prioritizesController &&
+      this.colony.storage &&
+      this.controller.ticksToDowngrade >= 500
+        ? this.surplusEnergy
+        : Infinity;
+    if (
+      this.link &&
+      budget >= LINK_CAPACITY &&
+      getStoredEnergy(this.link) < UpgradeSite.settings.linksRequestBelow
+    ) {
       this.colony.linkNetwork.requestReceive(this.link);
     }
     const inThreshold = this.colony.stage == ColonyStage.Larva ? 0.75 : 0.5;
@@ -152,13 +190,20 @@ export class UpgradeSite extends HiveCluster {
         if (getStoredEnergy(this.battery) < inThreshold * this.battery.store.getCapacity()) {
           const workers = this.colony.overlords.work.workers;
           const energyPerTick =
-            UPGRADE_CONTROLLER_POWER * sum(workers, (worker) => worker.getBodyparts(WORK));
+            UPGRADE_CONTROLLER_POWER * sumBy(workers, (worker) => worker.getBodyparts(WORK));
           this.colony.logisticsNetwork.requestInput(this.battery, { dAmountdt: energyPerTick });
         }
       } else {
-        if (getStoredEnergy(this.battery) < inThreshold * this.battery.store.getCapacity()) {
+        if (
+          budget > 0 &&
+          getStoredEnergy(this.battery) < inThreshold * this.battery.store.getCapacity()
+        ) {
           const energyPerTick = UPGRADE_CONTROLLER_POWER * this.upgradePowerNeeded;
-          this.colony.logisticsNetwork.requestInput(this.battery, { dAmountdt: energyPerTick });
+          const capacity = this.battery.store.getCapacity();
+          this.colony.logisticsNetwork.requestInput(this.battery, {
+            amount: Math.min(budget, this.battery.store.getFreeCapacity(RESOURCE_ENERGY)),
+            dAmountdt: budget >= capacity ? energyPerTick : 0,
+          });
         }
       }
       if (hasMinerals(this.battery.store)) {
@@ -188,10 +233,9 @@ export class UpgradeSite extends HiveCluster {
       }
     }
     // Try to find locations where there is maximal standing room
-    const maxNeighbors = max(
-      inputLocations,
-      (pos) => roomPositionAvailableNeighbors(pos, true).length,
-    );
+    const maxNeighbors =
+      max(inputLocations.map((pos) => roomPositionAvailableNeighbors(pos, true).length)) ??
+      -Infinity;
     inputLocations = inputLocations.filter(
       (pos) => roomPositionAvailableNeighbors(pos, true).length >= maxNeighbors,
     );

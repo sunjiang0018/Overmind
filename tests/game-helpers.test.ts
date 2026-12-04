@@ -3,7 +3,7 @@ import type { TestScope } from "./helpers/types";
 import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
 import ts from "typescript";
-import { remove } from "../src/utilities/native";
+import { remove } from "es-toolkit";
 import { classMembers } from "./helpers/source";
 import { createGameRuntime } from "./helpers/game-runtime";
 import { constants } from "./helpers/constants";

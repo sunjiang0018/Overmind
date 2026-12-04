@@ -2,7 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { constants } from "./constants";
-import * as native from "../../src/utilities/native";
+import * as toolkit from "es-toolkit";
+import * as compat from "es-toolkit/compat";
 import * as creepUtils from "../../src/utilities/creepUtils";
 import type { TestScope } from "./types";
 
@@ -32,7 +33,8 @@ function createGameRuntime(scope: TestScope = {}, dependencies: TestScope = {}) 
     const requireModule = (request: string) => {
       if (request in dependencies) return dependencies[request];
       if (request.startsWith("./")) return load(request);
-      if (request.endsWith("utilities/native")) return native;
+      if (request === "es-toolkit") return toolkit;
+      if (request === "es-toolkit/compat") return compat;
       if (request.endsWith("utilities/creepUtils")) return creepUtils;
       if (request.endsWith("~settings")) return { MY_USERNAME: scope.MY_USERNAME || "me" };
       if (request.endsWith("utilities/utils"))
@@ -41,11 +43,6 @@ function createGameRuntime(scope: TestScope = {}, dependencies: TestScope = {}) 
           getCacheExpiration: (timeout: number) => scope.Game.time + timeout,
           isAlly: () => false,
           mod: (n: number, m: number) => ((n % m) + m) % m,
-          minBy: <T>(xs: T[], score: (x: T) => number) =>
-            xs.reduce<T | undefined>(
-              (best, x) => (!best || score(x) < score(best) ? x : best),
-              undefined,
-            ),
         };
       if (request.endsWith("utilities/Cartographer"))
         return { Cartographer: scope.Cartographer || {} };

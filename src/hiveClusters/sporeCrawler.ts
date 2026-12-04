@@ -11,7 +11,8 @@ import { colonyDefenseTarget } from "../strategy/colonyDefense";
 import { profile } from "../profiler/decorator";
 import { CombatTargeting } from "../targeting/CombatTargeting";
 import { HiveCluster } from "./_HiveCluster";
-import { sample, sum, min } from "../utilities/native";
+import { sample, shuffle, sum, sumBy, take } from "es-toolkit";
+import { min } from "es-toolkit/compat";
 
 /**
  * The spore crawler is the hive cluster for controlling towers within a room
@@ -106,8 +107,11 @@ export class SporeCrawler extends HiveCluster {
       // expensive to check all rampart hits; only run in intermediate RCL
       const dyingRamparts = getRoomRamparts(this.room).filter(
         (rampart) =>
-          rampart.hits < WorkerOverlord.settings.barrierHits.critical &&
-          this.colony.roomPlanner.barrierPlanner.barrierShouldBeHere(rampart.pos),
+          rampart.hits <
+          this.colony.roomPlanner.barrierPlanner.fortificationTarget(
+            rampart,
+            WorkerOverlord.settings.barrierHits.critical,
+          ),
       );
       if (dyingRamparts.length > 0) {
         for (const tower of this.towers) {
@@ -121,7 +125,7 @@ export class SporeCrawler extends HiveCluster {
           (road) => road.hits < 0.2 * road.hitsMax,
         );
         if (decayingRoads.length > 0) {
-          const roadsToRepair = sample(decayingRoads, this.towers.length);
+          const roadsToRepair = take(shuffle(decayingRoads), this.towers.length);
           // ^ if |towers| > |roads| then this will have length of |roads|
           for (const i in roadsToRepair) {
             this.towers[i].repair(roadsToRepair[i]);
@@ -158,9 +162,9 @@ export class SporeCrawler extends HiveCluster {
         (creep) => creep.getActiveBodyparts(RANGED_ATTACK) > 1,
       );
       const myCreepDamage =
-        ATTACK_POWER * sum(myDefenders, (creep) => CombatIntel.getAttackPotential(creep)) +
+        ATTACK_POWER * sumBy(myDefenders, (creep) => CombatIntel.getAttackPotential(creep)) +
         RANGED_ATTACK_POWER *
-          sum(myRangedDefenders, (creep) => CombatIntel.getRangedAttackPotential(creep));
+          sumBy(myRangedDefenders, (creep) => CombatIntel.getRangedAttackPotential(creep));
       const HEAL_FUDGE_FACTOR = 1.0;
       const avgHealing =
         HEAL_FUDGE_FACTOR * CombatIntel.avgHostileHealingTo(getRoomHostiles(this.room));
@@ -231,7 +235,7 @@ export class SporeCrawler extends HiveCluster {
     );
     if (nearbyNukeRamparts.length > 0 && this.colony.terminal && !this.colony.state.isRebuilding) {
       const nukes = this.colony.room.find(FIND_NUKES);
-      const timeToImpact = min(nukes, (nuke) => nuke.timeToLand);
+      const timeToImpact = min(nukes.map((nuke) => nuke.timeToLand)) ?? Infinity;
       if (timeToImpact) {
         const repairHitsRemaining = sum(
           Object.values(this.colony.overlords.work.nukeDefenseHitsRemaining ?? {}),

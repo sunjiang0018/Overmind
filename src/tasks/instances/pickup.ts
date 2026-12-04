@@ -1,6 +1,6 @@
 import { profile } from "../../profiler/decorator";
 import { Task } from "../Task";
-import { sum } from "../../utilities/native";
+import { sum } from "es-toolkit";
 
 export type pickupTargetType = Resource;
 export const pickupTaskName = "pickup";
@@ -13,7 +13,7 @@ export class TaskPickup extends Task<pickupTargetType> {
   }
 
   isValidTask() {
-    return sum(this.creep.store) < this.creep.store.getCapacity();
+    return sum(Object.values(this.creep.store)) < this.creep.store.getCapacity();
   }
 
   isValidTarget() {

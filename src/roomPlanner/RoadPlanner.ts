@@ -19,7 +19,8 @@ import { profile } from "../profiler/decorator";
 import { packCoord, packCoordList, unpackCoordListAsPosList } from "../utilities/packrat";
 import { getCacheExpiration, onPublicServer, posFromReadableName } from "../utilities/utils";
 import { RoomPlanner } from "./RoomPlanner";
-import { groupBy, unique, sortBy, range, remove, compact, memoize } from "../utilities/native";
+import { compact, groupBy, memoize, remove, uniq } from "es-toolkit";
+import { range, sortBy } from "es-toolkit/compat";
 
 export interface RoadPlannerMemory {
   roadCoordsPacked: { [roomName: string]: string };
@@ -148,7 +149,7 @@ export class RoadPlanner {
       terrainCosts: { plainCost: 2, swampCost: 10 },
     });
     const path = ret.path;
-    const roomNames = unique(path.map((pos) => pos.roomName));
+    const roomNames = uniq(path.map((pos) => pos.roomName));
     // If you have vision or cached vision of the room
     if (
       roomNames.every(
@@ -303,7 +304,7 @@ export class RoadPlanner {
   /* Ensure that the roads doesn't overlap with roads from this.map and that the positions are unique */
   private formatRoadPositions(): void {
     // Make road position list unique
-    this.roadPositions = unique(this.roadPositions);
+    this.roadPositions = uniq(this.roadPositions);
     // Remove roads located on exit tiles
     remove(this.roadPositions, (pos) => isPositionOnEdge(pos));
     // Remove any roads duplicated in this.map

@@ -1,3 +1,4 @@
+import { maxBy, minBy } from "es-toolkit/compat";
 import { roomPositionInRangeToPos } from "../../game/RoomPosition";
 import { getStoredEnergy } from "../../game/Structures";
 import { Colony } from "../../Colony";
@@ -16,10 +17,9 @@ import {
   INTERMEDIATE_REACTANTS,
 } from "../../resources/map_resources";
 import { Tasks } from "../../tasks/Tasks";
-import { maxBy, minBy } from "../../utilities/utils";
 import { Zerg } from "../../zerg/Zerg";
 import { Overlord } from "../Overlord";
-import { sum, compact } from "../../utilities/native";
+import { compact, sumBy } from "es-toolkit";
 
 // The order in which resources are handled within the network
 const highPriorityLoot: ResourceConstant[] = [...BOOSTS_T3, RESOURCE_OPS, RESOURCE_POWER];
@@ -92,7 +92,7 @@ export class RemoteUpgradingOverlord extends Overlord {
       return 0; // don't need this once you have a terminal
     }
     const roundTripDistance = 1.5 /* todo */ * this.directive.distanceFromColony.terrainWeighted;
-    const energyPerTick = sum(
+    const energyPerTick = sumBy(
       this.upgraders,
       (upgrader) => UPGRADE_CONTROLLER_POWER * upgrader.getActiveBodyparts(WORK),
     );
@@ -105,7 +105,7 @@ export class RemoteUpgradingOverlord extends Overlord {
       neededCarriers = 1;
     } else {
       const neededCarryCapacity = this.computeNeededCarrierCapacity();
-      const currentCarryCapacity = sum(
+      const currentCarryCapacity = sumBy(
         this.carriers,
         (carrier) => CARRY_CAPACITY * CombatIntel.getCarryPotential(carrier.creep, true),
       );
@@ -224,9 +224,8 @@ export class RemoteUpgradingOverlord extends Overlord {
         (carrier) =>
           carrier.store.energy > 0 && roomPositionInRangeToPos(carrier.pos, depositPos, 5),
       );
-      const firstCarrierInQueue = minBy(
-        carriersWaitingToUnload,
-        (carrier) => carrier.store.energy + (carrier.ticksToLive || Infinity) / 10000,
+      const firstCarrierInQueue = minBy(carriersWaitingToUnload, (carrier) =>
+        carrier.ticksToLive ? carrier.store.energy + carrier.ticksToLive / 10000 : undefined,
       );
 
       // Put in storage if you can

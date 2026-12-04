@@ -9,7 +9,7 @@ import { profile } from "../../profiler/decorator";
 import { Tasks } from "../../tasks/Tasks";
 import { Zerg } from "../../zerg/Zerg";
 import { Overlord, OverlordMemory } from "../Overlord";
-import { sortBy } from "../../utilities/native";
+import { sortBy } from "es-toolkit/compat";
 
 // Memory should have an interface extending flag memory and should not be exported
 interface TemplateOverlordMemory extends OverlordMemory {

@@ -6,7 +6,7 @@ import { OverlordPriority } from "../../priorities/priorities_overlords";
 import { profile } from "../../profiler/decorator";
 import { CombatZerg } from "../../zerg/CombatZerg";
 import { CombatOverlord } from "../CombatOverlord";
-import { min } from "../../utilities/native";
+import { min } from "es-toolkit/compat";
 
 /**
  * Spawns ranged defenders to defend against incoming player invasions in an owned room
@@ -52,9 +52,10 @@ export class RangedDefenseOverlord extends CombatOverlord {
     const towerDamage = getRoomHostiles(this.room)[0]
       ? CombatIntel.towerDamageAtPos(getRoomHostiles(this.room)[0].pos) || 0
       : 0;
-    const worstDamageMultiplier = min(getRoomHostiles(this.room), (creep) =>
-      CombatIntel.minimumDamageTakenMultiplier(creep),
-    );
+    const worstDamageMultiplier =
+      min(
+        getRoomHostiles(this.room).map((creep) => CombatIntel.minimumDamageTakenMultiplier(creep)),
+      ) ?? Infinity;
     const hydraliskDamage =
       RANGED_ATTACK_POWER * CombatIntel.getMyCombatPotentials(this.hydralisks).ranged;
     const maxDamageReceived = worstDamageMultiplier * (hydraliskDamage + towerDamage + 1);

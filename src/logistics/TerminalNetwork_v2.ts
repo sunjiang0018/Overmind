@@ -16,9 +16,10 @@ import {
   RESOURCES_ALL_EXCEPT_ENERGY,
 } from "../resources/map_resources";
 import { alignedNewline, bullet, leftArrow, rightArrow } from "../utilities/stringConstants";
-import { ema, maxBy, mergeSum, minBy, printRoomName } from "../utilities/utils";
+import { ema, mergeSum, printRoomName } from "../utilities/utils";
 import { TraderJoe } from "./TradeNetwork";
-import { zipObject, isEmpty, sum, shuffle, defaults, sortBy, flatten } from "../utilities/native";
+import { flatten, shuffle, sum, sumBy, zipObject } from "es-toolkit";
+import { defaults, isEmpty, maxBy, minBy, sortBy } from "es-toolkit/compat";
 
 interface TerminalNetworkMemory {
   debug?: boolean;
@@ -455,10 +456,10 @@ export class TerminalNetworkV2 implements ITerminalNetwork {
    * colony would be near capacity if additionalAssets amount of resources were added.
    */
   private getRemainingSpace(colony: Colony, includeFactoryCapacity = false): number {
-    let totalAssets = sum(colony.assets);
+    let totalAssets = sum(Object.values(colony.assets));
     // Overfilled storage gets counted as just 100% full
-    if (colony.storage && sum(colony.storage.store) > STORAGE_CAPACITY) {
-      totalAssets -= sum(colony.storage.store) - STORAGE_CAPACITY;
+    if (colony.storage && sum(Object.values(colony.storage.store)) > STORAGE_CAPACITY) {
+      totalAssets -= sum(Object.values(colony.storage.store)) - STORAGE_CAPACITY;
     }
 
     const roomCapacity =
@@ -483,7 +484,7 @@ export class TerminalNetworkV2 implements ITerminalNetwork {
           ),
       );
       const avgEnergy =
-        sum(nonExceptionalColonies, (colony) => colony.assets.energy) /
+        sumBy(nonExceptionalColonies, (colony) => colony.assets.energy) /
         nonExceptionalColonies.length;
       this._energyThresholds = {
         target: avgEnergy,
@@ -735,6 +736,13 @@ export class TerminalNetworkV2 implements ITerminalNetwork {
         if (!this.colonyThresholds[colony.name]) {
           this.colonyThresholds[colony.name] = {};
         }
+        // Keep this room's energy out of automatic trading and inter-room balancing.
+        if (
+          resource === RESOURCE_ENERGY &&
+          colony.prioritizesController &&
+          !this.colonyThresholds[colony.name][resource]
+        )
+          continue;
         if (!this.colonyStates[colony.name][resource]) {
           this.colonyStates[colony.name][resource] = this.getColonyState(colony, resource);
         }

@@ -1,6 +1,6 @@
 import { getTerminalState } from "./terminalState";
 import { MY_USERNAME } from "../~settings";
-import { sum } from "../utilities/native";
+import { sum } from "es-toolkit";
 
 export function isStructureWalkable(structure: Structure): boolean {
   if (structure.structureType === STRUCTURE_RAMPART) {
@@ -92,7 +92,7 @@ export function isStructureFull(structure: FillableStructure): boolean {
     structure.structureType === STRUCTURE_STORAGE ||
     structure.structureType === STRUCTURE_TERMINAL
   ) {
-    return sum(structure.store) >= structure.store.getCapacity();
+    return sum(Object.values(structure.store)) >= structure.store.getCapacity();
   }
   return getStoredEnergy(structure) >= getEnergyCapacity(structure);
 }
@@ -103,7 +103,7 @@ export function isStructureEmpty(structure: FillableStructure): boolean {
     structure.structureType === STRUCTURE_STORAGE ||
     structure.structureType === STRUCTURE_TERMINAL
   ) {
-    return sum(structure.store) === 0;
+    return sum(Object.values(structure.store)) === 0;
   }
   return getStoredEnergy(structure) === 0;
 }

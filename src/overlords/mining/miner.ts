@@ -1,3 +1,4 @@
+import { maxBy, minBy } from "es-toolkit/compat";
 import { getRoomDroppedEnergy, getRoomPrint, getRoomStructures } from "../../game/Room";
 import {
   getStoredEnergy,
@@ -27,10 +28,10 @@ import { Pathing } from "../../movement/Pathing";
 import { OverlordPriority } from "../../priorities/priorities_overlords";
 import { profile } from "../../profiler/decorator";
 import { Cartographer, ROOMTYPE_SOURCEKEEPER } from "../../utilities/Cartographer";
-import { getCacheExpiration, maxBy, minBy } from "../../utilities/utils";
+import { getCacheExpiration } from "../../utilities/utils";
 import { Zerg } from "../../zerg/Zerg";
 import { Overlord, OverlordMemory } from "../Overlord";
-import { compact, unique, sum } from "../../utilities/native";
+import { compact, sum, sumBy, uniq } from "es-toolkit";
 
 export const StandardMinerSetupCost = bodyCost(
   Setups.drones.miners.standard.generateBody(Infinity),
@@ -237,7 +238,7 @@ export class MiningOverlord extends Overlord {
         `MiningOverlord.getDismantleStructures() called with no vision in room ${this.pos.roomName}!`,
       );
     }
-    return unique(dismantleStructures.map((s) => s.pos));
+    return uniq(dismantleStructures.map((s) => s.pos));
   }
 
   /**
@@ -373,7 +374,7 @@ export class MiningOverlord extends Overlord {
         container.store.getUsedCapacity() == container.store.energy
       ) {
         const source = this.source;
-        const harvestRate = sum(this.miners, (miner) =>
+        const harvestRate = sumBy(this.miners, (miner) =>
           !miner.spawning && miner.pos.isNearTo(source.pos)
             ? miner.getActiveBodyparts(WORK) * HARVEST_POWER
             : 0,
@@ -398,7 +399,7 @@ export class MiningOverlord extends Overlord {
             },
           },
         });
-      } else if (sum(container.store) > threshold * transportCapacity) {
+      } else if (sum(Object.values(container.store)) > threshold * transportCapacity) {
         this.colony.logisticsNetwork.requestOutput(container, {
           resourceType: "all",
           dAmountdt: this.energyPerTick,
@@ -441,7 +442,7 @@ export class MiningOverlord extends Overlord {
       ) {
         return miner.goRepair(this.container);
       } else {
-        if (sum(miner.store) < miner.store.getCapacity()) {
+        if (sum(Object.values(miner.store)) < miner.store.getCapacity()) {
           return miner.goHarvest(this.source!);
         } else {
           return miner.goTransfer(this.container);

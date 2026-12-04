@@ -41,6 +41,7 @@ import { EvolutionChamber } from "./hiveClusters/evolutionChamber";
 import { Hatchery } from "./hiveClusters/hatchery";
 import { SporeCrawler } from "./hiveClusters/sporeCrawler";
 import { UpgradeSite } from "./hiveClusters/upgradeSite";
+import { CONTROLLER_FOCUS_ROOMS } from "./~settings";
 import { CombatIntel } from "./intel/CombatIntel";
 import { Energetics } from "./logistics/Energetics";
 import { LinkNetwork } from "./logistics/LinkNetwork";
@@ -63,18 +64,10 @@ import {
   ExpansionEvaluator,
 } from "./strategy/ExpansionEvaluator";
 import { Cartographer, ROOMTYPE_CONTROLLER } from "./utilities/Cartographer";
-import { maxBy, mergeSum, minBy } from "./utilities/utils";
+import { mergeSum } from "./utilities/utils";
 import { Zerg } from "./zerg/Zerg";
-import {
-  groupBy,
-  clone,
-  compact,
-  sortBy,
-  sum,
-  flatten,
-  compactMap,
-  defaultsDeep,
-} from "./utilities/native";
+import { clone, compact, flatten, sumBy } from "es-toolkit";
+import { defaultsDeep, maxBy, minBy, sortBy } from "es-toolkit/compat";
 
 export enum ColonyStage {
   Larva = 0, // No storage and no incubator
@@ -227,7 +220,7 @@ export class Colony {
   bunker: BunkerData | undefined; // The center tile of the bunker, else undefined
   // Creeps and subsets
   creeps: Creep[]; // Creeps bound to the colony
-  creepsByRole: { [roleName: string]: Creep[] }; // Creeps hashed by their role name
+  creepsByRole: { [roleName: string]: Creep[] | undefined }; // Creeps hashed by their role name
   // Resource requests
   linkNetwork: LinkNetwork;
   logisticsNetwork: LogisticsNetwork;
@@ -284,6 +277,10 @@ export class Colony {
     this.build(roomName, outposts);
   }
 
+  get prioritizesController(): boolean {
+    return CONTROLLER_FOCUS_ROOMS[Game.shard.name]?.includes(this.name) ?? false;
+  }
+
   /**
    * Pretty-print the colony name in the console
    */
@@ -322,14 +319,14 @@ export class Colony {
     this.room = Game.rooms[roomName];
     this.roomNames = [roomName].concat(outposts);
     // Register outposts
-    this.outposts = compactMap(outposts, (outpost) => Game.rooms[outpost]);
+    this.outposts = compact(outposts.map((outpost) => Game.rooms[outpost]));
     this.rooms = [this.room].concat(this.outposts);
     this.miningSites = {}; // filled in by harvest directives
     this.extractionSites = {}; // filled in by extract directives
     // this.praiseSite = undefined;
     // Register creeps
     this.creeps = Overmind.cache.creepsByColony[this.name] || [];
-    this.creepsByRole = groupBy(this.creeps, (creep) => creep.memory.role);
+    this.creepsByRole = Object.groupBy(this.creeps, (creep) => creep.memory.role);
     // Register the rest of the colony components; the order in which these are called is important!
     this.registerRoomObjects_cached(); // Register real colony components
     this.registerOperationalState(); // Set the colony operational state
@@ -346,11 +343,11 @@ export class Colony {
     // Refresh rooms
     this.room = Game.rooms[this.room.name];
     const outpostRoomNames = this.roomNames.filter((roomName) => this.room.name != roomName);
-    this.outposts = compactMap(outpostRoomNames, (outpost) => Game.rooms[outpost]);
+    this.outposts = compact(outpostRoomNames.map((outpost) => Game.rooms[outpost]));
     this.rooms = [this.room].concat(this.outposts);
     // refresh creeps
     this.creeps = Overmind.cache.creepsByColony[this.name] || [];
-    this.creepsByRole = groupBy(this.creeps, (creep) => creep.memory.role);
+    this.creepsByRole = Object.groupBy(this.creeps, (creep) => creep.memory.role);
     // Register the rest of the colony components; the order in which these are called is important!
     this.refreshRoomObjects();
     this.registerOperationalState();
@@ -445,7 +442,7 @@ export class Colony {
       roomPositionGetMultiRoomRangeTo(source.pos, this.pos),
     );
     this.extractors = sortBy(
-      compactMap(this.rooms, (room) => getRoomExtractor(room)).filter(
+      compact(this.rooms.map((room) => getRoomExtractor(room))).filter(
         (extractor) =>
           (extractor.my && isRoomMine(extractor.room)) ||
           Cartographer.roomType(extractor.room.name) != ROOMTYPE_CONTROLLER,
@@ -508,7 +505,7 @@ export class Colony {
     );
     $.set(this, "extractors", () =>
       sortBy(
-        compactMap(this.rooms, (room) => getRoomExtractor(room)).filter(
+        compact(this.rooms.map((room) => getRoomExtractor(room))).filter(
           (e) =>
             (e.my && isRoomMine(e.room)) ||
             Cartographer.roomType(e.room.name) != ROOMTYPE_CONTROLLER,
@@ -588,7 +585,7 @@ export class Colony {
     let defcon = DEFCON.safe;
     const defconDecayTime = 200;
     if (getRoomDangerousHostiles(this.room).length > 0 && !this.controller.safeMode) {
-      const effectiveHostileCount = sum(getRoomDangerousHostiles(this.room), (hostile) =>
+      const effectiveHostileCount = sumBy(getRoomDangerousHostiles(this.room), (hostile) =>
         CombatIntel.uniqueBoosts(hostile).length > 0 ? 2 : 1,
       );
       if (effectiveHostileCount >= 3) {
@@ -864,10 +861,12 @@ export class Colony {
       // Log average miningSite usage and uptime and estimated colony energy income
       const numSites = Object.keys(this.miningSites ?? {}).length;
       const avgDowntime =
-        sum(this.miningSites, (site) => site.memory[HARVEST_MEM.DOWNTIME]) / numSites;
-      const avgUsage = sum(this.miningSites, (site) => site.memory[HARVEST_MEM.USAGE]) / numSites;
-      const energyInPerTick = sum(
-        this.miningSites,
+        sumBy(Object.values(this.miningSites), (site) => site.memory[HARVEST_MEM.DOWNTIME]) /
+        numSites;
+      const avgUsage =
+        sumBy(Object.values(this.miningSites), (site) => site.memory[HARVEST_MEM.USAGE]) / numSites;
+      const energyInPerTick = sumBy(
+        Object.values(this.miningSites),
         (site) => site.overlords.mine.energyPerTick * site.memory[HARVEST_MEM.USAGE],
       );
       Stats.log(`colonies.${this.name}.miningSites.avgDowntime`, avgDowntime);
@@ -878,7 +877,7 @@ export class Colony {
       Stats.log(`colonies.${this.name}.defcon`, this.defcon);
       Stats.log(`colonies.${this.name}.threatLevel`, this.room.threatLevel);
       const avgBarrierHits =
-        sum(getRoomBarriers(this.room), (barrier) => barrier.hits) /
+        sumBy(getRoomBarriers(this.room), (barrier) => barrier.hits) /
         getRoomBarriers(this.room).length;
       Stats.log(`colonies.${this.name}.avgBarrierHits`, avgBarrierHits);
     }

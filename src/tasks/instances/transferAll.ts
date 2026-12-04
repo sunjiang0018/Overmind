@@ -1,7 +1,7 @@
 import { getStoreContents } from "../../game/Structures";
 import { profile } from "../../profiler/decorator";
 import { Task } from "../Task";
-import { sum } from "../../utilities/native";
+import { sum } from "es-toolkit";
 
 export type transferAllTargetType = StructureStorage | StructureTerminal | StructureContainer;
 
@@ -32,7 +32,7 @@ export class TaskTransferAll extends Task<transferAllTargetType> {
   }
 
   isValidTarget() {
-    return !!this.target && sum(this.target.store) < this.target.store.getCapacity();
+    return !!this.target && sum(Object.values(this.target.store)) < this.target.store.getCapacity();
   }
 
   work() {

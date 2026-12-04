@@ -21,7 +21,8 @@
     "test": "vp test"
   },
   "dependencies": {
-    "columnify": "1.6.0"
+    "columnify": "1.6.0",
+    "es-toolkit": "^1.53.2"
   },
   "devDependencies": {
     "@screeps/common": "2.16.1",

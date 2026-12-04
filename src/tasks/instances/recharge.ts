@@ -1,3 +1,4 @@
+import { maxBy } from "es-toolkit/compat";
 import { getRoomRechargeables, getRoomSources } from "../../game/RoomStructures";
 import {
   roomPositionAvailableNeighbors,
@@ -10,13 +11,12 @@ import { ColonyStage } from "../../Colony";
 import { log } from "../../console/log";
 import { isResource } from "../../declarations/typeGuards";
 import { profile } from "../../profiler/decorator";
-import { maxBy, minMax } from "../../utilities/utils";
 import { Zerg } from "../../zerg/Zerg";
 import { Task } from "../Task";
 import { TaskHarvest } from "./harvest";
 import { pickupTaskName, TaskPickup } from "./pickup";
 import { TaskWithdraw, withdrawTaskName } from "./withdraw";
-import { sum, compactMap } from "../../utilities/native";
+import { clamp, compact, sumBy } from "es-toolkit";
 
 export type rechargeTargetType = HasRef & HasPos; // This is handled better in the Tasks.recharge() dispatcher
 // export type rechargeTargetType = null;
@@ -61,9 +61,8 @@ export class TaskRecharge extends Task<rechargeTargetType> {
 
     // Don't allow workers to withdraw from mining containers at lower levels
     if (creep.colony && creep.colony.stage == ColonyStage.Larva && creep.roleName == "worker") {
-      const miningSiteContainers = compactMap(
-        Object.values(creep.colony.miningSites),
-        (site) => site.overlords.mine.container,
+      const miningSiteContainers = compact(
+        Object.values(creep.colony.miningSites).map((site) => site.overlords.mine.container),
       ) as StructureContainer[];
       // if this is a mining site container, don't let creeps withdraw from it unless it is sort of full
       const CONTAINER_THRESHOLD = 1000;
@@ -91,8 +90,8 @@ export class TaskRecharge extends Task<rechargeTargetType> {
           (zerg.task.name == withdrawTaskName || zerg.task.name == pickupTaskName),
       );
 
-    const resourceOutflux = sum(otherTargeters, (other) => other.store.getFreeCapacity());
-    amount = minMax(amount - resourceOutflux, 0, creep.store.getCapacity());
+    const resourceOutflux = sumBy(otherTargeters, (other) => other.store.getFreeCapacity());
+    amount = clamp(amount - resourceOutflux, 0, creep.store.getCapacity());
     const effectiveAmount = amount / (roomPositionGetMultiRoomRangeTo(creep.pos, obj.pos) + 1);
     if (effectiveAmount <= 0) {
       return false;

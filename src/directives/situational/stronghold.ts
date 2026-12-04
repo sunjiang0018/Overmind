@@ -9,7 +9,7 @@ import { Directive } from "../Directive";
 import { DirectiveHaul } from "../resource/haul";
 import { DirectiveModularDismantle } from "../targeting/modularDismantle";
 import { DirectiveNukeTarget } from "./nukeTarget";
-import { sum } from "../../utilities/native";
+import { sum } from "es-toolkit";
 
 export const STRONGHOLD_SETUPS = {
   5: 9, // L5 is 1 fortifier, 8 of [1 fortifier, 7 melee, 9 rangers] 17
@@ -92,13 +92,16 @@ export class DirectiveStronghold extends Directive {
       if (containers) {
         returns = returns.concat(
           containers.filter(
-            (container) => container.pos.getRangeTo(this.pos) < 5 && sum(container.store) > 0,
+            (container) =>
+              container.pos.getRangeTo(this.pos) < 5 && sum(Object.values(container.store)) > 0,
           ),
         );
       }
       if (ruins) {
         returns = returns.concat(
-          ruins.filter((ruin) => ruin.pos.getRangeTo(this.pos) <= 3 && sum(ruin.store) > 0),
+          ruins.filter(
+            (ruin) => ruin.pos.getRangeTo(this.pos) <= 3 && sum(Object.values(ruin.store)) > 0,
+          ),
         );
       }
       return returns;

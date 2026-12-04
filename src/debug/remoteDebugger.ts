@@ -3,7 +3,7 @@ import { Segmenter, SEGMENTS } from "../memory/Segmenter";
 import { alignedNewline } from "../utilities/stringConstants";
 import { color } from "../utilities/utils";
 import { MUON, MY_USERNAME } from "../~settings";
-import { defaultsDeep } from "../utilities/native";
+import { defaultsDeep } from "es-toolkit/compat";
 
 const DEBUG_TIMEOUT = 1000;
 const NO_COMMAND = "No command";

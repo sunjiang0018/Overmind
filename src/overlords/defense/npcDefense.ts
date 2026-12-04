@@ -15,7 +15,7 @@ import { OverlordPriority } from "../../priorities/priorities_overlords";
 import { profile } from "../../profiler/decorator";
 import { CombatZerg } from "../../zerg/CombatZerg";
 import { Overlord } from "../Overlord";
-import { compactMap } from "../../utilities/native";
+import { compact } from "es-toolkit";
 
 /**
  * NPC defense overlord: spawns specially-optimized guards as needed to deal with standard NPC invasions
@@ -46,8 +46,8 @@ export class DefenseNPCOverlord extends Overlord {
     const targetingDirectives = DirectiveTargetSiege.find(
       getRoomFlags(guard.room),
     ) as DirectiveTargetSiege[];
-    const targetedStructures = compactMap(targetingDirectives, (directive) =>
-      directive.getTarget(),
+    const targetedStructures = compact(
+      targetingDirectives.map((directive) => directive.getTarget()),
     ) as Structure[];
     if (targetedStructures.length > 0) {
       return guard.pos.findClosestByRange(targetedStructures);

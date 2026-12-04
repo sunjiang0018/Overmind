@@ -11,7 +11,8 @@ import { SEGMENTS } from "../memory/Segmenter";
 import { NeuralZerg } from "../zerg/NeuralZerg";
 import { RL_TRAINING_VERBOSITY } from "../~settings";
 import { TrainingOpponents } from "./trainingOpponents";
-import { mapValues, size } from "../utilities/native";
+import { size } from "es-toolkit/compat";
+import { mapValues } from "es-toolkit";
 
 export type RLAction =
   | ["move", DirectionConstant]

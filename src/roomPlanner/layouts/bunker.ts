@@ -1,7 +1,7 @@
 import { Colony } from "../../Colony";
 import { packCoord } from "../../utilities/packrat";
 import { getAllStructureCoordsFromLayout, StructureLayout } from "../RoomPlanner";
-import { mapValues, zipObject } from "../../utilities/native";
+import { mapValues } from "es-toolkit";
 
 export const BUNKER_RADIUS = 6;
 
@@ -1041,7 +1041,7 @@ for (let rcl of [1, 2, 3, 4, 5, 6, 7, 8]) {
 export const allBunkerCoords = _allBunkerCoords;
 
 export const bunkerCoordLookup = mapValues(_allBunkerCoords, (coordArr: Coord[]) =>
-  zipObject(coordArr.map((c) => [packCoord(c), true])),
+  Object.fromEntries(coordArr.map((c) => [packCoord(c), true])),
 ) as { [rcl: number]: { [coordName: string]: true | undefined } };
 
 // Fast function for checking if a position is inside the bunker

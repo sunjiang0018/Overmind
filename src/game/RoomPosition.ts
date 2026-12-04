@@ -1,6 +1,7 @@
+import { minBy } from "es-toolkit/compat";
 import { isStructureWalkable } from "./Structures";
 import { Cartographer } from "../utilities/Cartographer";
-import { minBy, mod } from "../utilities/utils";
+import { mod } from "../utilities/utils";
 
 export function getRoomPositionPrint(position: RoomPosition): string {
   return (

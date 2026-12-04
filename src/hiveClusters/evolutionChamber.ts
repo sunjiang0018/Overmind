@@ -17,11 +17,11 @@ import { Abathur, Reaction } from "../resources/Abathur";
 import { BOOST_PARTS, BOOST_TIERS, BoostType, REAGENTS } from "../resources/map_resources";
 import { getPosFromBunkerCoord, reagentLabSpots } from "../roomPlanner/layouts/bunker";
 import { Stats } from "../stats/stats";
-import { randint } from "../utilities/random";
 import { rightArrow } from "../utilities/stringConstants";
 import { ema } from "../utilities/utils";
 import { HiveCluster } from "./_HiveCluster";
-import { sortBy, difference, partition, sum, compactMap } from "../utilities/native";
+import { compact, difference, partition, randomInt, sumBy } from "es-toolkit";
+import { sortBy } from "es-toolkit/compat";
 
 const LabStatus = {
   Idle: 0,
@@ -63,8 +63,10 @@ const getDefaultEvolutionChamberMemory: () => EvolutionChamberMemory = () => ({
 });
 
 function neighboringLabs(pos: RoomPosition): StructureLab[] {
-  return compactMap(getRoomPositionNeighbors(pos), (neighbor) =>
-    roomPositionLookForStructure(neighbor, STRUCTURE_LAB),
+  return compact(
+    getRoomPositionNeighbors(pos).map((neighbor) =>
+      roomPositionLookForStructure(neighbor, STRUCTURE_LAB),
+    ),
   ) as StructureLab[];
 }
 
@@ -112,8 +114,8 @@ export class EvolutionChamber extends HiveCluster {
         const reagentLabPositions = reagentLabSpots.map((coord) =>
           getPosFromBunkerCoord(coord, this.colony),
         );
-        const preferredReagentLabs = compactMap(reagentLabPositions, (pos) =>
-          roomPositionLookForStructure(pos, STRUCTURE_LAB),
+        const preferredReagentLabs = compact(
+          reagentLabPositions.map((pos) => roomPositionLookForStructure(pos, STRUCTURE_LAB)),
         );
         if (preferredReagentLabs.length == 2) {
           return <StructureLab[]>preferredReagentLabs;
@@ -653,7 +655,7 @@ export class EvolutionChamber extends HiveCluster {
       if (nextReaction) {
         this.memory.activeReaction = nextReaction;
       } else {
-        const sleepTime = EvolutionChamber.settings.sleepTime + randint(0, 20);
+        const sleepTime = EvolutionChamber.settings.sleepTime + randomInt(0, 21);
         log.info(`${this.print}: no reaction available; sleeping for ${sleepTime} ticks.`);
         this.memory.suspendReactionsUntil = Game.time + sleepTime;
       }
@@ -689,7 +691,7 @@ export class EvolutionChamber extends HiveCluster {
   private stats(): void {
     // Stats.log(`colonies.${this.colony.name}.evolutionChamber.totalProduction`, this.memory.stats.totalProduction);
     const labUsage =
-      sum(this.productLabs, (lab) => (lab.cooldown > 0 ? 1 : 0)) / this.productLabs.length;
+      sumBy(this.productLabs, (lab) => (lab.cooldown > 0 ? 1 : 0)) / this.productLabs.length;
     this.memory.stats.avgUsage = ema(labUsage, this.memory.stats.avgUsage, LAB_USAGE_WINDOW);
     Stats.log(`colonies.${this.colony.name}.evolutionChamber.avgUsage`, this.memory.stats.avgUsage);
   }

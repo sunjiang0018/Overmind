@@ -1,4 +1,5 @@
-import { defaults, remove } from "../utilities/native";
+import { remove } from "es-toolkit";
+import { defaults } from "es-toolkit/compat";
 export class Vertex {
   id: number | undefined;
   value?: any;

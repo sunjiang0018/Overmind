@@ -8,7 +8,7 @@ import { OverlordPriority } from "../../priorities/priorities_overlords";
 import { profile } from "../../profiler/decorator";
 import { Zerg } from "../../zerg/Zerg";
 import { Overlord } from "../Overlord";
-import { sortBy } from "../../utilities/native";
+import { sortBy } from "es-toolkit/compat";
 
 /**
  * Controller attacker overlord.  Spawn CLAIM creeps to mass up on a controller and attack all at once

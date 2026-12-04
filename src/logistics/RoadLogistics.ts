@@ -10,7 +10,8 @@ import { repairTaskName } from "../tasks/instances/repair";
 import { Task } from "../tasks/Task";
 import { Tasks } from "../tasks/Tasks";
 import { Zerg } from "../zerg/Zerg";
-import { sortBy, sum } from "../utilities/native";
+import { sumBy } from "es-toolkit";
+import { sortBy } from "es-toolkit/compat";
 
 const ROAD_CACHE_TIMEOUT = 25;
 
@@ -152,10 +153,10 @@ export class RoadLogistics {
         "energyToRepave:" + room.name,
         () => {
           const repairEnergy =
-            sum(this.repairableRoads(room), (road) => road.hitsMax - road.hits) / REPAIR_POWER;
+            sumBy(this.repairableRoads(room), (road) => road.hitsMax - road.hits) / REPAIR_POWER;
           const terrain = room.getTerrain();
           const buildEnergy =
-            sum(this.unbuiltRoads(room), (pos) => {
+            sumBy(this.unbuiltRoads(room), (pos) => {
               if (terrain.get(pos.x, pos.y) == TERRAIN_MASK_SWAMP) {
                 return CONSTRUCTION_COST.road * CONSTRUCTION_COST_ROAD_SWAMP_RATIO;
               } else if (terrain.get(pos.x, pos.y) == TERRAIN_MASK_WALL) {

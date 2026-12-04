@@ -27,7 +27,8 @@ import { profile } from "../profiler/decorator";
 import { Cartographer, ROOMTYPE_SOURCEKEEPER } from "../utilities/Cartographer";
 import { unpackPosList } from "../utilities/packrat";
 import { color, isAlly, rgbToHex } from "../utilities/utils";
-import { cloneDeep, defaults, isEmpty, max, compactMap } from "../utilities/native";
+import { defaults, isEmpty, max } from "es-toolkit/compat";
+import { cloneDeep, compact } from "es-toolkit";
 
 // Properties and sub-properties here shouldn't be undefined
 export interface MatrixOptions {
@@ -278,9 +279,8 @@ export class MatrixLib {
 
       if (!(skDirective && skDirective.age > 2500)) {
         const keeperLairInfo = RoomIntel.getKeeperLairInfo(room.name);
-        const chillPositions = compactMap(
-          keeperLairInfo || [],
-          (info) => info.chillPos,
+        const chillPositions = compact(
+          (keeperLairInfo || []).map((info) => info.chillPos),
         ) as RoomPosition[];
         const blockPositions: RoomPosition[] = [
           ...getRoomSourceKeepers(room).map((keeper) => keeper.pos),
@@ -383,9 +383,8 @@ export class MatrixLib {
 
       if (!(skDirective && skDirective.age > 2500)) {
         const keeperLairInfo = RoomIntel.getKeeperLairInfo(roomName);
-        const chillPositions = compactMap(
-          keeperLairInfo || [],
-          (info) => info.chillPos,
+        const chillPositions = compact(
+          (keeperLairInfo || []).map((info) => info.chillPos),
         ) as RoomPosition[];
         MatrixLib.blockWithinRange(matrix, chillPositions, 3);
       }
@@ -1062,7 +1061,7 @@ export class MatrixLib {
    * Returns the maximum value of any matrix element
    */
   static getMaxValue(matrix: CostMatrix): number {
-    return max(matrix._bits);
+    return max(matrix._bits) ?? -Infinity;
   }
 
   /**
@@ -1070,11 +1069,11 @@ export class MatrixLib {
    */
   static print(matrix: CostMatrix, opts = { equalSpacing: true, useColorMap: true }): void {
     // Figure out how big the largest value in a column is so we can align them right
-    const longestNumPerColumn: number[] = MatrixLib.getColumns(matrix).map((column) =>
-      max(column.map((n) => n.toString().length)),
+    const longestNumPerColumn: number[] = MatrixLib.getColumns(matrix).map(
+      (column) => max(column.map((n) => n.toString().length)) ?? -Infinity,
     );
     if (opts.equalSpacing) {
-      const longestNum = max(longestNumPerColumn);
+      const longestNum = max(longestNumPerColumn) ?? -Infinity;
       for (let i = 0; i < longestNumPerColumn.length; ++i) {
         longestNumPerColumn[i] = longestNum;
       }

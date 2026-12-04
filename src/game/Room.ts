@@ -3,7 +3,7 @@ import { isPlayerCreep } from "./Creep";
 import { isControllerReservedByMe, isControllerSignedByMe } from "./Structures";
 import { createTickCache } from "./cache";
 import { isAlly } from "../utilities/utils";
-import { groupBy } from "../utilities/native";
+import { groupBy } from "es-toolkit";
 
 class RoomCache {
   creeps: Creep[] | undefined = undefined;

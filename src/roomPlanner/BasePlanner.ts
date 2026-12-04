@@ -4,9 +4,9 @@ import { Colony } from "../Colony";
 import { Pathing } from "../movement/Pathing";
 import { profile } from "../profiler/decorator";
 import { packCoord } from "../utilities/packrat";
-import { minBy } from "../utilities/utils";
 import { allBunkerCoords, BUNKER_RADIUS, bunkerCoordLookup, bunkerLayout } from "./layouts/bunker";
-import { sample, compact, range } from "../utilities/native";
+import { minBy, range } from "es-toolkit/compat";
+import { compact, sampleSize, shuffle } from "es-toolkit";
 
 const MAX_SAMPLE = 10;
 const MAX_TOTAL_PATH_LENGTH = 25 * 3;
@@ -20,7 +20,7 @@ export class BasePlanner {
     }
     let allowableLocations = this.getAllowableBunkerLocations(room);
     if (allowableLocations.length > MAX_SAMPLE) {
-      allowableLocations = sample(allowableLocations, MAX_SAMPLE);
+      allowableLocations = shuffle(sampleSize(allowableLocations, MAX_SAMPLE));
     }
     const minimizePathLengthTo: RoomPosition[] = compact([
       ...getRoomSources(room),
@@ -33,13 +33,13 @@ export class BasePlanner {
         if (!ret.incomplete) {
           totalDistance += ret.path.length;
         } else {
-          totalDistance += Infinity;
+          return undefined;
         }
       }
       return totalDistance;
     };
-    const bestAnchor = minBy(allowableLocations, (pos) => totalPathLength(pos));
-    if (bestAnchor && totalPathLength(bestAnchor) <= MAX_TOTAL_PATH_LENGTH) {
+    const bestAnchor = minBy(allowableLocations, totalPathLength);
+    if (bestAnchor && (totalPathLength(bestAnchor) ?? Infinity) <= MAX_TOTAL_PATH_LENGTH) {
       return bestAnchor;
     }
   }
@@ -47,7 +47,7 @@ export class BasePlanner {
   private static getAllowableBunkerLocations(room: Room): RoomPosition[] {
     let allowableLocations = this.getNonIntersectingBunkerLocations(room.name);
     if (allowableLocations.length > MAX_SAMPLE) {
-      allowableLocations = sample(allowableLocations, MAX_SAMPLE);
+      allowableLocations = shuffle(sampleSize(allowableLocations, MAX_SAMPLE));
     }
     // Filter intersection with controller
     if (!room.controller) return [];

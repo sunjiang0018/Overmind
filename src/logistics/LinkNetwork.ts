@@ -1,7 +1,8 @@
 import { Colony } from "../Colony";
 import { getEnergyCapacity, getStoredEnergy } from "../game/Structures";
 import { profile } from "../profiler/decorator";
-import { remove, min } from "../utilities/native";
+import { remove } from "es-toolkit";
+import { min } from "es-toolkit/compat";
 
 /**
  * The link network controls the flow of energy through various links in a room and uses a greedy matching algorithm
@@ -78,10 +79,11 @@ export class LinkNetwork {
       // If a send-receive match is found, transfer that first, then remove the pair from the link lists
       if (closestTransmitLink) {
         // Send min of (all the energy in sender link, amount of available space in receiver link)
-        const amountToSend = min([
-          getStoredEnergy(closestTransmitLink),
-          getEnergyCapacity(receiveLink) - getStoredEnergy(receiveLink),
-        ]);
+        const amountToSend =
+          min([
+            getStoredEnergy(closestTransmitLink),
+            getEnergyCapacity(receiveLink) - getStoredEnergy(receiveLink),
+          ]) ?? Infinity;
         closestTransmitLink.transferEnergy(receiveLink, amountToSend);
         remove(this.transmit, (link) => link == closestTransmitLink);
         // _.remove(this.receive, link => link == receiveLink);

@@ -18,12 +18,12 @@ import { repairTaskName } from "../../tasks/instances/repair";
 import { upgradeTaskName } from "../../tasks/instances/upgrade";
 import { Tasks } from "../../tasks/Tasks";
 import { Cartographer, ROOMTYPE_CONTROLLER } from "../../utilities/Cartographer";
-import { minBy } from "../../utilities/utils";
 import { Zerg } from "../../zerg/Zerg";
 import { Overlord } from "../Overlord";
 import { isColonyDefenseActive } from "../../strategy/colonyDefense";
 import { runColonyRetreat } from "../../utilities/colonyRetreat";
-import { groupBy, sortBy, sum, remove, max, min } from "../../utilities/native";
+import { max, min, minBy, sortBy } from "es-toolkit/compat";
+import { groupBy, remove, sum, sumBy } from "es-toolkit";
 
 /**
  * Spawns general-purpose workers, which maintain a colony, performing actions such as building, repairing, fortifying,
@@ -69,8 +69,14 @@ export class WorkerOverlord extends Overlord {
         sortBy(
           getRoomBarriers(this.room).filter(
             (s) =>
-              s.hits < WorkerOverlord.settings.barrierHits[this.colony.level] &&
-              this.colony.roomPlanner.barrierPlanner.barrierShouldBeHere(s.pos),
+              (!this.colony.prioritizesController ||
+                this.colony.defcon > DEFCON.safe ||
+                s.hits < WorkerOverlord.settings.barrierHits.critical) &&
+              s.hits <
+                this.colony.roomPlanner.barrierPlanner.fortificationTarget(
+                  s,
+                  WorkerOverlord.settings.barrierHits[this.colony.level],
+                ),
           ),
           (s) => s.hits,
         ),
@@ -159,7 +165,7 @@ export class WorkerOverlord extends Overlord {
 
     // Spawn boosted workers if there is significant fortifying which needs to be done
     const totalNukeDefenseHitsRemaining = sum(Object.values(this.nukeDefenseHitsRemaining ?? {}));
-    const totalFortifyHitsRemaining = sum(this.fortifyBarriers, (barrier) =>
+    const totalFortifyHitsRemaining = sumBy(this.fortifyBarriers, (barrier) =>
       Math.max(WorkerOverlord.settings.barrierHits[this.colony.level] - barrier.hits, 0),
     );
     const approxRepairAmountPerLifetime = ((REPAIR_POWER * 50) / 3) * CREEP_LIFE_TIME;
@@ -211,7 +217,7 @@ export class WorkerOverlord extends Overlord {
         const energyMinedPerTick = sum(
           Object.values(this.colony.miningSites).map(function (site) {
             const overlord = site.overlords.mine;
-            const miningPowerAssigned = sum(overlord.miners, (miner: Zerg) =>
+            const miningPowerAssigned = sumBy(overlord.miners, (miner: Zerg) =>
               miner.getActiveBodyparts(WORK),
             );
             const saturation = Math.min(miningPowerAssigned / overlord.miningPowerNeeded, 1);
@@ -249,15 +255,16 @@ export class WorkerOverlord extends Overlord {
             return MAX_WORKERS;
           }
           const buildTicks =
-            sum(this.constructionSites, (site) => Math.max(site.progressTotal - site.progress, 0)) /
-            BUILD_POWER;
+            sumBy(this.constructionSites, (site) =>
+              Math.max(site.progressTotal - site.progress, 0),
+            ) / BUILD_POWER;
           const repairTicks =
-            sum(this.repairStructures, (structure) => structure.hitsMax - structure.hits) /
+            sumBy(this.repairStructures, (structure) => structure.hitsMax - structure.hits) /
             REPAIR_POWER;
           const activeRooms = this.colony.roomNames.filter((roomName) =>
             this.colony.isRoomActive(roomName),
           );
-          const paveTicks = sum(activeRooms, (roomName) =>
+          const paveTicks = sumBy(activeRooms, (roomName) =>
             this.colony.roadLogistics.energyToRepave(roomName),
           );
           let fortifyTicks = 0;
@@ -266,7 +273,7 @@ export class WorkerOverlord extends Overlord {
           if (shouldFortify) {
             fortifyTicks =
               (0.25 *
-                sum(this.fortifyBarriers, (barrier) =>
+                sumBy(this.fortifyBarriers, (barrier) =>
                   Math.max(
                     0,
                     WorkerOverlord.settings.barrierHits[this.colony.level] - barrier.hits,
@@ -290,6 +297,9 @@ export class WorkerOverlord extends Overlord {
 
     if (this.useBoostedRepair) {
       setup = CreepSetup.boosted(setup, ["construct"]);
+    }
+    if (this.colony.prioritizesController && this.criticalBarriers.length) {
+      numWorkers = Math.max(1, numWorkers);
     }
     this.wishlist(numWorkers, setup);
   }
@@ -406,10 +416,12 @@ export class WorkerOverlord extends Overlord {
 
   private fortifyActions(worker: Zerg, fortifyStructures = this.fortifyBarriers): boolean {
     let lowBarriers: (StructureWall | StructureRampart)[];
-    const highestBarrierHits = max(fortifyStructures, (structure) => structure.hits);
+    const highestBarrierHits =
+      max(fortifyStructures.map((structure) => structure.hits)) ?? -Infinity;
     if (highestBarrierHits > WorkerOverlord.settings.hitTolerance) {
       // At high barrier HP, fortify only structures that are within a threshold of the lowest
-      const lowestBarrierHits = min(fortifyStructures, (structure) => structure.hits);
+      const lowestBarrierHits =
+        min(fortifyStructures.map((structure) => structure.hits)) ?? Infinity;
       lowBarriers = fortifyStructures.filter(
         (structure) => structure.hits <= lowestBarrierHits + WorkerOverlord.settings.hitTolerance,
       );
@@ -420,7 +432,15 @@ export class WorkerOverlord extends Overlord {
     }
     const target = roomPositionFindClosestByMultiRoomRange(worker.pos, lowBarriers);
     if (target) {
-      worker.task = Tasks.fortify(target);
+      const barrierPlanner = this.colony.roomPlanner.barrierPlanner;
+      const targetHits =
+        target.structureType === STRUCTURE_WALL && barrierPlanner.wallShouldBeHere(target.pos)
+          ? barrierPlanner.fortificationTarget(
+              target,
+              WorkerOverlord.settings.barrierHits[this.colony.level],
+            )
+          : undefined;
+      worker.task = Tasks.fortify(target, targetHits);
       return true;
     } else {
       return false;
@@ -430,16 +450,18 @@ export class WorkerOverlord extends Overlord {
   private nukeFortifyActions(worker: Zerg, fortifyStructures = this.nukeDefenseRamparts): boolean {
     const target = minBy(fortifyStructures, (rampart) => {
       const structuresUnderRampart = rampart.pos.lookFor(LOOK_STRUCTURES);
-      return min(structuresUnderRampart, (structure) => {
-        const priority = FortifyPriorities.findIndex((sType) => sType == structure.structureType);
-        if (priority >= 0) {
-          // if found
-          return priority;
-        } else {
-          // not found
-          return 999;
-        }
-      });
+      return min(
+        structuresUnderRampart.map((structure) => {
+          const priority = FortifyPriorities.findIndex((sType) => sType == structure.structureType);
+          if (priority >= 0) {
+            // if found
+            return priority;
+          } else {
+            // not found
+            return 999;
+          }
+        }),
+      );
     });
     if (target) {
       worker.task = Tasks.fortify(target);
@@ -511,6 +533,9 @@ export class WorkerOverlord extends Overlord {
       // Upgrade controller if less than RCL8 or no upgraders
       if (
         (this.colony.level < 8 || this.colony.upgradeSite.overlord.upgraders.length == 0) &&
+        (!this.colony.prioritizesController ||
+          !this.colony.storage ||
+          this.colony.upgradeSite.surplusEnergy > 0) &&
         this.colony.defcon == DEFCON.safe
       ) {
         if (this.upgradeActions(worker)) return;

@@ -4,7 +4,7 @@ import { getStoreContents } from "../../game/Structures";
 import { profile } from "../../profiler/decorator";
 import { Task } from "../Task";
 import { withdrawTargetType } from "./withdraw";
-import { sum } from "../../utilities/native";
+import { sum } from "es-toolkit";
 
 export type withdrawAllTargetType = AnyStoreStructure;
 
@@ -18,11 +18,11 @@ export class TaskWithdrawAll extends Task<withdrawTargetType> {
   }
 
   isValidTask() {
-    return sum(this.creep.store) < this.creep.store.getCapacity();
+    return sum(Object.values(this.creep.store)) < this.creep.store.getCapacity();
   }
 
   isValidTarget() {
-    return !!this.target && sum(this.target.store) > 0;
+    return !!this.target && sum(Object.values(this.target.store)) > 0;
   }
 
   work() {

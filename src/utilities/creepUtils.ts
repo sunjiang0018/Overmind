@@ -1,26 +1,19 @@
-// Creep utilities that don't belong anywhere else
+import { compact, countBy, uniq, zipObject } from "es-toolkit";
 
-/** Lists boosts in first-occurrence order without allocating a mapped body array. */
+/** Lists boosts in first-occurrence order. */
 export function getBodyBoosts(body: BodyPartDefinition[]): ResourceConstant[] {
-  const boosts: ResourceConstant[] = [];
-  body.forEach((part) => {
-    const boost = part.boost as ResourceConstant | undefined;
-    if (boost && !boosts.includes(boost)) {
-      boosts.push(boost);
-    }
-  });
-  return boosts;
+  return uniq(compact(body.map((part) => part.boost as ResourceConstant | undefined)));
 }
 
 /** Builds the ordinary-object name lookup used during creep synchronization. */
 export function getNameLookup(units: { name: string }[] | null | undefined): {
   [name: string]: boolean;
 } {
-  const names: { [name: string]: boolean } = {};
-  for (const unit of units || []) {
-    names[unit.name] = true;
-  }
-  return names;
+  const names = (units ?? []).map((unit) => unit.name);
+  return zipObject(
+    names,
+    names.map(() => true),
+  );
 }
 
 // TODO should probably live in combat intell or something similar
@@ -60,9 +53,8 @@ export function calculateBodyPotential(
     heal: 0,
     claim: 0,
   };
-  body.forEach(function (bodyPart) {
-    // Needs boost logic
-    tally[bodyPart.type] += 1;
-  });
-  return tally;
+  return Object.assign(
+    tally,
+    countBy(body, (part) => part.type),
+  );
 }

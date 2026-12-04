@@ -193,3 +193,17 @@ test("compressed room memory keys round-trip without ambient enum globals", () =
   assert.equal(result.decoded.bunkerAnchor.x, 11);
   assert.equal(result.lastVisible, 777);
 });
+
+test("cache refresh groups creep assignments with missing and reserved memory keys", () => {
+  const { context } = loadBundle(bundle);
+  const assigned = { name: "assigned", memory: { C: "W1N1", O: "mine", role: "__proto__" } };
+  const unassigned = { name: "unassigned", memory: { role: "worker" } };
+  context.Game.creeps = { assigned, unassigned };
+  context.Overmind.cache.refresh();
+  const { creepsByColony, overlords } = context.Overmind.cache;
+  assert.equal(creepsByColony.W1N1[0], assigned);
+  assert.equal(creepsByColony.undefined[0], unassigned);
+  assert.equal(Object.getPrototypeOf(overlords.mine), null);
+  assert.equal(overlords.mine.__proto__[0], "assigned");
+  assert.equal(overlords.undefined.worker[0], "unassigned");
+});

@@ -22,7 +22,8 @@ import { TaskCollectMine } from "../../tasks/instances/collectMine";
 import { Tasks } from "../../tasks/Tasks";
 import { Zerg } from "../../zerg/Zerg";
 import { Overlord, OverlordMemory } from "../Overlord";
-import { sum, sortBy, last, compact } from "../../utilities/native";
+import { sortBy } from "es-toolkit/compat";
+import { compact, last, sum, sumBy } from "es-toolkit";
 
 export interface TransportOverlordMemory extends OverlordMemory {
   transporterSaturation: number;
@@ -75,9 +76,16 @@ export class TransportOverlord extends Overlord {
 
     // Add transport power needed to move to upgradeSite
     if (this.colony.upgradeSite.battery) {
+      const site = this.colony.upgradeSite;
+      const workToSupply = this.colony.prioritizesController
+        ? Math.min(
+            site.upgradePowerNeeded,
+            sumBy(site.overlord.upgraders, (u) => u.getActiveBodyparts(WORK)),
+          )
+        : site.upgradePowerNeeded;
       transportPower +=
         UPGRADE_CONTROLLER_POWER *
-        this.colony.upgradeSite.upgradePowerNeeded *
+        workToSupply *
         scaling *
         (Pathing.distance(this.colony.pos, this.colony.upgradeSite.battery.pos) || 0);
     }
@@ -100,7 +108,7 @@ export class TransportOverlord extends Overlord {
     const transportPowerEach = setup.getBodyPotential(CARRY, this.colony);
     const neededTransportPower = this.neededTransportPower();
 
-    const currentTransportPower = sum(this.transporters, (t) => t.bodypartCounts[CARRY]);
+    const currentTransportPower = sumBy(this.transporters, (t) => t.bodypartCounts[CARRY]);
     this.memory.transporterSaturation = currentTransportPower / neededTransportPower;
 
     const numTransporters = Math.ceil((1.2 * neededTransportPower) / transportPowerEach + 0.1); // div by zero error
@@ -187,7 +195,7 @@ export class TransportOverlord extends Overlord {
           const buffer = deref(bestChoice.targetRef) as BufferTarget;
           const withdrawAmount = Math.min(
             buffer.store[request.resourceType] || 0,
-            transporter.store.getCapacity() - sum(transporter.store),
+            transporter.store.getCapacity() - sum(Object.values(transporter.store)),
             amount,
           );
           task = task.fork(Tasks.withdraw(buffer, request.resourceType, withdrawAmount));
@@ -234,7 +242,7 @@ export class TransportOverlord extends Overlord {
     } else {
       if (this.supplyWithoutStorage(transporter)) return;
       // If nothing to do, put everything in a store structure
-      if (sum(transporter.store) > 0) {
+      if (sum(Object.values(transporter.store)) > 0) {
         if (transporter.hasMineralsInCarry) {
           const target = this.colony.terminal || this.colony.storage;
           if (target) {

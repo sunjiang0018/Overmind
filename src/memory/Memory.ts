@@ -11,7 +11,7 @@ import {
   PROFILER_COLONY_LIMIT,
   USE_SCREEPS_PROFILER,
 } from "../~settings";
-import { defaultsDeep, isEmpty } from "../utilities/native";
+import { defaultsDeep, isEmpty } from "es-toolkit/compat";
 
 export enum Autonomy {
   Manual = 0,

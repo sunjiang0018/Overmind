@@ -17,10 +17,11 @@ import {
 } from "../../roomPlanner/layouts/bunker";
 import { Task } from "../../tasks/Task";
 import { Tasks } from "../../tasks/Tasks";
-import { hasMinerals, mergeSum, minBy } from "../../utilities/utils";
+import { hasMinerals, mergeSum } from "../../utilities/utils";
 import { Zerg } from "../../zerg/Zerg";
 import { Overlord } from "../Overlord";
-import { compact, zipObject, sum, sortBy } from "../../utilities/native";
+import { minBy, sortBy } from "es-toolkit/compat";
+import { compact, sum } from "es-toolkit";
 
 import { isSupplyStructure, refillPassingQueen, type SupplyStructure } from "./queenDelivery";
 
@@ -100,7 +101,7 @@ export class BunkerQueenOverlord extends Overlord {
    * and assigns them to the attending queens.
    */
   private computeQueenAssignments() {
-    this.assignments = zipObject(this.queens.map((queen) => [queen.name, {}]));
+    this.assignments = Object.fromEntries(this.queens.map((queen) => [queen.name, {}]));
     const activeQueens = this.queens.filter((queen) => !queen.spawning);
     this.numActiveQueens = activeQueens.length;
     if (this.numActiveQueens > 0) {
@@ -113,7 +114,10 @@ export class BunkerQueenOverlord extends Overlord {
       let i = 0;
       for (const quadrant of quadrantAssignmentOrder) {
         const queen = activeQueens[i % activeQueens.length];
-        Object.assign(this.assignments[queen.name], zipObject(quadrant.map((s) => [s.id, true])));
+        Object.assign(
+          this.assignments[queen.name],
+          Object.fromEntries(quadrant.map((s) => [s.id, true])),
+        );
         i++;
       }
     }
@@ -159,7 +163,7 @@ export class BunkerQueenOverlord extends Overlord {
     const supplyTasks: Task<any>[] = [];
     for (const request of supplyRequests) {
       // stop when carry will be full
-      const remainingAmount = queen.store.getCapacity() - sum(queenCarry);
+      const remainingAmount = queen.store.getCapacity() - sum(Object.values(queenCarry));
       if (remainingAmount == 0) break;
       // figure out how much you can withdraw
       let amount = Math.min(request.amount, remainingAmount);
@@ -178,7 +182,7 @@ export class BunkerQueenOverlord extends Overlord {
     // Keep energy between delivery rounds, leaving room for this round's minerals.
     const capacity = queen.store.getCapacity();
     const energyDemand = queenCarry.energy || 0;
-    const mineralDemand = sum(queenCarry) - energyDemand;
+    const mineralDemand = sum(Object.values(queenCarry)) - energyDemand;
     const keptEnergy = Math.min(carriedEnergy, capacity - mineralDemand);
     let queenPos = queen.pos;
     const unloadMinerals = hasMinerals(queen.store);
@@ -202,7 +206,7 @@ export class BunkerQueenOverlord extends Overlord {
       const targets = this.storeStructures.filter((source) =>
         neededResources.every((resource) => source.store[resource] >= queenCarry[resource]),
       );
-      const distance = (target: SupplySource) => Pathing.distance(queenPos, target.pos) ?? Infinity;
+      const distance = (target: SupplySource) => Pathing.distance(queenPos, target.pos);
       const closest = minBy(targets, distance) || minBy(this.storeStructures, distance);
       if (!closest) return null;
       for (const resource of neededResources) {
@@ -267,7 +271,7 @@ export class BunkerQueenOverlord extends Overlord {
     const tasks: Task<any>[] = [];
     const transferTarget = this.colony.terminal || this.colony.storage || this.batteries[0];
     // Step 1: empty all contents (this shouldn't be necessary since queen is normally empty at this point)
-    if (sum(queen.store) > 0) {
+    if (sum(Object.values(queen.store)) > 0) {
       if (transferTarget) {
         tasks.push(Tasks.transferAll(transferTarget));
       } else {
@@ -289,7 +293,7 @@ export class BunkerQueenOverlord extends Overlord {
     }
     for (const request of withdrawRequests) {
       // stop when carry will be full
-      const remainingAmount = queen.store.getCapacity() - sum(queenCarry);
+      const remainingAmount = queen.store.getCapacity() - sum(Object.values(queenCarry));
       if (remainingAmount == 0) break;
       // figure out how much you can withdraw
       const amount = Math.min(request.amount, remainingAmount);

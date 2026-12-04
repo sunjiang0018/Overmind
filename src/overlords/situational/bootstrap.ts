@@ -16,7 +16,8 @@ import { profile } from "../../profiler/decorator";
 import { Tasks } from "../../tasks/Tasks";
 import { Zerg } from "../../zerg/Zerg";
 import { Overlord } from "../Overlord";
-import { compact, sortBy, sum, flatten } from "../../utilities/native";
+import { compact, flatten, sumBy } from "es-toolkit";
+import { sortBy } from "es-toolkit/compat";
 
 /**
  * Bootstrapping overlord: spawns small miners and suppliers to recover from a catastrohpic colony crash
@@ -76,7 +77,7 @@ export class BootstrappingOverlord extends Overlord {
     const allMiners = flatten(
       miningOverlordsInRoom.map((overlord) => overlord.lifetimeFilter(overlord.miners)),
     );
-    const allMiningPower = sum(allMiners, (creep) => creep.getActiveBodyparts(WORK));
+    const allMiningPower = sumBy(allMiners, (creep) => creep.getActiveBodyparts(WORK));
     let sizeLimit: number;
     if (allMiningPower == 0) {
       sizeLimit = Math.min(Math.floor(this.colony.room.energyAvailable / bodyCost(pattern)), 3);
@@ -92,7 +93,7 @@ export class BootstrappingOverlord extends Overlord {
     // Create a bootstrapMiners and donate them to the miningSite overlords as needed
     for (const overlord of miningOverlordsInRoom) {
       const filteredMiners = this.lifetimeFilter(overlord.miners);
-      const miningPowerAssigned = sum(this.lifetimeFilter(overlord.miners), (creep) =>
+      const miningPowerAssigned = sumBy(this.lifetimeFilter(overlord.miners), (creep) =>
         creep.getActiveBodyparts(WORK),
       );
       if (
@@ -114,7 +115,7 @@ export class BootstrappingOverlord extends Overlord {
 
   init() {
     // If you are super low on energy, spawn one miner, then a filler, then rest of the miners
-    const totalEnergyInRoom = sum(this.withdrawStructures, (structure) => structure.store.energy);
+    const totalEnergyInRoom = sumBy(this.withdrawStructures, (structure) => structure.store.energy);
     const costToMakeNormalMinerAndFiller =
       patternCost(Setups.drones.miners.emergency) * 3 + patternCost(Setups.filler); // costs 1000
     if (totalEnergyInRoom < costToMakeNormalMinerAndFiller) {

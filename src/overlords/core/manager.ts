@@ -1,3 +1,4 @@
+import { minBy } from "es-toolkit/compat";
 import { getStoredEnergy } from "../../game/Structures";
 import { getRoomPositionRoom } from "../../game/RoomPosition";
 import { getRoomBarriers, getRoomSpawns } from "../../game/RoomStructures";
@@ -12,11 +13,10 @@ import { OverlordPriority } from "../../priorities/priorities_overlords";
 import { profile } from "../../profiler/decorator";
 import { Abathur } from "../../resources/Abathur";
 import { Tasks } from "../../tasks/Tasks";
-import { minBy } from "../../utilities/utils";
 import { Zerg } from "../../zerg/Zerg";
 import { Overlord } from "../Overlord";
 import { WorkerOverlord } from "./worker";
-import { zipObject } from "../../utilities/native";
+import { zipObject } from "es-toolkit";
 
 const TERMINAL_THRESHOLDS = {
   energy: {
@@ -276,6 +276,11 @@ export class CommandCenterOverlord extends Overlord {
         if (sellOrderForResource) {
           target = Math.max(target, sellOrderForResource.remainingAmount);
         }
+      }
+      if (resource === RESOURCE_ENERGY && this.colony.prioritizesController) {
+        // Keep a small transaction float and release the rest to local logistics.
+        target = 1000;
+        tolerance = 0;
       }
 
       // Move stuff from terminal into storage

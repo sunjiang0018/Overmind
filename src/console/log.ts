@@ -1,7 +1,7 @@
 import { getRoomPositionPrint } from "../game/RoomPosition";
 import { profile } from "../profiler/decorator";
 import { color } from "../utilities/utils";
-import { defaultsDeep } from "../utilities/native";
+import { defaultsDeep } from "es-toolkit/compat";
 
 export enum LogLevels {
   ERROR, // log.level = 0

@@ -1,6 +1,6 @@
 import { profile } from "../../profiler/decorator";
 import { Directive } from "../Directive";
-import { defaultsDeep } from "../../utilities/native";
+import { defaultsDeep } from "es-toolkit/compat";
 
 interface DirectiveEmptyMemory extends FlagMemory {}
 

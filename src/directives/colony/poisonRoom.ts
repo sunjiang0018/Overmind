@@ -18,7 +18,7 @@ import { MY_USERNAME } from "../../~settings";
 import { DirectiveOutpostDefense } from "../defense/outpostDefense";
 import { Directive } from "../Directive";
 import { DirectiveControllerAttack } from "../offense/controllerAttack";
-import { compact, uniqueBy, flatten } from "../../utilities/native";
+import { compact, flatten, uniqBy } from "es-toolkit";
 
 /**
  * Poison sources in remote rooms by claiming controller, walling in its sources and controller then unclaiming it.
@@ -81,7 +81,7 @@ export class DirectivePoisonRoom extends Directive {
    */
   static roomAlreadyPoisoned(room: Room): boolean {
     const thingsToBlock = compact([room.controller, ...getRoomSources(room)]) as RoomObject[];
-    const neighborTiles = uniqueBy(
+    const neighborTiles = uniqBy(
       flatten(thingsToBlock.map((obj) => getRoomPositionNeighbors(obj.pos))),
       (pos) => packPos(pos),
     );
@@ -125,7 +125,7 @@ export class DirectivePoisonRoom extends Directive {
         this.room.controller,
         ...getRoomSources(this.room),
       ]) as RoomObject[];
-      const neighborTiles = uniqueBy(
+      const neighborTiles = uniqBy(
         flatten(thingsToBlock.map((obj) => getRoomPositionNeighbors(obj.pos))),
         (pos) => packPos(pos),
       );

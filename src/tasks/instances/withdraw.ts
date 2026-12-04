@@ -2,7 +2,7 @@
 
 import { profile } from "../../profiler/decorator";
 import { Task } from "../Task";
-import { sum } from "../../utilities/native";
+import { sum } from "es-toolkit";
 
 export type withdrawTargetType = AnyStoreStructure;
 
@@ -31,7 +31,7 @@ export class TaskWithdraw extends Task<withdrawTargetType> {
 
   isValidTask() {
     const amount = this.data.amount || 1;
-    return sum(this.creep.store) <= this.creep.store.getCapacity() - amount;
+    return sum(Object.values(this.creep.store)) <= this.creep.store.getCapacity() - amount;
   }
 
   isValidTarget() {

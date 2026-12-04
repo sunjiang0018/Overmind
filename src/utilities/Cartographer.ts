@@ -1,5 +1,5 @@
 import { profile } from "../profiler/decorator";
-import { flatten } from "./native";
+import { flatten } from "es-toolkit";
 
 export const ROOMTYPE_SOURCEKEEPER = "SK";
 export const ROOMTYPE_CORE = "CORE";

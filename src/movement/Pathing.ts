@@ -14,11 +14,12 @@ import {
 } from "../matrix/MatrixLib";
 import { profile } from "../profiler/decorator";
 import { packPos, packPosList } from "../utilities/packrat";
-import { isAlly, minBy } from "../utilities/utils";
+import { isAlly } from "../utilities/utils";
 import { AnyZerg } from "../zerg/AnyZerg";
 import { normalizePos } from "./helpers";
 import { SwarmMoveOptions } from "./Movement";
-import { pick, defaults, last, range, unique } from "../utilities/native";
+import { last, pick, uniq } from "es-toolkit";
+import { defaults, minBy, range } from "es-toolkit/compat";
 
 export type FIND_EXIT_PORTAL = 42;
 export const FIND_EXIT_PORTAL: FIND_EXIT_PORTAL = 42;
@@ -92,7 +93,9 @@ export const getDefaultPathOptions: () => PathOptions = () => ({
 /**
  * Selects the properties of PathOptions that are also on MatrixOptions.
  */
-const _defaultMatrixOptionsKeys = Object.keys(getDefaultMatrixOptions() ?? {});
+const _defaultMatrixOptionsKeys = Object.keys(
+  getDefaultMatrixOptions() ?? {},
+) as (keyof PathOptions)[];
 
 function getMatrixOptsFromPathOpts(opts: PathOptions): Partial<MatrixOptions> {
   const matrixOpts = pick(opts, _defaultMatrixOptionsKeys) as Partial<MatrixOptions>;
@@ -205,7 +208,8 @@ export class Pathing {
       // if the path is incomplete then we'll let it get handled at the end of this method
       if (!path1ret.incomplete) {
         const lastPosInPath = last(path1ret.path);
-        const usedPortal = portals.find((portal) => portal.pos.isEqualTo(lastPosInPath));
+        const usedPortal =
+          lastPosInPath && portals.find((portal) => portal.pos.isEqualTo(lastPosInPath));
         if (usedPortal) {
           portalUsed = usedPortal;
           const portalDest = usedPortal.destination;
@@ -303,7 +307,7 @@ export class Pathing {
         return;
       }
       const bestPortalDest = minBy(
-        unique(portalInfo.map((portal) => portal.destination.roomName)),
+        uniq(portalInfo.map((portal) => portal.destination.roomName)),
         (portalDest) => Game.map.getRoomLinearDistance(portalDest, destination),
       ) as string | undefined;
       return bestPortalDest;
@@ -389,10 +393,10 @@ export class Pathing {
           if (portalRouteLength < directRouteLength) {
             return portalRouteLength;
           } else {
-            return false; // no sense using portals if it make the route even longer
+            return undefined; // no sense using portals if it make the route even longer
           }
         } else {
-          return false;
+          return undefined;
         }
       });
 

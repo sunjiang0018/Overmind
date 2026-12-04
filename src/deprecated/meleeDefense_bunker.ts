@@ -1,3 +1,4 @@
+import { minBy } from "es-toolkit/compat";
 // // archer overlord - spawns defender/healer pairs for sustained combat
 //
 // import {OverlordPriority} from '../../priorities/priorities_overlords';
@@ -7,8 +8,7 @@
 // import {CombatIntel} from '../../intel/combatIntel';
 // import {GuardPairOverlord} from './guardPair';
 // import {CreepSetup} from '../CreepSetup';
-// import {minBy} from '../../utilities/utils';
-// import {log} from '../../console/log';
+// // import {log} from '../../console/log';
 // import {Overlord} from '../Overlord';
 // import {CombatZerg} from '../../zerg/CombatZerg';
 // import {CombatTargeting} from '../../targeting/CombatTargeting';

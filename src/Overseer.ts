@@ -1,3 +1,4 @@
+import { minBy } from "es-toolkit/compat";
 import { MEM, RMEM } from "./memory/MemoryKeys";
 import { getRoomPositionPrint } from "./game/RoomPosition";
 import {
@@ -54,11 +55,10 @@ import {
   canClaimAnotherRoom,
   getAllRooms,
   hasJustSpawned,
-  minBy,
   onPublicServer,
 } from "./utilities/utils";
 import { MUON, MY_USERNAME, USE_TRY_CATCH } from "./~settings";
-import { groupBy, remove, sum, compact } from "./utilities/native";
+import { compact, groupBy, remove, sum, sumBy } from "es-toolkit";
 
 // export const DIRECTIVE_CHECK_FREQUENCY = 2;
 
@@ -230,9 +230,10 @@ export class Overseer implements IOverseer {
     }
     // Place a logistics request directive for every tombstone with non-empty store that isn't on a container
     for (const tombstone of colony.tombstones) {
+      const stored = sum(Object.values(tombstone.store));
       if (
-        sum(tombstone.store) > LogisticsNetwork.settings.droppedEnergyThreshold ||
-        sum(tombstone.store) > tombstone.store.energy
+        stored > LogisticsNetwork.settings.droppedEnergyThreshold ||
+        stored > tombstone.store.energy
       ) {
         if (colony.bunker && tombstone.pos.isEqualTo(colony.bunker.anchor)) continue;
         colony.logisticsNetwork.requestOutput(tombstone, { resourceType: "all" });
@@ -449,12 +450,11 @@ export class Overseer implements IOverseer {
   }
 
   private handleNewOutposts(colony: Colony) {
-    const numSources = sum(
-      colony.roomNames, // TODO: rewrite to include suspension?
-      (roomName) =>
-        Memory.rooms[roomName] && Memory.rooms[roomName][RMEM.SOURCES]
-          ? Memory.rooms[roomName][RMEM.SOURCES]!.length
-          : 0,
+    // TODO: rewrite to include suspension?
+    const numSources = sumBy(colony.roomNames, (roomName) =>
+      Memory.rooms[roomName] && Memory.rooms[roomName][RMEM.SOURCES]
+        ? Memory.rooms[roomName][RMEM.SOURCES]!.length
+        : 0,
     );
     const numRemotes = numSources - getRoomSources(colony.room).length;
     let neededRemotes = Colony.settings.remoteSourcesByLevel[colony.level];
@@ -467,16 +467,16 @@ export class Overseer implements IOverseer {
       const origin = colony.pos;
       const bestOutpost = minBy(possibleOutposts, function (outpostName) {
         const sourceInfo = RoomIntel.getSourceInfo(outpostName);
-        if (!sourceInfo) return false;
+        if (!sourceInfo) return undefined;
         const sourceDistances = sourceInfo.map((src) => Pathing.distance(origin, src.pos));
         if (
           sourceDistances.some(
             (dist) => dist == undefined || dist > Colony.settings.maxSourceDistance,
           )
         ) {
-          return false;
+          return undefined;
         }
-        return sum(sourceDistances) / sourceDistances.length;
+        return sumBy(sourceDistances, (distance) => distance!) / sourceDistances.length;
       });
 
       if (bestOutpost) {

@@ -3,7 +3,8 @@ import { log } from "../console/log";
 import { profile } from "../profiler/decorator";
 import { BoostType } from "../resources/map_resources";
 import { Roles } from "./setups";
-import { clone, sum, defaults, max, range, compact } from "../utilities/native";
+import { clone, compact, sum, sumBy } from "es-toolkit";
+import { defaults, max, range } from "es-toolkit/compat";
 
 type PartNonMove = "attack" | "ranged" | "heal" | "tough" | "work" | "carry" | "claim";
 
@@ -198,7 +199,7 @@ export class CombatCreepSetup /*extends CreepSetup*/ {
       }
     }
     if (
-      sum(opts.boosts, (b) =>
+      sumBy(opts.boosts, (b) =>
         ["dismantle", "upgrade", "construct", "harvest"].includes(b) ? 1 : 0,
       ) > 1
     ) {
@@ -237,10 +238,8 @@ export class CombatCreepSetup /*extends CreepSetup*/ {
     const nonZeroParts = Object.keys(opts.bodyRatio ?? {}).filter(
       (part) => (<{ [p: string]: number }>opts.bodyRatio)[part] > 0,
     );
-    const maxPartCost = max(
-      nonZeroParts,
-      (part) => (<{ [p: string]: number }>BODYPART_COSTS)[part],
-    );
+    const maxPartCost =
+      max(nonZeroParts.map((part) => (<{ [p: string]: number }>BODYPART_COSTS)[part])) ?? -Infinity;
 
     // Initialize body counts object
     const bodyCounts = {
@@ -262,13 +261,13 @@ export class CombatCreepSetup /*extends CreepSetup*/ {
 
     // Keep adding stuff until you run out of space on the body or out of energy capacity in the room
     while (
-      sum(bodyCounts) < MAX_CREEP_SIZE &&
+      sum(Object.values(bodyCounts)) < MAX_CREEP_SIZE &&
       cost <= colony.room.energyCapacityAvailable - maxPartCost
     ) {
       // Highest priority is add move parts to maintain the target move speed
       const weightedParts = unweightedCarryParts
-        ? sum(bodyCounts) - bodyCounts.move - bodyCounts.carry
-        : sum(bodyCounts) - bodyCounts.move;
+        ? sum(Object.values(bodyCounts)) - bodyCounts.move - bodyCounts.carry
+        : sum(Object.values(bodyCounts)) - bodyCounts.move;
       if (weightedParts >= moveRatio * bodyCounts.move) {
         bodyCounts.move++;
         cost += BODYPART_COST[MOVE];

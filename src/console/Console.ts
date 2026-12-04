@@ -14,7 +14,7 @@ import { color, printRoomName, toColumns } from "../utilities/utils";
 import { asciiLogoRL, asciiLogoSmall } from "./logos";
 import { DEFAULT_OVERMIND_SIGNATURE, USE_SCREEPS_PROFILER } from "../~settings";
 import { log } from "./log";
-import { max, isEmpty } from "../utilities/native";
+import { isEmpty, max } from "es-toolkit/compat";
 
 type RecursiveObject = { [key: string]: number | RecursiveObject };
 
@@ -126,7 +126,7 @@ export class OvermindConsole {
 
     // Console list
     const descrMsg = toColumns(descr, { justify: true, padChar: "." });
-    const maxLineLength = max(descrMsg, (line) => line.length) + 2;
+    const maxLineLength = (max(descrMsg.map((line) => line.length)) ?? -Infinity) + 2;
     msg += "Console Commands: ".padEnd(maxLineLength, "=") + "\n" + descrMsg.join("\n");
 
     msg += "\n\nRefer to the repository for more information\n";

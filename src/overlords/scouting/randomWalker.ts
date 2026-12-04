@@ -9,7 +9,7 @@ import { Tasks } from "../../tasks/Tasks";
 import { Zerg } from "../../zerg/Zerg";
 import { Overlord } from "../Overlord";
 import { RANDOM_SCOUT_COUNT } from "../../~settings";
-import { sample } from "../../utilities/native";
+import { sample } from "es-toolkit";
 
 /**
  * Sends out scouts which randomly traverse rooms to uncover possible expansion locations and gather intel

@@ -1,3 +1,4 @@
+import { minBy } from "es-toolkit/compat";
 import type { Colony } from "../../Colony";
 import { CreepSetup } from "../../creepSetups/CreepSetup";
 import { Roles } from "../../creepSetups/setups";
@@ -17,7 +18,6 @@ import {
   isControllerRampartDeferred,
   isColonyDefenseActive,
 } from "../../strategy/colonyDefense";
-import { minBy } from "../../utilities/utils";
 import { CombatZerg } from "../../zerg/CombatZerg";
 import { Zerg } from "../../zerg/Zerg";
 import { Overlord } from "../Overlord";

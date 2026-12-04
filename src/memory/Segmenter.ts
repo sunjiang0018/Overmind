@@ -1,5 +1,5 @@
 import { profile } from "../profiler/decorator";
-import { defaultsDeep } from "../utilities/native";
+import { defaultsDeep } from "es-toolkit/compat";
 
 const MAX_ACTIVE_SEGMENTS = 10;
 

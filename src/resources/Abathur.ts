@@ -17,7 +17,7 @@ import {
   INTERMEDIATE_REACTANTS,
   REAGENTS,
 } from "./map_resources";
-import { range, isEmpty } from "../utilities/native";
+import { isEmpty, range } from "es-toolkit/compat";
 
 export const REACTION_PRIORITIES = [
   // T1 Boosts

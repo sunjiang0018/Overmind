@@ -2,7 +2,7 @@ import { isPositionVisible, roomPositionLookForStructure } from "../../game/Room
 import { HaulingOverlord } from "../../overlords/situational/hauler";
 import { profile } from "../../profiler/decorator";
 import { Directive } from "../Directive";
-import { groupBy, sum } from "../../utilities/native";
+import { groupBy, sum, sumBy } from "es-toolkit";
 
 interface DirectiveHaulMemory extends FlagMemory {
   totalResources?: number;
@@ -72,7 +72,7 @@ export class DirectiveHaul extends Directive {
         <StructureTerminal>roomPositionLookForStructure(this.pos, STRUCTURE_TERMINAL) ||
         <StructureNuker>roomPositionLookForStructure(this.pos, STRUCTURE_NUKER) ||
         <StructureContainer>roomPositionLookForStructure(this.pos, STRUCTURE_CONTAINER) ||
-        <Ruin>this.pos.lookFor(LOOK_RUINS).filter((ruin) => sum(ruin.store) > 0)[0]
+        <Ruin>this.pos.lookFor(LOOK_RUINS).filter((ruin) => sum(Object.values(ruin.store)) > 0)[0]
       );
     }
     return undefined;
@@ -89,7 +89,7 @@ export class DirectiveHaul extends Directive {
       }
       // Merge with drops
       for (const resourceType of Object.keys(this.drops ?? {}) as ResourceConstant[]) {
-        const totalResourceAmount = sum(this.drops[resourceType], (drop) => drop.amount);
+        const totalResourceAmount = sumBy(this.drops[resourceType], (drop) => drop.amount);
         if (store[resourceType]) {
           store[resourceType]! += totalResourceAmount;
         } else {
@@ -107,7 +107,7 @@ export class DirectiveHaul extends Directive {
    */
   get totalResources(): number {
     if (isPositionVisible(this.pos) && this.store) {
-      this.memory.totalResources = sum(this.store); // update total amount remaining
+      this.memory.totalResources = sum(Object.values(this.store)); // update total amount remaining
     } else {
       if (this.memory.totalResources == undefined) {
         return 1000; // pick some non-zero number so that haulers will spawn
@@ -126,7 +126,7 @@ export class DirectiveHaul extends Directive {
   }
 
   run(): void {
-    if (isPositionVisible(this.pos) && sum(this.store) == 0) {
+    if (isPositionVisible(this.pos) && sum(Object.values(this.store)) == 0) {
       // If everything is picked up, crudely give enough time to bring it back
       this._finishAtTime = this._finishAtTime || Game.time + 300;
     }

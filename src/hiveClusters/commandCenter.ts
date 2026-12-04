@@ -23,7 +23,8 @@ import { Priority } from "../priorities/priorities";
 import { profile } from "../profiler/decorator";
 import { Cartographer } from "../utilities/Cartographer";
 import { HiveCluster } from "./_HiveCluster";
-import { compact, sortBy, last } from "../utilities/native";
+import { sortBy } from "es-toolkit/compat";
+import { compact, last } from "es-toolkit";
 
 export const MAX_OBSERVE_DISTANCE = 4;
 
@@ -119,9 +120,7 @@ export class CommandCenter extends HiveCluster {
     ]);
     const numNearbyStructures = (pos: RoomPosition) =>
       proximateStructures.filter((s) => s.pos.isNearTo(pos) && !s.pos.isEqualTo(pos)).length;
-    return last(
-      sortBy(getRoomPositionNeighbors(this.storage.pos), (pos) => numNearbyStructures(pos)),
-    );
+    return last(sortBy(getRoomPositionNeighbors(this.storage.pos), numNearbyStructures))!;
   }
 
   /* Register a link transfer store if the link is sufficiently full */
@@ -176,7 +175,7 @@ export class CommandCenter extends HiveCluster {
     refillTowers.forEach((tower) => this.transportRequests.requestInput(tower, Priority.High));
 
     // Refill power spawn
-    if (this.powerSpawn) {
+    if (this.powerSpawn && !this.colony.prioritizesController) {
       if (getStoredEnergy(this.powerSpawn) < getEnergyCapacity(this.powerSpawn) * 0.5) {
         this.transportRequests.requestInput(this.powerSpawn, Priority.NormalLow);
       } else if (
@@ -192,6 +191,7 @@ export class CommandCenter extends HiveCluster {
     // Refill nuker with low priority
     if (this.nuker) {
       if (
+        !this.colony.prioritizesController &&
         getStoredEnergy(this.nuker) < getEnergyCapacity(this.nuker) &&
         ((getStoredEnergy(this.storage) > 200000 && this.nuker.cooldown <= 1000) ||
           getStoredEnergy(this.storage) > 800000)
@@ -246,6 +246,7 @@ export class CommandCenter extends HiveCluster {
   private runPowerSpawn() {
     if (
       this.powerSpawn &&
+      !this.colony.prioritizesController &&
       this.storage &&
       this.colony.assets.energy > 300000 &&
       this.powerSpawn.store.energy >= 50 &&

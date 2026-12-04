@@ -31,7 +31,7 @@ import { Pathing } from "../movement/Pathing";
 import { BuildPriorities, DemolishStructurePriorities } from "../priorities/priorities_structures";
 import { profile } from "../profiler/decorator";
 import { bullet } from "../utilities/stringConstants";
-import { hasMinerals, maxBy, onPublicServer } from "../utilities/utils";
+import { hasMinerals, onPublicServer } from "../utilities/utils";
 import { MY_USERNAME } from "../~settings";
 import { BarrierPlanner } from "./BarrierPlanner";
 import { bunkerLayout } from "./layouts/bunker";
@@ -39,16 +39,8 @@ import { commandCenterLayout } from "./layouts/commandCenter";
 import { hatcheryLayout } from "./layouts/hatchery";
 import { RoadPlanner } from "./RoadPlanner";
 import { isControllerRampartDeferred, isColonyDefenseActive } from "../strategy/colonyDefense";
-import {
-  mapValues,
-  uniqueBy,
-  unique,
-  compact,
-  isEmpty,
-  sum,
-  sortBy,
-  flatten,
-} from "../utilities/native";
+import { compact, flatten, mapValues, sum, sumBy, uniq, uniqBy } from "es-toolkit";
+import { isEmpty, maxBy, sortBy } from "es-toolkit/compat";
 
 export interface BuildingPlannerOutput {
   name?: string;
@@ -107,7 +99,7 @@ export function getAllStructureCoordsFromLayout(layout: StructureLayout, rcl: nu
   for (const structureType in positionsByType) {
     coords = coords.concat(positionsByType[structureType].pos);
   }
-  return uniqueBy(coords, (coord) => coord.x + 50 * coord.y);
+  return uniqBy(coords, (coord) => coord.x + 50 * coord.y);
 }
 
 export function translatePositions(positions: RoomPosition[], fromAnchor: Coord, toAnchor: Coord) {
@@ -191,7 +183,7 @@ export class RoomPlanner {
     if (this.memory.bunkerData && this.memory.bunkerData.anchor) {
       this.map = this.getStructureMapForBunkerAt(this.memory.bunkerData.anchor, level);
     } else if (this.memory.mapsByLevel) {
-      this.map = mapValues(this.memory.mapsByLevel[level], (posArr) =>
+      this.map = mapValues(this.memory.mapsByLevel[level] ?? {}, (posArr) =>
         (posArr || []).map((protoPos) => derefRoomPosition(protoPos)),
       );
     }
@@ -371,7 +363,7 @@ export class RoomPlanner {
     const componentMaps: StructureMap[] = Object.values(plan).map(
       (componentPlan) => componentPlan.map,
     );
-    const structureNames: string[] = unique(
+    const structureNames: string[] = uniq(
       flatten(componentMaps.map((map) => Object.keys(map ?? {}))),
     );
     for (const name of structureNames) {
@@ -491,7 +483,7 @@ export class RoomPlanner {
         }
       }
     }
-    return unique(obstacles);
+    return uniq(obstacles);
   }
 
   /**
@@ -598,6 +590,8 @@ export class RoomPlanner {
       return this.roadShouldBeHere(pos);
     } else if (structureType == STRUCTURE_RAMPART) {
       return this.barrierPlanner.barrierShouldBeHere(pos);
+    } else if (structureType == STRUCTURE_WALL && this.barrierPlanner.wallShouldBeHere(pos)) {
+      return true;
     } else if (structureType == STRUCTURE_EXTRACTOR) {
       return pos.lookFor(LOOK_MINERALS).length > 0;
     } else {
@@ -624,7 +618,9 @@ export class RoomPlanner {
    * Demolish all hostile structures in the room
    */
   private demolishHostileStructures(destroyStorageUnits = false) {
-    getRoomWalls(this.colony.room).forEach((wall) => wall.destroy()); // overmind never uses walls
+    for (const wall of getRoomWalls(this.colony.room)) {
+      if (!this.barrierPlanner.wallShouldBeHere(wall.pos)) wall.destroy();
+    }
     for (const structure of getRoomHostileStructures(this.colony.room).filter(Boolean)) {
       if (
         (structure.structureType != STRUCTURE_STORAGE &&
@@ -740,7 +736,9 @@ export class RoomPlanner {
               return;
             } else if (
               this.colony.terminal &&
-              sum(this.colony.terminal.store) - getStoredEnergy(this.colony.terminal) > 1000
+              sum(Object.values(this.colony.terminal.store)) -
+                getStoredEnergy(this.colony.terminal) >
+                1000
             ) {
               log.info(
                 `${this.colony.name}: waiting on resources to evacuate before removing terminal`,
@@ -776,7 +774,7 @@ export class RoomPlanner {
                 }
               }
               const workTicksNeeded = 15000 / BUILD_POWER;
-              const workTicksAvailable = sum(
+              const workTicksAvailable = sumBy(
                 this.colony.overlords.work.workers,
                 (worker) => worker.getActiveBodyparts(WORK) * (worker.ticksToLive || 0),
               );

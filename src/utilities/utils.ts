@@ -2,7 +2,8 @@ import { isRoomMine } from "../game/Room";
 // Random utilities that don't belong anywhere else
 
 import { alignedNewline, bullet } from "./stringConstants";
-import { mapValues, defaults, max as nativeMax, sum } from "./native";
+import { clone, mergeWith, sample, zip } from "es-toolkit";
+import { defaults, max, times } from "es-toolkit/compat";
 
 export function getAllRooms(): Room[] {
   if (!Game._allRooms) {
@@ -50,10 +51,6 @@ export function rgbToHex(r: number, g: number, b: number): string {
  */
 export function mod(n: number, m: number): number {
   return ((n % m) + m) % m;
-}
-
-export function minMax(value: number, min: number, max: number): number {
-  return Math.max(Math.min(value, max), min);
 }
 
 export function hasMinerals(store: ResourceAmounts): boolean {
@@ -158,8 +155,8 @@ export function toColumns(obj: { [key: string]: string }, opts = {} as ToColumnO
   });
 
   const ret = [];
-  const keyPadding = nativeMax(Object.keys(obj ?? {}), (str) => str.length) + 1;
-  const valPadding = nativeMax(mapValues(obj, (str) => str.length));
+  const keyPadding = (max(Object.keys(obj ?? {}).map((str) => str.length)) ?? -Infinity) + 1;
+  const valPadding = max(Object.values(obj).map((str) => str.length)) ?? -Infinity;
 
   for (const key in obj) {
     if (opts.justify) {
@@ -176,17 +173,10 @@ export function toColumns(obj: { [key: string]: string }, opts = {} as ToColumnO
  * Merges a list of store-like objects, summing overlapping keys. Useful for calculating assets from multiple sources
  */
 export function mergeSum(objects: ResourceAmounts[]): { [key: string]: number } {
-  const ret: { [key: string]: number } = {};
-  for (const object of objects) {
-    for (const key in object) {
-      const amount = object[key as ResourceConstant] || 0;
-      if (!ret[key]) {
-        ret[key] = 0;
-      }
-      ret[key] += amount;
-    }
-  }
-  return ret;
+  return objects.reduce<Record<string, number>>(
+    (totals, store) => mergeWith(totals, store, (total, amount) => (total || 0) + (amount || 0)),
+    {},
+  );
 }
 
 // export function coordName(coord: Coord): string {
@@ -216,51 +206,6 @@ export function posFromReadableName(str: string | undefined | null): RoomPositio
 
 export function equalXYR(pos1: ProtoPos, pos2: ProtoPos): boolean {
   return pos1.x == pos2.x && pos1.y == pos2.y && pos1.roomName == pos2.roomName;
-}
-
-/**
- * Averages a list of objects by mapping object=>iteratee(object)
- */
-export function averageBy<T>(objects: T[], iteratee: (obj: T) => number): number | undefined {
-  if (objects.length == 0) {
-    return undefined;
-  } else {
-    return sum(objects, (obj) => iteratee(obj)) / objects.length;
-  }
-}
-
-/**
- * Equivalent to lodash.minBy() method
- */
-export function minBy<T>(objects: T[], iteratee: (obj: T) => number | false): T | undefined {
-  let minObj: T | undefined;
-  let minVal = Infinity;
-  let val: number | false;
-  for (const i in objects) {
-    val = iteratee(objects[i]);
-    if (val !== false && val < minVal) {
-      minVal = val;
-      minObj = objects[i];
-    }
-  }
-  return minObj;
-}
-
-/**
- * Equivalent to lodash.maxBy() method
- */
-export function maxBy<T>(objects: T[], iteratee: (obj: T) => number | false): T | undefined {
-  let maxObj: T | undefined;
-  let maxVal = -Infinity;
-  let val: number | false;
-  for (const i in objects) {
-    val = iteratee(objects[i]);
-    if (val !== false && val > maxVal) {
-      maxVal = val;
-      maxObj = objects[i];
-    }
-  }
-  return maxObj;
 }
 
 export function logHeapStats(): void {
@@ -293,17 +238,13 @@ export function getCacheExpiration(timeout: number, offset = 5): number {
   return Game.time + timeout + Math.round(Math.random() * offset * 2 - offset);
 }
 
-const hexChars = "0123456789abcdef";
+const hexChars = [..."0123456789abcdef"];
 
 /**
  * Generate a random hex string of specified length
  */
 export function randomHex(length: number): string {
-  let result = "";
-  for (let i = 0; i < length; i++) {
-    result += hexChars[Math.floor(Math.random() * hexChars.length)];
-  }
-  return result;
+  return times(length, () => sample(hexChars)).join("");
 }
 
 /**
@@ -330,37 +271,14 @@ export function irregularEma(current: number, avg: number, dt: number, window: n
 }
 
 /**
- * Create a shallow copy of a 2D array
- */
-export function clone2DArray<T>(a: T[][]): T[][] {
-  return a.map((e) => e.slice());
-}
-
-/**
- * Rotate a square matrix in place clockwise by 90 degrees
- */
-export function rotateMatrix<T>(matrix: T[][]): void {
-  // reverse the rows
-  matrix.reverse();
-  // swap the symmetric elements
-  for (let i = 0; i < matrix.length; i++) {
-    for (let j = 0; j < i; j++) {
-      const temp = matrix[i][j];
-      matrix[i][j] = matrix[j][i];
-      matrix[j][i] = temp;
-    }
-  }
-}
-
-/**
  * Return a copy of a 2D array rotated by specified number of clockwise 90 turns
  */
 export function rotatedMatrix<T>(matrix: T[][], clockwiseTurns: 0 | 1 | 2 | 3): T[][] {
-  const mat = clone2DArray(matrix);
+  let rows = matrix.map((row) => clone(row));
   for (let i = 0; i < clockwiseTurns; i++) {
-    rotateMatrix(mat);
+    rows = zip(...rows.reverse()) as T[][];
   }
-  return mat;
+  return rows;
 }
 
 /**

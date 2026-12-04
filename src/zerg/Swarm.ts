@@ -28,19 +28,8 @@ import { CombatTargeting } from "../targeting/CombatTargeting";
 import { GoalFinder } from "../targeting/GoalFinder";
 import { getCacheExpiration, rotatedMatrix } from "../utilities/utils";
 import { CombatZerg, DEFAULT_SWARM_TICK_DIFFERENCE } from "./CombatZerg";
-import {
-  clone,
-  sortBy,
-  unique,
-  chunk,
-  uniqueBy,
-  zipObject,
-  max,
-  min,
-  sum,
-  difference,
-  flatten,
-} from "../utilities/native";
+import { chunk, clone, difference, flatten, sum, uniq, uniqBy, zipObject } from "es-toolkit";
+import { max, min, sortBy } from "es-toolkit/compat";
 
 export interface ProtoSwarm {
   creeps: Creep[] | CombatZerg[];
@@ -105,11 +94,11 @@ export class Swarm implements ProtoSwarm {
     }
     const creepScores = this.getCreepScores(paddedCreeps);
     const sortedCreeps = sortBy(
-      paddedCreeps,
-      (creep) => creepScores[creep != undefined ? creep.name : "undefined"],
-    );
+      paddedCreeps.map((creep) => ({ creep, score: creepScores[creep?.name ?? "undefined"] })),
+      (entry) => entry.score,
+    ).map((entry) => entry.creep);
     this.uniformCreepType =
-      unique(Object.values(creepScores ?? {}).filter((score) => score != 0)).length <= 1;
+      uniq(Object.values(creepScores ?? {}).filter((score) => score != 0)).length <= 1;
     this.staticFormation = chunk(sortedCreeps, width);
     this.width = width;
     this.height = height;
@@ -142,12 +131,12 @@ export class Swarm implements ProtoSwarm {
       this.rotationsFromOrientation(this.orientation),
     );
     this.creeps = creeps;
-    this.rooms = uniqueBy(
+    this.rooms = uniqBy(
       this.creeps.map((creep) => creep.room),
       (room) => room.name,
     );
-    this.roomsByName = zipObject(this.rooms.map((room) => [room.name, room]));
-    this.fatigue = max(this.creeps, (creep) => creep.fatigue);
+    this.roomsByName = Object.fromEntries(this.rooms.map((room) => [room.name, room]));
+    this.fatigue = max(this.creeps.map((creep) => creep.fatigue)) ?? -Infinity;
     this.debug(`\n${this.print} tick ${Game.time} ========================================`);
     // this.debug(`Orientation: ${this.orientation}, anchor: ${this.anchor.print}, leadPos: ${leadPos.print}`);
     // this.debug(`Formation: ${this.printFormation(this.formation)}`);
@@ -390,32 +379,48 @@ export class Swarm implements ProtoSwarm {
 
   minRangeTo(obj: RoomPosition | HasPos): number {
     if (hasPos(obj)) {
-      return min(this.creeps, (creep) =>
-        creep.pos.roomName === obj.pos.roomName
-          ? roomPositionGetRangeToXY(creep.pos, obj.pos.x, obj.pos.y)
-          : Infinity,
+      return (
+        min(
+          this.creeps.map((creep) =>
+            creep.pos.roomName === obj.pos.roomName
+              ? roomPositionGetRangeToXY(creep.pos, obj.pos.x, obj.pos.y)
+              : Infinity,
+          ),
+        ) ?? Infinity
       );
     } else {
-      return min(this.creeps, (creep) =>
-        creep.pos.roomName === obj.roomName
-          ? roomPositionGetRangeToXY(creep.pos, obj.x, obj.y)
-          : Infinity,
+      return (
+        min(
+          this.creeps.map((creep) =>
+            creep.pos.roomName === obj.roomName
+              ? roomPositionGetRangeToXY(creep.pos, obj.x, obj.y)
+              : Infinity,
+          ),
+        ) ?? Infinity
       );
     }
   }
 
   maxRangeTo(obj: RoomPosition | HasPos): number {
     if (hasPos(obj)) {
-      return max(this.creeps, (creep) =>
-        creep.pos.roomName === obj.pos.roomName
-          ? roomPositionGetRangeToXY(creep.pos, obj.pos.x, obj.pos.y)
-          : Infinity,
+      return (
+        max(
+          this.creeps.map((creep) =>
+            creep.pos.roomName === obj.pos.roomName
+              ? roomPositionGetRangeToXY(creep.pos, obj.pos.x, obj.pos.y)
+              : Infinity,
+          ),
+        ) ?? -Infinity
       );
     } else {
-      return max(this.creeps, (creep) =>
-        creep.pos.roomName === obj.roomName
-          ? roomPositionGetRangeToXY(creep.pos, obj.x, obj.y)
-          : Infinity,
+      return (
+        max(
+          this.creeps.map((creep) =>
+            creep.pos.roomName === obj.roomName
+              ? roomPositionGetRangeToXY(creep.pos, obj.x, obj.y)
+              : Infinity,
+          ),
+        ) ?? -Infinity
       );
     }
   }
@@ -480,7 +485,8 @@ export class Swarm implements ProtoSwarm {
    */
   get isExpired(): boolean {
     if (!this.hasMaxCreeps) {
-      const minTicksToLive = min(this.creeps, (creep) => creep.ticksToLive || 9999) || 0;
+      const minTicksToLive =
+        (min(this.creeps.map((creep) => creep.ticksToLive || 9999)) ?? Infinity) || 0;
       const spawnBuffer = 150 + 25;
       const newCreepTicksToLive = CREEP_LIFE_TIME + spawnBuffer; // TTL of a creep spawned right now
       return newCreepTicksToLive - minTicksToLive >= DEFAULT_SWARM_TICK_DIFFERENCE;

@@ -5,7 +5,7 @@ import { log } from "../console/log";
 import { Mem } from "../memory/Memory";
 import { packCoordList } from "../utilities/packrat";
 import { MY_USERNAME } from "../~settings";
-import { compact, mapKeys } from "../utilities/native";
+import { compact, mapKeys } from "es-toolkit";
 
 interface VersionMigratorMemory {
   versions: { [version: string]: boolean };
