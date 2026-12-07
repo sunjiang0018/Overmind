@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import ts from "typescript";
 import { constants } from "./helpers/constants";
 import * as toolkit from "es-toolkit";
-import { sortBy } from "es-toolkit/compat";
+import { defaults, max, sortBy } from "es-toolkit/compat";
 const helpers = { ...toolkit, sortBy };
 const compile = (source: string) =>
   ts.transpileModule(source, {
@@ -97,17 +97,18 @@ function transporterHarness(
   choices: { dQ: number; dt: number; targetRef: string }[] = [],
 ) {
   const haulOrders: TestScope[] = [];
-  const storage = { id: "storage", pos: { x: 24, y: 40 } };
+  const storage = { id: "storage", pos: { x: 24, y: 40 }, store: createStore({}, 10000) };
   const target = { id: "requestTarget", store: { energy: 0 } };
   const request = { id: "0", target, multiplier: 1, resourceType: "energy", amount: -256 };
   const calls = { park: 0, invalidate: 0 };
   const Tasks = Object.fromEntries(
-    ["transfer", "transferAll", "withdraw", "withdrawAll", "pickup"].map((name) => [
+    ["transfer", "transferAll", "withdraw", "withdrawAll", "pickup", "goToRoom"].map((name) => [
       name,
-      (target: TestScope, resourceType?: string) => ({
+      (target: TestScope, argument?: string | boolean) => ({
         name,
         target,
-        resourceType,
+        resourceType: typeof argument === "string" ? argument : undefined,
+        skipEnergy: name === "transferAll" && argument === true,
         fork(child: TestScope) {
           child.parent = this;
           return child;
@@ -120,8 +121,10 @@ function transporterHarness(
     ...constants,
     Tasks,
     Overmind: { overseer: { getDirectivesOfType: () => haulOrders } },
-    Game: { rooms: {} } as TestScope,
+    Game: { time: 100, rooms: {} } as TestScope,
     getRoomRuins: (room: TestScope) => room.ruins,
+    getRoomDangerousHostiles: (room: TestScope) => room.hostiles,
+    Pathing: { distance: () => 50 },
     getStoreContents: Object.entries,
     TaskCollectMine: class {
       name = "collectMine";
@@ -147,6 +150,8 @@ function transporterHarness(
   const Transport = load(
     `export class Transport {${[
       "ruinOrders",
+      "ruinFleetLimit",
+      "init",
       "supplyWithoutStorage",
       "handleTransporter",
       "handleSmolTransporter",
@@ -182,6 +187,101 @@ function transporterHarness(
   };
   return { overlord, transporter, calls, storage, target, request, colony, haulOrders, scope };
 }
+
+test("new transporter tombstones request small loads in outposts, on haul routes and at haul sites", () => {
+  const scope = {
+    ...helpers,
+    ...constants,
+    getRoomDrops: () => ({}),
+    getRoomTombstones: (room: TestScope) => room.tombstones,
+    Roles: { transport: "transport" },
+    LogisticsNetwork: { settings: { droppedEnergyThreshold: 200 } },
+    Overmind: { colonyMap: { home: "home", remote: "home" } },
+  };
+  const Colony = load(
+    `export class Colony {${method("src/Colony.ts", "Colony", "tombstones")}}`,
+    scope,
+  ).Colony;
+  const Overseer = load(
+    `export class Overseer {${classMembers("src/Overseer.ts", "Overseer", ["registerLogisticsRequests", "registerTombstoneRequests"])}}`,
+    scope,
+  ).Overseer;
+  const tomb = (name: string, my: boolean, energy: number) => ({
+    creep: { name, my },
+    store: createStore({ energy }, null),
+  });
+  const home = {
+    name: "home",
+    tombstones: [tomb("worker_1", true, 20), tomb("transport_2", false, 20)],
+  };
+  const remote = { name: "remote", tombstones: [tomb("transport_3", true, 0)] };
+  const transit = { name: "road", tombstones: [tomb("worker_5", true, 800)] };
+  const site = { name: "site", tombstones: [tomb("transport_4", false, 800)] };
+  const requestOutput = vi.fn();
+  const colony = Object.assign(new Colony(), {
+    rooms: [home, remote],
+    getCreepsByRole: () => [{ room: remote }, { room: transit }, { room: transit }],
+    logisticsNetwork: { requestOutput },
+  });
+  const overseer = new Overseer();
+  overseer.getDirectivesOfType = () => [
+    { colony, room: site, overlords: { haul: { isSuspended: false } } },
+  ];
+  overseer.registerLogisticsRequests(colony);
+  assert.equal(requestOutput.mock.calls.length, 0);
+  const cargo = tomb("transport_1", true, 20);
+  remote.tombstones.push(cargo);
+  const roadCargo = tomb("transport_6", true, 10);
+  transit.tombstones.push(roadCargo);
+  const siteCargo = tomb("transport_7", true, 200);
+  site.tombstones.push(siteCargo);
+  overseer.registerLogisticsRequests(colony);
+  const opts = { resourceType: "all", multiplier: 2 };
+  assert.deepEqual(requestOutput.mock.calls, [
+    [cargo, opts],
+    [roadCargo, opts],
+    [siteCargo, opts],
+  ]);
+});
+
+test("idle transporters withdraw actual tombstone cargo and reserve only what they can carry", () => {
+  const loads: Record<string, number>[] = [{ energy: 180 }, { energy: 100, H: 80 }];
+  for (const cargo of loads) {
+    const h = transporterHarness(0);
+    const scope: TestScope = {
+      ...h.scope,
+      defaults,
+      max,
+      getDefaultLogisticsMemory: () => ({}),
+      Mem: { wrap: () => ({}) },
+      roomPositionGetMultiRoomRangeTo: () => 5,
+      getTargetedBy: () => [] as string[],
+    };
+    const Network = load(
+      `export class LogisticsNetwork {${classMembers("src/logistics/LogisticsNetwork.ts", "LogisticsNetwork", () => true)}}`,
+      scope,
+    ).LogisticsNetwork;
+    const net = new Network(h.colony);
+    h.colony.logisticsNetwork = net;
+    h.transporter.store = createStore({}, 150);
+    const routine = { id: "container", pos: {}, store: createStore({ energy: 180 }, 2000) };
+    const target = { id: "tomb", pos: {}, store: createStore({ ...cargo }, null) };
+    net.requestOutput(routine);
+    net.requestOutput(target, { resourceType: "all", multiplier: 2 });
+    h.overlord.handleSmolTransporter(h.transporter);
+    assert.equal(h.transporter.task?.target, target);
+    assert.equal(h.transporter.task.name, cargo.H ? "withdrawAll" : "withdraw");
+
+    scope.Roles.transport = "transport";
+    scope.Overmind.zerg = { first: { ...h.transporter, roleName: "transport" } };
+    scope.getTargetedBy = () => ["first"];
+    const next = { name: "next", store: createStore({}, 150), pos: {} };
+    assert.equal(net.predictedRequestAmount(next, net.requests[1]), -30);
+    scope.Overmind.zerg.second = { ...next, roleName: "transport" };
+    scope.getTargetedBy = () => ["first", "second"];
+    assert.equal(net.predictedRequestAmount({ ...next, name: "third" }, net.requests[1]), 0);
+  }
+});
 
 test("idle colony trucks share ruin trips and deliver the last minerals before picking up energy", () => {
   const h = transporterHarness(0);
@@ -219,6 +319,193 @@ test("idle colony trucks share ruin trips and deliver the last minerals before p
   assert.equal(order.assignRuinTrip(h.transporter), true);
   assert.equal(h.transporter.task.resourceType, "energy");
 });
+
+test("a transporter arriving at a ruin order takes an outstanding local tombstone pickup first", () => {
+  const h = transporterHarness(0, -180, [{ dQ: 180, dt: 2, targetRef: "requestTarget" }]);
+  h.scope.isTombstone = (target: TestScope) => target === h.target;
+  const pos = { roomName: "remote" };
+  Object.assign(h.target, { pos });
+  h.transporter.pos = pos;
+  h.transporter.memory.ruinHaul = "ruins";
+  const assignRuinTrip = vi.fn(() => true);
+  h.haulOrders.push({
+    name: "ruins",
+    colony: h.colony,
+    pos,
+    totalResources: 2000,
+    memory: { roomRuinHaulers: 2 },
+    overlords: { haul: { isSuspended: false } },
+    assignRuinTrip,
+  });
+  h.overlord.handleSmolTransporter(h.transporter);
+  assert.equal(h.transporter.task.target, h.target);
+  assert.equal(h.transporter.task.name, "withdraw");
+  assert.equal(assignRuinTrip.mock.calls.length, 0);
+});
+
+function ruinAssistHarness() {
+  const h = transporterHarness(0);
+  const Order = load(
+    `export class Order {${classMembers("src/directives/resource/haul.ts", "DirectiveHaul", ["hasAssistEnergy", "assignEnergyAssist", "assignRuinTrip"])}}`,
+    h.scope,
+  ).Order;
+  const target = { pos: {}, ticksToDecay: 300, store: { energy: 3000, H: 500 } };
+  const room = { ruins: [{ ...target, store: { energy: 20 } }, target], hostiles: [] };
+  h.scope.Game.rooms.E38N45 = room;
+  const battery = { pos: {}, store: createStore({}, 2000) };
+  Object.assign(h.transporter, {
+    pos: { roomName: "E37N46" },
+    ticksToLive: 500,
+    bodypartCounts: { carry: 10 },
+  });
+  const secondTruck: TestScope = { ...h.transporter, name: "second", memory: {} };
+  const fleet = [h.transporter, secondTruck];
+  Object.assign(h.colony, {
+    name: "E37N46",
+    room: { hostiles: [] },
+    roomPlanner: { roadPlanner: { roadCoverage: 1 } },
+    state: {},
+    storage: undefined,
+    hatchery: { batteries: [battery] },
+    upgradeSite: {},
+    overlords: { logistics: { transporters: fleet } },
+  });
+  const order = Object.assign(new Order(), {
+    name: "ruins",
+    colony: { name: "E38N46" },
+    pos: { roomName: "E38N45" },
+    memory: { roomRuinHaulers: 7, energyAssist: { colony: h.colony.name, extraTransporters: 2 } },
+    overlords: { haul: { isSuspended: false } },
+  });
+  h.haulOrders.push(order);
+  return { ...h, order, target, battery, secondTruck, fleet };
+}
+
+test("a spare truck on another colony's ruin order takes only energy back to its own battery", () => {
+  const h = ruinAssistHarness();
+  h.overlord.handleSmolTransporter(h.transporter);
+  assert.equal(h.transporter.memory.ruinHaul, h.order.name);
+  const pickup = h.transporter.task;
+  assert.equal(pickup.name, "withdraw");
+  assert.equal(pickup.resourceType, "energy");
+  assert.equal(pickup.target, h.target);
+  assert.equal(pickup.parent.target, h.battery);
+  assert.equal(pickup.parent.parent.target, h.colony.name);
+  h.overlord.handleSmolTransporter(h.secondTruck);
+  assert.equal(h.secondTruck.memory.ruinHaul, h.order.name);
+});
+
+test("the helper adds two trucks to ordinary logistics until the last known ruin energy expires", () => {
+  const h = ruinAssistHarness();
+  h.scope.Setups = { transporters: { default: { getBodyPotential: () => 10 } } };
+  const wishlist = vi.fn();
+  Object.assign(h.overlord, {
+    transporters: h.fleet,
+    memory: {},
+    neededTransportPower: () => 12,
+    wishlist,
+  });
+  h.overlord.init();
+  assert.equal(wishlist.mock.calls.at(-1)?.[0], 4);
+  delete h.scope.Game.rooms.E38N45;
+  h.overlord.init();
+  assert.equal(wishlist.mock.calls.at(-1)?.[0], 4);
+  h.overlord.handleSmolTransporter(h.transporter);
+  assert.equal(h.transporter.task.name, "goToRoom");
+  assert.equal(h.transporter.task.target, "E38N45");
+  h.scope.Game.time += 300;
+  h.overlord.init();
+  assert.equal(wishlist.mock.calls.at(-1)?.[0], 2);
+  h.scope.Game.rooms.E38N45 = { ruins: [{ store: { H: 50 } }] };
+  h.overlord.init();
+  assert.equal(wishlist.mock.calls.at(-1)?.[0], 2);
+});
+
+test("a useful local request takes priority over ruin assistance", () => {
+  const h = ruinAssistHarness();
+  h.colony.logisticsNetwork.bufferChoices = () => [
+    { dQ: 200, dt: 5, targetRef: h.request.target.id },
+  ];
+  h.colony.logisticsNetwork.predictedRequestAmount = () => -200;
+  h.overlord.handleSmolTransporter(h.transporter);
+  assert.equal(h.transporter.task.target, h.request.target);
+  assert.equal(h.transporter.memory.ruinHaul, undefined);
+});
+
+test("spare spawn time funds ruin haulers after ordinary replacements and keeps a local fleet", () => {
+  const h = ruinAssistHarness();
+  h.order.memory.energyAssist.useSpareSpawnCapacity = true;
+  h.target.store.energy = 20000;
+  Object.assign(h.colony, {
+    spawns: [{}],
+    upgradeSite: { surplusEnergy: 20000 },
+  });
+  h.colony.room.energyCapacityAvailable = 1000;
+  const setup = { generateBody: () => Array(20).fill("carry"), getBodyPotential: () => 20 };
+  Object.assign(h.scope, {
+    MEM: { COLONY: "C", OVERLORD: "O" },
+    DEFAULT_PRESPAWN: 40,
+    Setups: { transporters: { default: setup } },
+    OverlordPriority: { tasks: { haul: 1100 } },
+  });
+  const worker = {
+    memory: { data: { origin: h.colony.name } },
+    body: Array(48).fill({ type: "work" }),
+  };
+  const reserver = { ...worker, body: Array(28).fill({ type: "claim" }) };
+  h.scope.Game.creeps = { worker, reserver };
+  const wishlist = vi.fn();
+  Object.assign(h.overlord, {
+    transporters: h.fleet,
+    memory: {},
+    neededTransportPower: () => 20,
+    ref: "E37N46>logistics",
+    lifetimeFilter: () => h.fleet,
+    wishlist,
+  });
+  h.overlord.init();
+  // (95% of one spawn minus a worker and a short-lived reserver) sustains 17 twenty-part trucks.
+  assert.equal(wishlist.mock.calls.at(-1)?.[0], 17);
+  assert.equal(wishlist.mock.calls.at(-1)?.[2].priority, 1100);
+  h.overlord.handleSmolTransporter(h.transporter);
+  assert.equal(h.transporter.memory.ruinHaul, undefined);
+  h.fleet.push({ ...h.secondTruck, name: "third", memory: {} });
+  h.overlord.handleSmolTransporter(h.transporter);
+  assert.equal(h.transporter.memory.ruinHaul, h.order.name);
+  h.overlord.handleSmolTransporter(h.secondTruck);
+  assert.equal(h.secondTruck.memory.ruinHaul, undefined);
+  h.colony.upgradeSite.surplusEnergy = 100;
+  h.overlord.init();
+  assert.equal(wishlist.mock.calls.at(-1)?.[0], 2);
+  h.colony.upgradeSite.surplusEnergy = 20000;
+  h.target.ticksToDecay = 75;
+  h.overlord.init();
+  assert.equal(wishlist.mock.calls.at(-1)?.[0], 2);
+});
+
+const ruinAssistBlockers: Record<string, (h: ReturnType<typeof ruinAssistHarness>) => void> = {
+  "another colony is assigned": (h) => (h.order.memory.energyAssist.colony = "other"),
+  "the order is suspended": (h) => (h.order.overlords.haul.isSuspended = true),
+  "the colony is bootstrapping": (h) => (h.colony.state.bootstrapping = true),
+  "home is threatened": (h) => h.colony.room.hostiles.push({}),
+  "the target is threatened": (h) => h.scope.Game.rooms.E38N45.hostiles.push({}),
+  "the target has never been seen": (h) => delete h.scope.Game.rooms.E38N45,
+  "only minerals remain": (h) => (h.scope.Game.rooms.E38N45.ruins = [{ store: { H: 50 } }]),
+  "the home battery is full": (h) => (h.battery.store.energy = 2000),
+  "the truck cannot get back in time": (h) => (h.transporter.ticksToLive = 90),
+  "the ruin decays before pickup": (h) => (h.target.ticksToDecay = 40),
+};
+
+test.each(Object.entries(ruinAssistBlockers))(
+  "a spare truck stays home when %s",
+  (_reason, block) => {
+    const h = ruinAssistHarness();
+    block(h);
+    h.overlord.handleSmolTransporter(h.transporter);
+    assert.equal(h.transporter.task, null);
+    assert.equal(h.calls.park, 1);
+  },
+);
 
 function energyTarget(id: string, energy: number, capacity: number) {
   return {
@@ -307,6 +594,31 @@ test("mixed cargo can still deliver its energy in a colony without Storage", () 
   assert.equal(h.transporter.task.target, worker);
 });
 
+test("a mixed transporter deposits its minerals before taking another energy job", () => {
+  const h = transporterHarness(924, 200, [{ dQ: 200, dt: 10, targetRef: "requestTarget" }]);
+  h.transporter.store = createStore({ energy: 924, Z: 576 }, 1500);
+  h.transporter.hasMineralsInCarry = true;
+  h.request.amount = 200;
+  h.overlord.handleSmolTransporter(h.transporter);
+  assert.equal(h.transporter.task.name, "transferAll");
+  assert.equal(h.transporter.task.target, h.storage);
+  assert.equal(h.transporter.task.skipEnergy, true);
+
+  h.storage.store.energy = 10000;
+  const terminal = { id: "terminal", store: createStore({}, 10000) };
+  Object.assign(h.colony, { terminal });
+  h.request.amount = -200;
+  h.overlord.handleSmolTransporter(h.transporter);
+  assert.equal(h.transporter.task.target, terminal);
+  assert.equal(h.transporter.task.skipEnergy, false);
+
+  Object.assign(h.request, { amount: 200, resourceType: "Z" });
+  h.overlord.handleSmolTransporter(h.transporter);
+  assert.equal(h.transporter.task.name, "transfer");
+  assert.equal(h.transporter.task.target, h.target);
+  assert.equal(h.transporter.task.resourceType, "Z");
+});
+
 test("empty transports keep collecting energy instead of receiving a delivery task", () => {
   const h = transporterHarness(0, -200, [{ dQ: 200, dt: 10, targetRef: "requestTarget" }]);
   delete h.colony.storage;
@@ -375,7 +687,7 @@ test("a mine booking binds a collection task and its warehouse delivery to the s
   h.overlord.handleSmolTransporter(h.transporter);
   assert.equal(h.transporter.task.name, "collectMine");
   assert.equal(h.transporter.task.target, h.target);
-  assert.equal(h.transporter.task.parent.name, "transfer");
+  assert.equal(h.transporter.task.parent.name, "transferAll");
   assert.equal(h.transporter.task.parent.target, h.colony.storage);
   const via = transporterHarness(536, -1395, [{ dQ: 1395, dt: 116, targetRef: "storage" }]);
   Object.assign(via.request, { mine: { container: via.target } });

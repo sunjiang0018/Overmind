@@ -216,7 +216,11 @@ export class EvolutionChamber extends HiveCluster {
         break;
 
       case LabStatus.Synthesizing:
-        if (this.reagentLabs.some((lab) => lab.store[lab.mineralType!] < LAB_REACTION_AMOUNT)) {
+        if (
+          this.reagentLabs.some(
+            (lab) => !lab.mineralType || lab.store[lab.mineralType] < LAB_REACTION_AMOUNT,
+          )
+        ) {
           this.memory.status = LabStatus.UnloadingLabs;
           this.memory.statusTick = Game.time;
         }
@@ -224,7 +228,8 @@ export class EvolutionChamber extends HiveCluster {
 
       case LabStatus.UnloadingLabs:
         const unloadLabs = this.labs.filter((lab) => !this.labReservations[lab.id]);
-        if (unloadLabs.every((lab) => lab.store[lab.mineralType!] == 0)) {
+        if (unloadLabs.every((lab) => !lab.mineralType)) {
+          this.memory.activeReaction = undefined;
           this.memory.status = LabStatus.Idle;
           this.memory.statusTick = Game.time;
         }
@@ -279,41 +284,26 @@ export class EvolutionChamber extends HiveCluster {
   private registerReagentLabRequests(reagentLabs: [StructureLab, StructureLab]): void {
     if (this.memory.activeReaction) {
       const { mineralType, amount } = this.memory.activeReaction;
-      const [ing1, ing2] = REAGENTS[mineralType];
-      const [lab1, lab2] = reagentLabs;
-      if (!lab1 || !lab2) return;
-      // Empty out any incorrect minerals and request the correct reagents
-      if (
-        this.memory.status == LabStatus.UnloadingLabs ||
-        (lab1.mineralType != ing1 && lab1.store[lab1.mineralType!] > 0)
-      ) {
-        this.transportRequests.requestOutput(lab1, Priority.Normal, {
-          resourceType: lab1.mineralType!,
-        });
-      } else if (
-        this.memory.status == LabStatus.LoadingLabs &&
-        lab1.store[lab1.mineralType!] < amount
-      ) {
-        this.transportRequests.requestInput(lab1, Priority.Normal, {
-          resourceType: ing1,
-          amount: amount - lab1.store[lab1.mineralType!],
-        });
-      }
-      if (
-        this.memory.status == LabStatus.UnloadingLabs ||
-        (lab2.mineralType != ing2 && lab2.store[lab2.mineralType!] > 0)
-      ) {
-        this.transportRequests.requestOutput(lab2, Priority.Normal, {
-          resourceType: lab2.mineralType!,
-        });
-      } else if (
-        this.memory.status == LabStatus.LoadingLabs &&
-        lab2.store[lab2.mineralType!] < amount
-      ) {
-        this.transportRequests.requestInput(lab2, Priority.Normal, {
-          resourceType: ing2,
-          amount: amount - lab2.store[lab2.mineralType!],
-        });
+      const reagents = REAGENTS[mineralType];
+      if (!reagentLabs[0] || !reagentLabs[1]) return;
+      for (const [index, lab] of reagentLabs.entries()) {
+        const reagent = reagents[index];
+        if (
+          lab.mineralType &&
+          (this.memory.status == LabStatus.UnloadingLabs || lab.mineralType != reagent)
+        ) {
+          this.transportRequests.requestOutput(lab, Priority.Normal, {
+            resourceType: lab.mineralType,
+          });
+        } else if (this.memory.status == LabStatus.LoadingLabs) {
+          const missing = amount - (lab.store[reagent] ?? 0);
+          if (missing > 0) {
+            this.transportRequests.requestInput(lab, Priority.Normal, {
+              resourceType: reagent,
+              amount: missing,
+            });
+          }
+        }
       }
     } else {
       // Labs should be empty when no reaction process is currently happening

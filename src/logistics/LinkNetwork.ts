@@ -43,7 +43,7 @@ export class LinkNetwork {
   }
 
   requestTransmit(link: StructureLink): void {
-    this.transmit.push(link);
+    if (!this.transmit.includes(link)) this.transmit.push(link);
   }
 
   /**

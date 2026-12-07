@@ -25,6 +25,7 @@ import {
   getRoomDangerousHostiles,
   getRoomDrops,
   getRoomPrint,
+  getRoomStructures,
   getRoomTombstones,
   isRoomMine,
 } from "./game/Room";
@@ -64,6 +65,7 @@ import {
   ExpansionEvaluator,
 } from "./strategy/ExpansionEvaluator";
 import { Cartographer, ROOMTYPE_CONTROLLER } from "./utilities/Cartographer";
+import { packCoord, unpackCoordListAsPosList } from "./utilities/packrat";
 import { mergeSum } from "./utilities/utils";
 import { Zerg } from "./zerg/Zerg";
 import { clone, compact, flatten, sumBy } from "es-toolkit";
@@ -105,6 +107,10 @@ export interface ColonyMemory {
   outposts: { [roomName: string]: OutpostData };
   outpostOrder?: string[];
   priorityRoads?: ProtoPos[];
+  /** Packed home-room coordinates that must have finished roads before storage construction resumes. */
+  roadsBeforeStorage?: string;
+  /** One-time order to finish storage before placing or building roads. */
+  storageBeforeRoads?: boolean;
   pausedRoadRooms?: string[];
   suspend?: boolean;
   debug?: boolean;
@@ -180,7 +186,6 @@ export class Colony {
   powerSpawn: StructurePowerSpawn | undefined; // |
   nuker: StructureNuker | undefined; // |
   observer: StructureObserver | undefined; // |
-  tombstones: Tombstone[]; // | Tombstones in all colony rooms
   drops: { [resourceType: string]: Resource[] }; // | Dropped resources in all colony rooms
   sources: Source[]; // | Sources in all colony rooms
   extractors: StructureExtractor[]; // | All extractors in owned and remote rooms
@@ -279,6 +284,45 @@ export class Colony {
 
   get prioritizesController(): boolean {
     return CONTROLLER_FOCUS_ROOMS[Game.shard.name]?.includes(this.name) ?? false;
+  }
+
+  get priorityRoads(): ProtoPos[] {
+    const permanent = this.memory.priorityRoads ?? [];
+    const required = this.memory.roadsBeforeStorage;
+    if (!required) return permanent;
+    const additional = new Set(required);
+    for (const pos of permanent) {
+      if (pos.roomName === this.name) additional.delete(packCoord(pos));
+    }
+    return permanent.concat(unpackCoordListAsPosList([...additional].join(""), this.name));
+  }
+
+  get defersStorageForRoads(): boolean {
+    if (this.defersRoadsForStorage) return false;
+    const required = this.memory.roadsBeforeStorage;
+    if (!required) return false;
+    const built = new Set(
+      getRoomStructures(this.room)
+        .filter((s) => s.structureType === STRUCTURE_ROAD)
+        .map((s) => packCoord(s.pos)),
+    );
+    for (const coord of required) {
+      if (!built.has(coord)) return true;
+    }
+    delete this.memory.roadsBeforeStorage;
+    return false;
+  }
+
+  get defersRoadsForStorage(): boolean {
+    if (!this.memory.storageBeforeRoads) return false;
+    delete this.memory.roadsBeforeStorage;
+    if (!this.room.storage?.my) return true;
+    delete this.memory.storageBeforeRoads;
+    return false;
+  }
+
+  get tombstones(): Tombstone[] {
+    return this.rooms.flatMap(getRoomTombstones);
   }
 
   /**
@@ -450,7 +494,6 @@ export class Colony {
       (extractor) => roomPositionGetMultiRoomRangeTo(extractor.pos, this.pos),
     );
     this.constructionSites = flatten(this.rooms.map((room) => getRoomConstructionSites(room)));
-    this.tombstones = flatten(this.rooms.map((room) => getRoomTombstones(room)));
     this.drops = this.computeDrops();
     this.repairables = flatten(this.rooms.map((room) => getRoomRepairables(room)));
     this.rechargeables = flatten(this.rooms.map((room) => getRoomRechargeables(room)));
@@ -523,7 +566,6 @@ export class Colony {
       () => flatten(this.rooms.map((room) => getRoomConstructionSites(room))),
       10,
     );
-    $.set(this, "tombstones", () => flatten(this.rooms.map((room) => getRoomTombstones(room))), 5);
     this.drops = this.computeDrops();
     // Register assets
     this.assets = this.computeAssets();
@@ -559,7 +601,6 @@ export class Colony {
       () => flatten(this.rooms.map((room) => getRoomConstructionSites(room))),
       10,
     );
-    $.set(this, "tombstones", () => flatten(this.rooms.map((room) => getRoomTombstones(room))), 5);
     this.drops = this.computeDrops();
     // Re-compute assets
     this.assets = this.computeAssets();

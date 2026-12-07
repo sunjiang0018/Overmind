@@ -294,7 +294,13 @@ export class ColonySupportOverlord extends Overlord {
       this.act(builder, fragile, () => builder.creep.repair(fragile), 3);
       return;
     }
-    const sites = child.room.find(FIND_MY_CONSTRUCTION_SITES);
+    const sites = child.room
+      .find(FIND_MY_CONSTRUCTION_SITES)
+      .filter(
+        (site) =>
+          (site.structureType !== STRUCTURE_STORAGE || !child.defersStorageForRoads) &&
+          (site.structureType !== STRUCTURE_ROAD || !child.defersRoadsForStorage),
+      );
     const rank = (s: ConstructionSite) => {
       if (s.structureType == STRUCTURE_SPAWN) return 0;
       if (s.structureType == STRUCTURE_TOWER) return 1;

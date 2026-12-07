@@ -19,7 +19,16 @@ export class TaskBuild extends Task<buildTargetType> {
   }
 
   isValidTarget() {
-    return !!this.target && this.target.my && this.target.progress < this.target.progressTotal;
+    const target = this.target;
+    return (
+      !!target &&
+      target.my &&
+      target.progress < target.progressTotal &&
+      (target.structureType !== STRUCTURE_ROAD ||
+        !Overmind.colonies[target.pos.roomName]?.defersRoadsForStorage) &&
+      (target.structureType !== STRUCTURE_STORAGE ||
+        !Overmind.colonies[target.pos.roomName]?.defersStorageForRoads)
+    );
   }
 
   work() {

@@ -32,7 +32,7 @@ import { BuildPriorities, DemolishStructurePriorities } from "../priorities/prio
 import { profile } from "../profiler/decorator";
 import { bullet } from "../utilities/stringConstants";
 import { hasMinerals, onPublicServer } from "../utilities/utils";
-import { MY_USERNAME } from "../~settings";
+import { getSharedMiningLinkPos, MY_USERNAME, usesFinalRoadPlan } from "../~settings";
 import { BarrierPlanner } from "./BarrierPlanner";
 import { bunkerLayout } from "./layouts/bunker";
 import { commandCenterLayout } from "./layouts/commandCenter";
@@ -450,12 +450,17 @@ export class RoomPlanner {
     obstacles = obstacles.concat(this.colony.sources.map((source) => source.pos));
     obstacles = obstacles.concat(this.colony.extractors.map((extr) => extr.pos));
     obstacles.push(this.colony.controller.pos);
+    const sharedMiningLink = getSharedMiningLinkPos(this.colony.name);
+    if (sharedMiningLink) obstacles.push(sharedMiningLink);
     const passableStructureTypes: string[] = [
       STRUCTURE_ROAD,
       STRUCTURE_CONTAINER,
       STRUCTURE_RAMPART,
     ];
-    if (Object.keys(this.map ?? {}).length > 0) {
+    if (
+      (this.active || !usesFinalRoadPlan(this.colony.name)) &&
+      Object.keys(this.map ?? {}).length > 0
+    ) {
       // if room planner has made the map, use that
       for (const structureType in this.map) {
         if (!passableStructureTypes.includes(structureType)) {
@@ -603,8 +608,19 @@ export class RoomPlanner {
         return true;
       }
       if (structureType == STRUCTURE_CONTAINER || structureType == STRUCTURE_LINK) {
+        const sources = getRoomSources(this.colony.room);
+        if (structureType == STRUCTURE_LINK) {
+          const shared = getSharedMiningLinkPos(pos.roomName);
+          if (
+            shared &&
+            !pos.inRangeTo(this.colony.controller.pos, 3) &&
+            sources.some((source) => pos.inRangeTo(source.pos, 2))
+          ) {
+            return pos.isEqualTo(shared);
+          }
+        }
         const thingsBuildingLinksAndContainers = [
-          ...getRoomSources(this.colony.room),
+          ...sources,
           getRoomMineral(this.colony.room)!,
           this.colony.controller,
         ].map((thing) => thing.pos);
@@ -639,6 +655,9 @@ export class RoomPlanner {
     for (const site of this.colony.room.find(FIND_CONSTRUCTION_SITES)) {
       if (site.owner.username != MY_USERNAME) {
         site.remove();
+      } else if (site.structureType === STRUCTURE_ROAD && usesFinalRoadPlan(site.pos.roomName)) {
+        // Players can place roads outside the automatic network.
+        continue;
       } else if (!this.structureShouldBeHere(site.structureType, site.pos)) {
         site.remove();
       }
@@ -829,6 +848,7 @@ export class RoomPlanner {
     // Build missing structures from room plan
     for (const structureType of BuildPriorities) {
       if (!this.map[structureType]) continue;
+      if (structureType === STRUCTURE_ROAD && usesFinalRoadPlan(this.colony.name)) continue;
       for (const pos of this.map[structureType]) {
         if (structureType == STRUCTURE_RAMPART && isControllerRampartDeferred(this.colony, pos))
           continue;
@@ -940,7 +960,7 @@ export class RoomPlanner {
     }
   }
 
-  private nextNeededLinkAnchor(): RoomPosition | undefined {
+  private nextNeededLinkPos(): RoomPosition | undefined {
     const linksEtAl = (<(StructureLink | ConstructionSite)[]>[])
       .concat(
         this.colony.links,
@@ -953,22 +973,32 @@ export class RoomPlanner {
       linksEtAl,
       3,
     );
-    if (!upgradeLink) return this.colony.controller.pos;
-    // MiningSites by decreasing distance
-    const origin = (
-      this.colony.storage ||
-      this.colony.terminal ||
-      this.colony.spawns[0] ||
-      this.colony
-    ).pos;
-    const farthestSources = sortBy(
-      getRoomSources(this.colony.room),
-      (source) => -1 * (Pathing.distance(origin, source.pos) || Infinity),
-    );
-    for (const source of farthestSources) {
-      const sourceLink = roomPositionFindClosestByLimitedRange(source.pos, linksEtAl, 2);
-      if (!sourceLink) return source.pos;
+    let anchor = this.colony.controller.pos;
+    if (upgradeLink) {
+      const shared = getSharedMiningLinkPos(this.colony.name);
+      if (shared) return linksEtAl.some((pos) => pos.isEqualTo(shared)) ? undefined : shared;
+
+      // MiningSites by decreasing distance
+      const origin = (
+        this.colony.storage ||
+        this.colony.terminal ||
+        this.colony.spawns[0] ||
+        this.colony
+      ).pos;
+      const source = sortBy(
+        getRoomSources(this.colony.room),
+        (source) => -1 * (Pathing.distance(origin, source.pos) || Infinity),
+      ).find((source) => !roomPositionFindClosestByLimitedRange(source.pos, linksEtAl, 2));
+      if (!source) return;
+      anchor = source.pos;
     }
+    const pos = this.calculateLinkPos(anchor);
+    if (!pos) {
+      log.warning(
+        `Could not calculate link position for anchor at ${getRoomPositionPrint(anchor)}!`,
+      );
+    }
+    return pos;
   }
 
   /**
@@ -985,18 +1015,7 @@ export class RoomPlanner {
       this.colony.commandCenter &&
       this.colony.commandCenter.link
     ) {
-      const anchor = this.nextNeededLinkAnchor();
-      if (!anchor) {
-        return;
-      }
-      const linkPos = this.calculateLinkPos(anchor);
-      if (!linkPos) {
-        log.warning(
-          `Could not calculate link position for anchor at ${getRoomPositionPrint(anchor)}!`,
-        );
-        return;
-      }
-      linkPos.createConstructionSite(STRUCTURE_LINK);
+      this.nextNeededLinkPos()?.createConstructionSite(STRUCTURE_LINK);
     }
   }
 

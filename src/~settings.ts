@@ -82,8 +82,20 @@ export const RANDOM_SCOUT_COUNT = 0;
 
 /** Colonies that spend their operating surplus on their own controller. */
 export const CONTROLLER_FOCUS_ROOMS: Record<string, readonly string[]> = {
-  shard3: ["E38N46"],
+  shard3: ["E38N46", "E37N46"],
 };
+
+/** Use the RCL8 road network for automatic construction and honor player-placed road sites. */
+export function usesFinalRoadPlan(roomName: string): boolean {
+  return roomName === "E37N46" && Game.shard.name === "shard3";
+}
+
+/** Shared link between the E38N46 harvest tiles at (24,8) and (25,9). */
+export function getSharedMiningLinkPos(roomName: string): RoomPosition | undefined {
+  if (roomName === "E38N46" && Game.shard.name === "shard3") {
+    return new RoomPosition(25, 8, roomName);
+  }
+}
 
 /**
  * If this is set to true, a stripped-down version of Overmind suitable for training with my python screeps environment

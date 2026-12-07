@@ -6,7 +6,7 @@ import {
   isControllerReservedByMe,
   isStructureWalkable,
 } from "../../game/Structures";
-import { getRoomContainers, getRoomSources } from "../../game/RoomStructures";
+import { getRoomContainers, getRoomMineral, getRoomSources } from "../../game/RoomStructures";
 import {
   getRoomPositionPrint,
   roomPositionAvailableNeighbors,
@@ -30,6 +30,7 @@ import { profile } from "../../profiler/decorator";
 import { Cartographer, ROOMTYPE_SOURCEKEEPER } from "../../utilities/Cartographer";
 import { getCacheExpiration } from "../../utilities/utils";
 import { Zerg } from "../../zerg/Zerg";
+import { getSharedMiningLinkPos } from "../../~settings";
 import { Overlord, OverlordMemory } from "../Overlord";
 import { compact, sum, sumBy, uniq } from "es-toolkit";
 
@@ -77,6 +78,7 @@ export class MiningOverlord extends Overlord {
   minersNeeded: number;
   allowDropMining: boolean;
 
+  private nearbyHarvestPos: RoomPosition | undefined;
   private dismantlePositions: RoomPosition[] | undefined;
 
   static settings = {
@@ -159,7 +161,9 @@ export class MiningOverlord extends Overlord {
     // Allow drop mining at low levels
     this.allowDropMining = this.colony.level < MiningOverlord.settings.dropMineUntilRCL;
     if (this.mode != "early" && !this.allowDropMining) {
-      if (this.container) {
+      if (this.nearbyHarvestPos) {
+        this.harvestPos = this.nearbyHarvestPos;
+      } else if (this.container) {
         this.harvestPos = this.container.pos;
       } else if (this.link) {
         this.harvestPos = roomPositionAvailableNeighbors(this.link.pos, true).find(
@@ -260,28 +264,111 @@ export class MiningOverlord extends Overlord {
     }
   }
 
-  private populateStructures() {
-    if (Game.rooms[this.pos.roomName]) {
-      this.source = this.pos.lookFor(LOOK_SOURCES)[0];
-      this.constructionSite = this.pos
-        .findInRange(FIND_MY_CONSTRUCTION_SITES, 2)
-        .filter(
-          (site) =>
-            site.structureType == STRUCTURE_CONTAINER || site.structureType == STRUCTURE_LINK,
-        )[0];
-      this.container = roomPositionFindClosestByLimitedRange(
-        this.pos,
-        getRoomContainers(Game.rooms[this.pos.roomName]),
-        1,
+  private assignNearbyHarvestPosition(
+    room: Room,
+    sources: Source[],
+    sharedLinkPos: RoomPosition | undefined,
+  ): RoomPosition | undefined {
+    const blockers = compact([...sources, getRoomMineral(room), room.controller]);
+    const containers = getRoomContainers(room);
+    const containerSites = room
+      .find(FIND_MY_CONSTRUCTION_SITES)
+      .filter((site) => site.structureType == STRUCTURE_CONTAINER);
+    const links = this.colony.availableLinks;
+    const preference = (pos: RoomPosition) => {
+      if (containers.some((container) => pos.isEqualTo(container.pos))) return 0;
+      if (containerSites.some((site) => pos.isEqualTo(site.pos))) return 1;
+      if (links.some((link) => pos.isNearTo(link.pos))) return 2;
+      return sources.filter((source) => pos.isNearTo(source.pos)).length + 2;
+    };
+    const mines = sources
+      .map((source) => ({
+        source,
+        positions: roomPositionAvailableNeighbors(source.pos, true)
+          .filter((pos) => !sharedLinkPos || pos.getRangeTo(sharedLinkPos) == 1)
+          .filter((pos) => !blockers.some((blocker) => pos.isEqualTo(blocker.pos)))
+          .sort((a, b) => preference(a) - preference(b)),
+      }))
+      .sort(
+        (a, b) => a.positions.length - b.positions.length || a.source.id.localeCompare(b.source.id),
       );
-      this.link = roomPositionFindClosestByLimitedRange(this.pos, this.colony.availableLinks, 2);
+
+    const assigned = new Map<Id<Source>, RoomPosition>();
+    const claimPosition = (mine: (typeof mines)[number], visited: Set<Id<Source>>): boolean => {
+      visited.add(mine.source.id);
+      const free = mine.positions.find(
+        (pos) => !mines.some(({ source }) => assigned.get(source.id)?.isEqualTo(pos)),
+      );
+      if (free) {
+        assigned.set(mine.source.id, free);
+        return true;
+      }
+      // If every tile is claimed, try moving an earlier mine to another valid tile.
+      for (const pos of mine.positions) {
+        const owner = mines.find(({ source }) => assigned.get(source.id)?.isEqualTo(pos));
+        if (owner && !visited.has(owner.source.id) && claimPosition(owner, visited)) {
+          assigned.set(mine.source.id, pos);
+          return true;
+        }
+      }
+      return false;
+    };
+    for (const mine of mines) {
+      claimPosition(mine, new Set());
     }
+    return this.source && assigned.get(this.source.id);
+  }
+
+  private populateStructures() {
+    const room = Game.rooms[this.pos.roomName];
+    if (!room) return;
+
+    this.source = this.pos.lookFor(LOOK_SOURCES)[0];
+    const sources = getRoomSources(room);
+    const sharedLinkPos = getSharedMiningLinkPos(this.pos.roomName);
+    const harvestPos = sources.some((source) => {
+      const range = source.pos.getRangeTo(this.pos);
+      return range > 0 && range <= 2;
+    })
+      ? this.assignNearbyHarvestPosition(room, sources, sharedLinkPos)
+      : undefined;
+    this.nearbyHarvestPos = harvestPos;
+    const sites = this.pos.findInRange(FIND_MY_CONSTRUCTION_SITES, 2);
+    const sharedLinkSite =
+      sharedLinkPos &&
+      sites.find(
+        (site) => site.structureType == STRUCTURE_LINK && site.pos.isEqualTo(sharedLinkPos),
+      );
+    this.constructionSite =
+      sharedLinkSite ??
+      sites.find((site) => {
+        if (site.structureType == STRUCTURE_CONTAINER) {
+          return !harvestPos || site.pos.isEqualTo(harvestPos);
+        }
+        return (
+          !sharedLinkPos &&
+          site.structureType == STRUCTURE_LINK &&
+          (!harvestPos || site.pos.isNearTo(harvestPos))
+        );
+      });
+    const containers = getRoomContainers(room);
+    this.container = harvestPos
+      ? containers.find((container) => container.pos.isEqualTo(harvestPos))
+      : roomPositionFindClosestByLimitedRange(this.pos, containers, 1);
+    this.link = roomPositionFindClosestByLimitedRange(this.pos, this.colony.availableLinks, 2, {
+      filter: (link: StructureLink) =>
+        (!sharedLinkPos || link.pos.isEqualTo(sharedLinkPos)) &&
+        (!harvestPos || link.pos.isNearTo(harvestPos)),
+    });
   }
 
   refresh() {
     if (!this.room && Game.rooms[this.pos.roomName]) {
       // if you just gained vision of this room
       this.populateStructures();
+      if (this.nearbyHarvestPos && this.mode != "early" && !this.allowDropMining) {
+        this.harvestPos = this.nearbyHarvestPos;
+      }
     }
     super.refresh();
     // Refresh your references to the objects
@@ -292,6 +379,8 @@ export class MiningOverlord extends Overlord {
    * Calculate where the container output will be built for this site
    */
   private calculateContainerPos(): RoomPosition {
+    if (this.nearbyHarvestPos) return this.nearbyHarvestPos;
+
     // log.debug(`Computing container position for mining overlord at ${this.pos.print}...`);
     let originPos: RoomPosition | undefined;
     if (this.colony.storage) {
@@ -506,6 +595,8 @@ export class MiningOverlord extends Overlord {
    * Actions for handling link mining
    */
   private linkMiningActions(miner: Zerg) {
+    if (this.nearbyHarvestPos && this.goToMiningSite(miner)) return;
+
     // Sleep until your source regens
     if (this.isSleeping(miner)) return;
 
@@ -540,17 +631,20 @@ export class MiningOverlord extends Overlord {
   private standardMiningActions(miner: Zerg) {
     // TODO reeval to do mining first, try intent and if fail then more for cpu gain
 
-    // Sleep until your source regens
-    if (this.isSleeping(miner)) return;
-
     // Approach mining site
     if (this.goToMiningSite(miner)) return;
+
+    // Sleep until your source regens
+    if (this.isSleeping(miner)) return;
 
     // At this point the miner is in the room so we have vision of the source
     const source = this.source as Source;
 
-    // Container mining
-    if (this.container) {
+    // Both miners help finish their shared link even with a working container underfoot.
+    const buildingSharedLink =
+      this.constructionSite?.structureType === STRUCTURE_LINK &&
+      getSharedMiningLinkPos(this.pos.roomName);
+    if (this.container && !buildingSharedLink) {
       if (
         this.container.hits < this.container.hitsMax &&
         miner.store.energy >=
@@ -564,7 +658,6 @@ export class MiningOverlord extends Overlord {
 
     // Build output site
     if (this.constructionSite) {
-      // standard miners won't have both a container and a construction site
       if (
         miner.store.energy >=
         Math.min(miner.store.getCapacity(), BUILD_POWER * miner.getActiveBodyparts(WORK))
@@ -576,9 +669,9 @@ export class MiningOverlord extends Overlord {
     }
 
     // Drop mining
-    if (this.allowDropMining) {
+    if (this.allowDropMining || this.nearbyHarvestPos) {
       this.harvestOrSleep(miner, source);
-      if (miner.store.energy > 0.8 * miner.store.getCapacity()) {
+      if (!this.harvestPos && miner.store.energy > 0.8 * miner.store.getCapacity()) {
         // move over the drop when you're close to full
         const biggestDrop = maxBy(
           miner.pos.findInRange(getRoomDroppedEnergy(miner.room), 1),
@@ -600,11 +693,11 @@ export class MiningOverlord extends Overlord {
    * Actions for handling mining in source keeper rooms
    */
   private skMiningActions(miner: Zerg) {
-    // Sleep until your source regens
-    if (this.isSleeping(miner)) return;
-
     // Approach mining site
     if (this.goToMiningSite(miner, false)) return;
+
+    // Sleep until your source regens
+    if (this.isSleeping(miner)) return;
 
     // At this point the miner is in the room so we have vision of the source
     const source = this.source as Source;
@@ -636,9 +729,9 @@ export class MiningOverlord extends Overlord {
     }
 
     // Drop mining
-    if (this.allowDropMining) {
+    if (this.allowDropMining || this.nearbyHarvestPos) {
       this.harvestOrSleep(miner, source);
-      if (miner.store.energy > 0.8 * miner.store.getCapacity()) {
+      if (!this.harvestPos && miner.store.energy > 0.8 * miner.store.getCapacity()) {
         // move over the drop when you're close to full
         const biggestDrop = maxBy(
           miner.pos.findInRange(getRoomDroppedEnergy(miner.room), 1),

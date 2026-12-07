@@ -114,6 +114,8 @@ export class WorkerOverlord extends Overlord {
     const room = this.colony.room as any;
     const level = this.colony.controller.level;
     this.constructionSites = this.colony.constructionSites.filter(function (site) {
+      if (site.structureType === STRUCTURE_STORAGE && colony.defersStorageForRoads) return false;
+      if (site.structureType === STRUCTURE_ROAD && colony.defersRoadsForStorage) return false;
       // If site will be more than max amount of a structure at current level, ignore (happens after downgrade)
       const structureAmount = room[site.structureType + "s"]
         ? room[site.structureType + "s"].length
@@ -360,11 +362,12 @@ export class WorkerOverlord extends Overlord {
       );
       return true;
     }
-    const priorities = new Set(
-      (this.colony.memory.priorityRoads || []).map(developmentPositionKey),
-    );
+    const priorities = new Set(this.colony.priorityRoads.map(developmentPositionKey));
     const prioritySites = this.constructionSites.filter(
-      (s) => s.structureType == STRUCTURE_ROAD && priorities.has(developmentPositionKey(s.pos)),
+      (s) =>
+        s.structureType == STRUCTURE_ROAD &&
+        (priorities.has(developmentPositionKey(s.pos)) ||
+          this.colony.roomPlanner.roadPlanner.isManualRoad(s.pos)),
     );
     if (prioritySites.length) {
       worker.task = Tasks.build(

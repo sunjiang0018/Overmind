@@ -1,6 +1,9 @@
 import { getRoomObjectRef } from "../../game/RoomObject";
+import { getRoomRuins } from "../../game/Room";
 import { roomPositionFindClosestByMultiRoomRange } from "../../game/RoomPosition";
 import { Colony } from "../../Colony";
+import type { CreepSetup } from "../../creepSetups/CreepSetup";
+import { MEM } from "../../memory/MemoryKeys";
 import type { DirectiveHaul } from "../../directives/resource/haul";
 import { log } from "../../console/log";
 import { Roles, Setups } from "../../creepSetups/setups";
@@ -22,7 +25,7 @@ import { profile } from "../../profiler/decorator";
 import { TaskCollectMine } from "../../tasks/instances/collectMine";
 import { Tasks } from "../../tasks/Tasks";
 import { Zerg } from "../../zerg/Zerg";
-import { Overlord, OverlordMemory } from "../Overlord";
+import { DEFAULT_PRESPAWN, Overlord, OverlordMemory } from "../Overlord";
 import { sortBy } from "es-toolkit/compat";
 import { compact, last, sum, sumBy } from "es-toolkit";
 
@@ -42,6 +45,7 @@ export class TransportOverlord extends Overlord {
   memory: TransportOverlordMemory;
 
   transporters: Zerg[];
+  private normalFleet = 0;
 
   constructor(colony: Colony, priority = OverlordPriority.ownedRoom.transport) {
     super(colony, "logistics", priority, getDefaultTransportOverlordMemory);
@@ -51,10 +55,11 @@ export class TransportOverlord extends Overlord {
   private get ruinOrders(): DirectiveHaul[] {
     return (Overmind.overseer.getDirectivesOfType("haul") as DirectiveHaul[]).filter(
       (order) =>
-        order.colony === this.colony &&
         order.memory.roomRuinHaulers &&
         !order.overlords.haul.isSuspended &&
-        order.totalResources > 0,
+        (order.colony === this.colony
+          ? order.totalResources > 0
+          : order.memory.energyAssist?.colony === this.colony.name && order.hasAssistEnergy),
     );
   }
 
@@ -109,6 +114,40 @@ export class TransportOverlord extends Overlord {
     return transportPower / CARRY_CAPACITY;
   }
 
+  private ruinFleetLimit(setup: CreepSetup, normalFleet: number, order: DirectiveHaul): number {
+    const home = this.colony;
+    const assist = order.memory.energyAssist!;
+    if (!home.spawns.length || home.upgradeSite.surplusEnergy < home.room.energyCapacityAvailable)
+      return normalFleet;
+
+    const body = setup.generateBody(home.room.energyCapacityAvailable);
+    const spawnTicks = body.length * CREEP_SPAWN_TIME;
+    const load = body.filter((part) => part === CARRY).length * CARRY_CAPACITY;
+    const distance = Pathing.distance(home.pos, order.pos) ?? Infinity;
+    if (!load || (assist.energyUntil ?? 0) - Game.time <= spawnTicks + distance) return normalFleet;
+
+    // Reserve 5% for bursts. Count every other role this hatchery replaces, including units sent to other colonies.
+    let available = 0.95 * home.spawns.length;
+    for (const creep of Object.values(Game.creeps)) {
+      if ((creep.memory.data?.origin ?? creep.memory[MEM.COLONY]) !== home.name) continue;
+      if (creep.memory[MEM.OVERLORD] === this.ref && creep.memory.role === Roles.transport)
+        continue;
+      const life = creep.body.some((part) => part.type === CLAIM)
+        ? CREEP_CLAIM_LIFE_TIME
+        : CREEP_LIFE_TIME;
+      available -= (creep.body.length * CREEP_SPAWN_TIME) / (life - DEFAULT_PRESPAWN);
+    }
+    const sustainable = Math.floor((available * (CREEP_LIFE_TIME - DEFAULT_PRESPAWN)) / spawnTicks);
+    const room = Game.rooms[order.pos.roomName];
+    const recoverableEnergy = room
+      ? sumBy(getRoomRuins(room), (ruin) =>
+          ruin.ticksToDecay > spawnTicks + distance ? ruin.store.energy || 0 : 0,
+        )
+      : (assist.energyRemaining ?? 0);
+    const remainingLoads = Math.floor(recoverableEnergy / load);
+    return Math.max(normalFleet, Math.min(sustainable, normalFleet + remainingLoads));
+  }
+
   init() {
     const ROAD_COVERAGE_THRESHOLD = 0.75; // switch from 1:1 to 2:1 transporters above this coverage threshold
     const setup =
@@ -122,14 +161,38 @@ export class TransportOverlord extends Overlord {
     const currentTransportPower = sumBy(this.transporters, (t) => t.bodypartCounts[CARRY]);
     this.memory.transporterSaturation = currentTransportPower / neededTransportPower;
 
+    const normalFleet = Math.ceil((1.2 * neededTransportPower) / transportPowerEach + 0.1);
+    this.normalFleet = normalFleet;
+    const orders = this.ruinOrders;
+    const spareCapacityOrders = orders.filter(
+      (order) => order.colony !== this.colony && order.memory.energyAssist?.useSpareSpawnCapacity,
+    );
     const numTransporters = Math.max(
-      Math.ceil((1.2 * neededTransportPower) / transportPowerEach + 0.1),
-      ...this.ruinOrders.map((order) => order.memory.roomRuinHaulers!),
+      normalFleet,
+      ...orders
+        .filter((order) => !spareCapacityOrders.includes(order))
+        .map((order) =>
+          order.colony === this.colony
+            ? order.memory.roomRuinHaulers!
+            : normalFleet + order.memory.energyAssist!.extraTransporters,
+        ),
     );
 
     if (this.transporters.length == 0) {
       this.wishlist(numTransporters, setup, {
         priority: OverlordPriority.ownedRoom.firstTransport,
+      });
+    } else if (
+      spareCapacityOrders.length > 0 &&
+      this.lifetimeFilter(this.transporters).length >= numTransporters
+    ) {
+      const target = Math.max(
+        numTransporters,
+        ...spareCapacityOrders.map((order) => this.ruinFleetLimit(setup, normalFleet, order)),
+      );
+      this.wishlist(target, setup, {
+        priority: OverlordPriority.tasks.haul,
+        spawnOneAtATime: true,
       });
     } else {
       this.wishlist(numTransporters, setup);
@@ -159,11 +222,25 @@ export class TransportOverlord extends Overlord {
   }
 
   private handleTransporter(transporter: Zerg, request: LogisticsRequest | undefined) {
+    if ((!request || request.resourceType == RESOURCE_ENERGY) && transporter.hasMineralsInCarry) {
+      const buffers = compact([this.colony.storage, this.colony.terminal]).filter(
+        (buffer) => buffer.store.getFreeCapacity() > 0,
+      );
+      const delivery = request && request.amount > 0 ? request.target : undefined;
+      const deposit =
+        buffers.find((buffer) => buffer === delivery) ??
+        roomPositionFindClosestByMultiRoomRange(transporter.pos, buffers);
+      if (deposit) {
+        transporter.task = Tasks.transferAll(deposit, !!delivery && deposit !== delivery);
+        if (request) this.colony.logisticsNetwork.invalidateCache(transporter, request);
+        return;
+      }
+    }
     if (request?.mine) {
       const storage = this.colony.storage;
       const [route] = this.colony.logisticsNetwork.bufferChoices(transporter, request);
       if (route && storage) {
-        const pickup = Tasks.transfer(storage).fork(
+        const pickup = Tasks.transferAll(storage).fork(
           new TaskCollectMine(request.mine.container, route.dQ),
         );
         transporter.task =
@@ -257,35 +334,18 @@ export class TransportOverlord extends Overlord {
       if (this.supplyWithoutStorage(transporter)) return;
       // If nothing to do, put everything in a store structure
       if (sum(Object.values(transporter.store)) > 0) {
-        if (transporter.hasMineralsInCarry) {
-          const target = this.colony.terminal || this.colony.storage;
-          if (target) {
-            transporter.task = Tasks.transferAll(target);
-          }
-        } else {
-          const dropoffPoints: (StructureLink | StructureStorage)[] = compact([
-            this.colony.storage!,
-          ]);
-          // , ...this.colony.dropoffLinks]);
-
-          // let bestDropoffPoint = minBy(dropoffPoints, function(dropoff: StructureLink | StructureStorage) {
-          // 	let range = transporter.pos.getMultiRoomRangeTo(dropoff.pos);
-          // 	if (dropoff instanceof StructureLink) {
-          // 		return Math.max(range, this.colony.linkNetwork.getDropoffAvailability(dropoff));
-          // 	} else {
-          // 		return range;
-          // 	}
-          // });
-
-          const bestDropoffPoint = roomPositionFindClosestByMultiRoomRange(
-            transporter.pos,
-            dropoffPoints,
-          );
-
-          if (bestDropoffPoint) transporter.task = Tasks.transfer(bestDropoffPoint);
+        const storage = this.colony.storage;
+        if (storage && transporter.store.energy > 0 && storage.store.getFreeCapacity() > 0) {
+          transporter.task = Tasks.transfer(storage);
         }
       } else {
-        if (this.ruinOrders.some((order) => order.assignRuinTrip(transporter))) return;
+        for (const order of this.ruinOrders) {
+          if (order.colony !== this.colony && order.memory.energyAssist?.useSpareSpawnCapacity) {
+            const localTrucks = this.transporters.filter((t) => !t.spawning && !t.memory.ruinHaul);
+            if (localTrucks.length <= this.normalFleet) continue;
+          }
+          if (order.assignRuinTrip(transporter, this.colony)) return;
+        }
         let parkingSpot = transporter.pos;
         if (this.colony.storage) {
           parkingSpot = this.colony.storage.pos;
@@ -305,22 +365,26 @@ export class TransportOverlord extends Overlord {
 
   /* Handles small transporters, which don't do well with the logisticsNetwork's stable matching system */
   private handleSmolTransporter(smolTransporter: Zerg) {
+    const network = this.colony.logisticsNetwork;
+    const bestRequest = network.transporterPreferences(smolTransporter)[0];
     const orderName = smolTransporter.memory.ruinHaul;
     if (orderName) {
       const order = this.ruinOrders.find((directive) => directive.name === orderName);
       if (
         order &&
         smolTransporter.pos.roomName === order.pos.roomName &&
-        !smolTransporter.store.getUsedCapacity() &&
-        order.assignRuinTrip(smolTransporter)
-      )
-        return;
+        !smolTransporter.store.getUsedCapacity()
+      ) {
+        const recoverLocalCargo =
+          bestRequest &&
+          isTombstone(bestRequest.target) &&
+          bestRequest.target.pos.roomName === order.pos.roomName &&
+          network.predictedRequestAmount(smolTransporter, bestRequest) < 0;
+        if (!recoverLocalCargo && order.assignRuinTrip(smolTransporter, this.colony)) return;
+      }
       delete smolTransporter.memory.ruinHaul;
     }
-    // Just perform a single-sided greedy selection of all requests
-    const bestRequestViaGreedy =
-      this.colony.logisticsNetwork.transporterPreferences(smolTransporter)[0];
-    this.handleTransporter(smolTransporter, bestRequestViaGreedy);
+    this.handleTransporter(smolTransporter, bestRequest);
   }
 
   private pickupDroppedResources(transporter: Zerg) {

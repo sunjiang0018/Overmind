@@ -14,6 +14,7 @@ import {
   getRoomFlags,
   getRoomInvaders,
   getRoomPrint,
+  getRoomTombstones,
 } from "./game/Room";
 import { Colony, ColonyStage, getAllColonies, OutpostDisableReason } from "./Colony";
 import { isDirective } from "./declarations/typeGuards";
@@ -58,7 +59,7 @@ import {
   onPublicServer,
 } from "./utilities/utils";
 import { MUON, MY_USERNAME, USE_TRY_CATCH } from "./~settings";
-import { compact, groupBy, remove, sum, sumBy } from "es-toolkit";
+import { compact, groupBy, remove, sumBy } from "es-toolkit";
 
 // export const DIRECTIVE_CHECK_FREQUENCY = 2;
 
@@ -228,15 +229,42 @@ export class Overseer implements IOverseer {
         }
       }
     }
-    // Place a logistics request directive for every tombstone with non-empty store that isn't on a container
-    for (const tombstone of colony.tombstones) {
-      const stored = sum(Object.values(tombstone.store));
+    this.registerTombstoneRequests(colony, colony.tombstones);
+
+    // A haul order and its route can extend beyond the colony's outposts.
+    const haulRooms = new Set(colony.getCreepsByRole(Roles.transport).map((creep) => creep.room));
+    for (const order of this.getDirectivesOfType("haul")) {
+      if (order.colony === colony && order.room && !order.overlords.haul.isSuspended)
+        haulRooms.add(order.room);
+    }
+    for (const room of haulRooms) {
+      if (!Overmind.colonyMap[room.name]) {
+        this.registerTombstoneRequests(colony, getRoomTombstones(room), true);
+      }
+    }
+  }
+
+  private registerTombstoneRequests(
+    colony: Colony,
+    tombstones: Tombstone[],
+    transportOnly = false,
+  ) {
+    for (const tombstone of tombstones) {
+      const stored = tombstone.store.getUsedCapacity();
+      if (!stored || (colony.bunker && tombstone.pos.isEqualTo(colony.bunker.anchor))) continue;
+      // The hatchery's role prefix survives cleanup of the deceased creep's memory.
+      const creep = tombstone.creep;
+      const lostCargo = creep.my && creep.name.startsWith(`${Roles.transport}_`);
       if (
-        stored > LogisticsNetwork.settings.droppedEnergyThreshold ||
-        stored > tombstone.store.energy
+        lostCargo ||
+        (!transportOnly &&
+          (stored > LogisticsNetwork.settings.droppedEnergyThreshold ||
+            stored > tombstone.store.energy))
       ) {
-        if (colony.bunker && tombstone.pos.isEqualTo(colony.bunker.anchor)) continue;
-        colony.logisticsNetwork.requestOutput(tombstone, { resourceType: "all" });
+        colony.logisticsNetwork.requestOutput(tombstone, {
+          resourceType: "all",
+          multiplier: lostCargo ? 2 : 1,
+        });
       }
     }
   }

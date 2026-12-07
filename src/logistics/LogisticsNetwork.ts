@@ -512,18 +512,12 @@ export class LogisticsNetwork {
     } else {
       // output state, resources withdrawn from target
       let predictedAmount = request.amount + predictedDifference;
-      // if (isStoreStructure(request.target)) { 	// cap predicted amount at -1 * storeCapacity
-      // 	predictedAmount = Math.max(predictedAmount, -1 * request.target.storeCapacity);
-      // } else if (isEnergyStructure(request.target)) {
-      // 	predictedAmount = Math.min(predictedAmount, -1 * request.target.energyCapacity);
-      // }
-      if (!isResource(request.target)) {
-        predictedAmount = clamp(
-          predictedAmount,
-          // @ts-ignore
-          -1 * request.target.store.getCapacity(request.resourceType),
-          0,
-        );
+      if (!isResource(request.target) && !isDirective(request.target)) {
+        const resource = request.resourceType === "all" ? undefined : request.resourceType;
+        const store = request.target.store;
+        // Tombstones have stock but no capacity limit. Growing sources still use their capacity.
+        const limit = store.getCapacity(resource) ?? store.getUsedCapacity(resource) ?? 0;
+        predictedAmount = clamp(predictedAmount, -limit, 0);
       }
       const resourceOutflux = sumBy(
         otherTargetingTransporters,

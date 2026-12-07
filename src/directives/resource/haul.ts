@@ -1,5 +1,7 @@
 import { isPositionVisible, roomPositionLookForStructure } from "../../game/RoomPosition";
-import { getRoomRuins } from "../../game/Room";
+import { getRoomDangerousHostiles, getRoomRuins } from "../../game/Room";
+import type { Colony } from "../../Colony";
+import { Pathing } from "../../movement/Pathing";
 import { getStoreContents } from "../../game/Structures";
 import { Tasks } from "../../tasks/Tasks";
 import type { Zerg } from "../../zerg/Zerg";
@@ -11,6 +13,14 @@ import { groupBy, sum, sumBy } from "es-toolkit";
 interface DirectiveHaulMemory extends FlagMemory {
   /** Minimum size of the shared colony transport pool while these ruins have cargo. */
   roomRuinHaulers?: number;
+  /** Extra members of the assisting colony's ordinary transport pool while energy remains. */
+  energyAssist?: {
+    colony: string;
+    extraTransporters: number;
+    useSpareSpawnCapacity?: boolean;
+    energyUntil?: number;
+    energyRemaining?: number;
+  };
   totalResources?: number;
   hasDrops?: boolean;
   // store: { [resource: string]: number };
@@ -48,7 +58,66 @@ export class DirectiveHaul extends Directive {
     return Overmind.cache.targets[this.ref];
   }
 
-  assignRuinTrip(truck: Zerg): boolean {
+  get hasAssistEnergy(): boolean {
+    const assist = this.memory.energyAssist;
+    if (!assist) return false;
+    const room = Game.rooms[this.pos.roomName];
+    if (room) {
+      assist.energyUntil = 0;
+      assist.energyRemaining = 0;
+      for (const ruin of getRoomRuins(room)) {
+        if (ruin.store.energy > 0) {
+          assist.energyUntil = Math.max(assist.energyUntil, Game.time + ruin.ticksToDecay);
+          assist.energyRemaining += ruin.store.energy;
+        }
+      }
+    }
+    return (assist.energyUntil ?? 0) > Game.time;
+  }
+
+  private assignEnergyAssist(truck: Zerg, home: Colony): boolean {
+    const room = Game.rooms[this.pos.roomName];
+    if (
+      home.state.bootstrapping ||
+      getRoomDangerousHostiles(home.room).length ||
+      (room && getRoomDangerousHostiles(room).length)
+    )
+      return false;
+
+    const target =
+      room &&
+      getRoomRuins(room)
+        .filter((ruin) => ruin.store.energy > 0)
+        .sort((a, b) => b.store.energy - a.store.energy)[0];
+    if (room && !target) return false;
+    const load = Math.min(target?.store.energy ?? Infinity, truck.store.getFreeCapacity());
+    const destination = [
+      home.storage,
+      home.terminal,
+      ...(home.hatchery?.batteries ?? []),
+      home.upgradeSite.battery,
+    ].find((buffer) => buffer && buffer.store.getFreeCapacity(RESOURCE_ENERGY) >= load);
+    if (!destination || load <= 0) return false;
+
+    const pickupPos = target?.pos ?? this.pos;
+    const outbound = Pathing.distance(truck.pos, pickupPos) ?? Infinity;
+    const inbound = Pathing.distance(pickupPos, destination.pos) ?? Infinity;
+    const expires =
+      target?.ticksToDecay ?? (this.memory.energyAssist!.energyUntil ?? 0) - Game.time;
+    if (outbound >= expires || outbound + inbound + 2 >= (truck.ticksToLive ?? 0)) return false;
+
+    truck.memory.ruinHaul = this.name;
+    // Still come home if the ruin disappears or the delivery buffer fills while travelling.
+    truck.task = target
+      ? Tasks.goToRoom(home.name)
+          .fork(Tasks.transfer(destination))
+          .fork(Tasks.withdraw(target, RESOURCE_ENERGY))
+      : Tasks.goToRoom(this.pos.roomName);
+    return true;
+  }
+
+  assignRuinTrip(truck: Zerg, home = this.colony): boolean {
+    if (home !== this.colony) return this.assignEnergyAssist(truck, home);
     const destination = [this.colony.storage, this.colony.terminal].find(
       (structure) => structure && structure.store.getFreeCapacity() > 0,
     );

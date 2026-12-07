@@ -277,3 +277,25 @@ Use an opt-in screened breach with mobile healing and ranged support. Evaluate a
 - Notes: Regression coverage checks winning and losing fights, destroyed and boosted parts, remote support exclusion, covered demolition, tower refill and future launch. Runtime combat effectiveness remains to be observed in the next operation.
 
 ---
+
+## [LRN-20261116-LIQ] best_practice
+
+**Logged**: 2026-11-16
+**Priority**: medium
+**Status**: resolved
+**Area**: backend
+
+### Summary
+Screeps liquidation must account for terminal cooldowns, freight dust, spawn regeneration, and external room resets.
+
+### Details
+A temporary shard3 liquidation module paused the normal colony loop, hauled stored resources, sold to existing buyers, and listed KO when no buy orders existed. The user explicitly chose to retain account pixels. Exclude spawn auto-regeneration from the finishing condition: spawns generate 1 energy per tick below 300 available room energy. Avoid leaving a single terminal energy unit that cannot cover freight. At tick 84290937 E58S42 became neutral and the account had no owned rooms, ending the run with 100 inventory energy unsold. No respawn, unclaim, structure destruction, or creep suicide was issued by this liquidation script.
+
+### Suggested Action
+Preserve and compare the deployed branch before temporary changes; restore the original code after a room reset only if no external code change occurred. This record grants no authorization for future respawns or trades.
+
+### Metadata
+- Related Files: /Users/sunjiang/.codex/task-evidence/overmind-liquidation-20261116/final-audit.json
+- Tags: screeps, liquidation, terminal, respawn, inventory
+
+---

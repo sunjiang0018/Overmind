@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+import vm from "node:vm";
+import { test } from "vite-plus/test";
+import type { TransportRequest } from "../../src/logistics/TransportRequestGroup";
+import { loadBundle } from "../helpers/screeps-runtime";
+import { createStore } from "../helpers/store";
+
+test("labs load UH reagents, unload the finished batch and select the next reaction", () => {
+  const { context } = loadBundle(path.resolve("dist/main.js"));
+  const { EvolutionChamber, TransportRequestGroup, LabStatus } = vm.runInContext(
+    "({ EvolutionChamber, TransportRequestGroup, LabStatus })",
+    context,
+  );
+  const lab = (id: string) => ({
+    id,
+    mineralType: null as ResourceConstant | null,
+    store: createStore({ energy: 2000 }, { energy: 2000, U: 3000, H: 3000, O: 3000, UH: 3000 }),
+  });
+  const utriumLab = lab("input-1");
+  const hydrogenLab = lab("input-2");
+  const productLab = lab("output");
+  const labs = [utriumLab, hydrogenLab, productLab];
+  const assets = { U: 7000, H: 7000, L: 7000, O: 7000, UH: 0, LO: 0 };
+  const colony = { assets, labs, terminal: {}, state: {} };
+  context.Overmind.colonies = { E38N46: colony };
+  context.Overmind.terminalNetwork = { getAssets: () => assets };
+  const requests = new TransportRequestGroup();
+  const chamber = Object.assign(Object.create(EvolutionChamber.prototype), {
+    colony,
+    memory: {
+      activeReaction: { mineralType: "UH", amount: 1600 },
+      status: LabStatus.AcquiringMinerals,
+      statusTick: context.Game.time,
+      stats: { totalProduction: {}, avgUsage: 0 },
+    },
+    reagentLabs: [utriumLab, hydrogenLab],
+    labs,
+    productLabs: [productLab],
+    labReservations: {},
+    neededBoosts: {},
+    terminalNetwork: { lockResource() {} },
+    transportRequests: requests,
+  });
+  function supplyRequests() {
+    const queued = Object.values<TransportRequest[]>(requests.supplyByID).flat();
+    return queued.map(({ target, resourceType, amount }) => [target.id, resourceType, amount]);
+  }
+
+  chamber.init();
+  assert.equal(chamber.memory.status, LabStatus.LoadingLabs);
+  assert.deepEqual(supplyRequests(), [
+    ["input-1", "U", 1600],
+    ["input-2", "H", 1600],
+  ]);
+
+  context.Game.time++;
+  requests.refresh();
+  utriumLab.mineralType = "U";
+  utriumLab.store.U = 400;
+  hydrogenLab.mineralType = "O";
+  hydrogenLab.store.O = 100;
+  chamber.init();
+  assert.deepEqual(supplyRequests(), [["input-1", "U", 1200]]);
+  const [withdrawal] = requests.withdrawByID[hydrogenLab.id];
+  assert.equal(withdrawal.resourceType, "O");
+  assert.equal(withdrawal.amount, 100);
+
+  context.Game.time++;
+  requests.refresh();
+  utriumLab.store.U = 1600;
+  delete hydrogenLab.store.O;
+  hydrogenLab.mineralType = "H";
+  hydrogenLab.store.H = 1600;
+  chamber.init();
+  assert.equal(chamber.memory.status, LabStatus.Synthesizing);
+  assert.deepEqual(supplyRequests(), []);
+
+  context.Game.time++;
+  requests.refresh();
+  utriumLab.mineralType = null;
+  hydrogenLab.mineralType = null;
+  delete utriumLab.store.U;
+  delete hydrogenLab.store.H;
+  productLab.mineralType = "UH";
+  productLab.store.UH = assets.UH = 1600;
+  chamber.init();
+  assert.equal(chamber.memory.status, LabStatus.UnloadingLabs);
+  const [productWithdrawal] = requests.withdrawByID[productLab.id];
+  assert.equal(productWithdrawal.resourceType, "UH");
+  assert.equal(productWithdrawal.amount, 1600);
+
+  context.Game.time++;
+  requests.refresh();
+  productLab.store.UH = 100;
+  chamber.init();
+  assert.equal(chamber.memory.status, LabStatus.UnloadingLabs);
+  assert.equal(chamber.memory.activeReaction.mineralType, "UH");
+  assert.equal(requests.withdrawByID[productLab.id][0].amount, 100);
+
+  context.Game.time++;
+  requests.refresh();
+  productLab.mineralType = null;
+  delete productLab.store.UH;
+  chamber.init();
+  assert.equal(chamber.memory.status, LabStatus.Idle);
+  assert.equal(chamber.memory.activeReaction, undefined);
+  chamber.run();
+  assert.equal(chamber.memory.activeReaction.mineralType, "LO");
+  assert.equal(chamber.memory.activeReaction.amount, 1600);
+});

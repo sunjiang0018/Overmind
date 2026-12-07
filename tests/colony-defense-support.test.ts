@@ -673,6 +673,54 @@ test("observation-only rooms are excluded from colony expansion even with a cach
   );
 });
 
+test("storage waits across road site batches and resumes once every planned tile has a road", () => {
+  const packCoord = (p: Coord) => String.fromCharCode(((p.x << 6) | p.y) + 65);
+  const roads = [{ structureType: constants.STRUCTURE_ROAD, pos: { x: 1, y: 1 } }];
+  const last = { x: 2, y: 1 };
+  const { Colony } = load("src/Colony.ts", {
+    "./game/Room": { getRoomStructures: () => roads },
+    "./utilities/packrat": {
+      packCoord,
+      unpackCoordListAsPosList: (s: string, roomName: string) => {
+        assert.equal(s, packCoord(last));
+        return [{ ...last, roomName }];
+      },
+    },
+  });
+  const colony = Object.create(Colony.prototype);
+  colony.name = "E37N46";
+  const permanent = [{ ...roads[0].pos, roomName: colony.name }];
+  colony.memory = {
+    priorityRoads: permanent,
+    roadsBeforeStorage: packCoord(roads[0].pos) + packCoord(last),
+  };
+  assert.deepEqual(colony.priorityRoads, [...permanent, { ...last, roomName: colony.name }]);
+  const { TaskBuild } = load(
+    "src/tasks/instances/build.ts",
+    { "../Task": { Task: class {} } },
+    { Overmind: { colonies: { E37N46: colony } } },
+  );
+  const task = Object.create(TaskBuild.prototype);
+  task.target = {
+    my: true,
+    progress: 297,
+    progressTotal: 30000,
+    structureType: constants.STRUCTURE_STORAGE,
+    pos: { roomName: "E37N46" },
+  };
+  roads.push({ structureType: constants.STRUCTURE_ROAD, pos: { x: 3, y: 1 } });
+  assert.equal(task.isValidTarget(), false);
+  task.target.pos.roomName = "E38N46";
+  assert.equal(task.isValidTarget(), true);
+  task.target.pos.roomName = "E37N46";
+  roads.push({ structureType: constants.STRUCTURE_ROAD, pos: last });
+  assert.equal(task.isValidTarget(), true);
+  assert.equal(colony.memory.roadsBeforeStorage, undefined);
+  assert.equal(colony.priorityRoads, permanent);
+  roads.pop();
+  assert.equal(task.isValidTarget(), true);
+});
+
 test("colony workers prioritize configured defenses without changing the parent workload", () => {
   const policyFunctions = defense().f;
   const out = load("src/overlords/core/worker.ts", {
@@ -700,7 +748,10 @@ test("colony workers prioritize configured defenses without changing the parent 
   const worker: TestScope = { task: { name: "build", target: extension }, pos: {} };
   const o = Object.create(out.WorkerOverlord.prototype);
   Object.assign(o, {
-    colony: { memory: { colonyDefense: { enabled: true, priorityRamparts: [south.pos] } } },
+    colony: {
+      priorityRoads: [],
+      memory: { colonyDefense: { enabled: true, priorityRamparts: [south.pos] } },
+    },
     constructionSites: [extension, south],
     workers: [worker],
     autoRun() {},
@@ -748,8 +799,8 @@ test("paused remote roads stay paused after replanning and do not block active p
   const colony = {
     memory: {
       pausedRoadRooms: ["W1N3"],
-      priorityRoads: [{ x: 10, y: 10, roomName: "W1N3" }],
     },
+    priorityRoads: [{ x: 10, y: 10, roomName: "W1N3" }],
     constructionSites: [],
     pos: {},
   };

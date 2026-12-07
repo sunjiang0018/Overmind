@@ -19,11 +19,22 @@ import { profile } from "../profiler/decorator";
 import { packCoord, packCoordList, unpackCoordListAsPosList } from "../utilities/packrat";
 import { getCacheExpiration, onPublicServer, posFromReadableName } from "../utilities/utils";
 import { RoomPlanner } from "./RoomPlanner";
+import { shortestMineRoad } from "./mineRoad";
+import { usesFinalRoadPlan } from "../~settings";
 import { compact, groupBy, memoize, remove, uniq } from "es-toolkit";
 import { range, sortBy } from "es-toolkit/compat";
 
 export interface RoadPlannerMemory {
   roadCoordsPacked: { [roomName: string]: string };
+  /** Surveyed outpost lanes, including both branches when two mines share an entrance. */
+  fixedOutpostRoads?: Record<string, string>;
+  usedFinalRoadPlan?: boolean;
+  /** Ordered steps from storage to each home-room pickup, keyed by destination. */
+  localRoadRoutes?: Record<string, string>;
+  /** A placement tick until the site appears, then its ID. Replacing a site at the same tile changes its ID. */
+  automaticRoadSites?: Record<string, number | Id<ConstructionSite>>;
+  /** Player-placed roads may be maintained without authorizing automatic placement on these tiles. */
+  manualRoadsPacked?: string;
   // roadLookup: { [roomName: string]: { [roadCoordName: string]: boolean } };
   roadCoverage: number;
   roadCoverages: {
@@ -52,6 +63,7 @@ export class RoadPlanner {
   private colony: Colony;
   private memory: RoadPlannerMemory;
   private roadPositions: RoomPosition[];
+  private localRoadRoutes?: Record<string, string>;
   private costMatrices: { [roomName: string]: CostMatrix };
   private _roadLookup: ((pos: RoomPosition) => boolean) | undefined;
 
@@ -74,6 +86,7 @@ export class RoadPlanner {
     this.memory = Mem.wrap(this.colony.memory, "roadPlanner", getDefaultRoadPlannerMemory);
     this.costMatrices = {};
     this.roadPositions = [];
+    this.localRoadRoutes = undefined;
   }
 
   get roadCoverage(): number {
@@ -179,20 +192,40 @@ export class RoadPlanner {
   }
 
   private recalculateRoadNetwork(storagePos: RoomPosition, obstacles: RoomPosition[]): void {
-    this.buildRoadNetwork(storagePos, obstacles);
-    this.finalize();
+    if (this.buildRoadNetwork(storagePos, obstacles)) this.finalize();
   }
 
   // Connect commandCenter to hatchery, upgradeSites, and all miningSites, and place containers
-  private buildRoadNetwork(storagePos: RoomPosition, obstacles: RoomPosition[]): void {
+  private buildRoadNetwork(storagePos: RoomPosition, obstacles: RoomPosition[]): boolean {
     this.costMatrices = {};
     this.roadPositions = [];
     const destinations = sortBy(this.colony.destinations, (destination) => destination.order);
+    const homeRoutes: Record<string, string> = {};
+    const finalRoadPlan = usesFinalRoadPlan(this.colony.name);
+    const mines = finalRoadPlan ? Object.values(this.colony.miningSites) : [];
     // Connect commandCenter to each destination in colony
     for (const destination of destinations) {
-      this.planRoad(storagePos, destination.pos, obstacles);
+      const pos = destination.pos;
+      if (finalRoadPlan && pos.roomName === storagePos.roomName) {
+        const key = packCoord(pos);
+        const mine = mines.find((site) => site.pos.isEqualTo(pos));
+        const pickup = mine?.overlords.mine?.container?.pos ?? pos;
+        const previous =
+          this.memory.localRoadRoutes?.[key] ?? this.memory.roadCoordsPacked[pos.roomName] ?? "";
+        const path = shortestMineRoad(this.colony.room, storagePos, pickup, obstacles, previous);
+        if (!path) {
+          log.warning(`No walkable road from storage to ${getRoomPositionPrint(pickup)}`);
+          return false;
+        }
+        this.roadPositions.push(...path);
+        homeRoutes[key] = packCoordList(path);
+      } else {
+        this.planRoad(storagePos, pos, obstacles);
+      }
     }
+    this.localRoadRoutes = finalRoadPlan ? homeRoutes : undefined;
     this.formatRoadPositions();
+    return true;
   }
 
   // Plan a road between two locations avoiding a list of planned obstacles; pos1 should be storage for best results
@@ -207,9 +240,15 @@ export class RoadPlanner {
   private generateRoadPlanningCostMatrix(roomName: string, obstacles: RoomPosition[]): CostMatrix {
     const matrix = new PathFinder.CostMatrix();
     const terrain = Game.map.getRoomTerrain(roomName);
+    const fixedRoads = this.memory.fixedOutpostRoads?.[roomName];
 
     for (let y = 0; y < 50; ++y) {
       for (let x = 0; x < 50; ++x) {
+        // Keep exits available to the multi-room search. Inside the outpost only the surveyed tiles may be paved.
+        if (fixedRoads !== undefined && x > 0 && x < 49 && y > 0 && y < 49) {
+          matrix.set(x, y, fixedRoads.includes(packCoord({ x, y })) ? 1 : 0xff);
+          continue;
+        }
         switch (terrain.get(x, y)) {
           case TERRAIN_MASK_SWAMP:
             matrix.set(x, y, ROAD_PLANNER_SWAMP_COST);
@@ -293,7 +332,8 @@ export class RoadPlanner {
       for (const i of range(ret.path.length)) {
         const pos = ret.path[i];
         if (i % 2 == 0 && this.costMatrices[pos.roomName] && !isPositionOnEdge(pos)) {
-          this.costMatrices[pos.roomName].set(pos.x, pos.y, EXISTING_PATH_COST);
+          const matrix = this.costMatrices[pos.roomName];
+          matrix.set(pos.x, pos.y, Math.min(matrix.get(pos.x, pos.y), EXISTING_PATH_COST));
         }
       }
     }
@@ -318,7 +358,11 @@ export class RoadPlanner {
   finalize(): void {
     // Collect all roads from this and from room planner
     let roomPlannerRoads: RoomPosition[];
-    if (Object.keys(this.roomPlanner.map ?? {}).length > 0) {
+    const finalRoadPlan = usesFinalRoadPlan(this.colony.name);
+    if (
+      (this.roomPlanner.active || !finalRoadPlan) &&
+      Object.keys(this.roomPlanner.map ?? {}).length > 0
+    ) {
       // use active map
       roomPlannerRoads = this.roomPlanner.map[STRUCTURE_ROAD];
     } else {
@@ -345,6 +389,23 @@ export class RoadPlanner {
     for (const roomName in allRoadPosByRoomName) {
       this.memory.roadCoordsPacked[roomName] = packCoordList(allRoadPosByRoomName[roomName]);
     }
+    // Keep the whole authorized lane through temporary loss of vision or an incomplete search.
+    for (const [roomName, roads] of Object.entries(this.memory.fixedOutpostRoads ?? {})) {
+      if (this.colony.roomNames.includes(roomName)) this.memory.roadCoordsPacked[roomName] = roads;
+    }
+    if (finalRoadPlan) {
+      if (this.localRoadRoutes) this.memory.localRoadRoutes = this.localRoadRoutes;
+      const required = this.colony.memory.roadsBeforeStorage;
+      if (required) {
+        const network = new Set(this.memory.roadCoordsPacked[this.colony.name]);
+        // Migrate the RCL4 snapshot once. Later replans can retire tiles from that order.
+        this.colony.memory.roadsBeforeStorage = this.memory.usedFinalRoadPlan
+          ? [...required].filter((coord) => network.has(coord)).join("")
+          : [...network].join("");
+      }
+      this.memory.usedFinalRoadPlan = true;
+    }
+    this._roadLookup = undefined;
   }
 
   init(): void {}
@@ -365,21 +426,22 @@ export class RoadPlanner {
 
   /* Create construction sites for any buildings that need to be built */
   private buildMissing(): void {
+    if (this.colony.defersRoadsForStorage) return;
     // Max buildings that can be placed each tick
     let count = RoomPlanner.settings.maxSitesPerColony - this.colony.constructionSites.length;
     // Build missing roads
     let roadPositions: RoomPosition[] = [];
     for (const roomName in this.memory.roadCoordsPacked) {
-      roadPositions = roadPositions.concat(
-        unpackCoordListAsPosList(this.memory.roadCoordsPacked[roomName], roomName),
-      );
+      roadPositions = roadPositions.concat(this.getRoadPositions(roomName));
     }
     const origin = (this.colony.storage || this.colony.hatchery || this.colony).pos;
     roadPositions = sortBy(roadPositions, (pos) => roomPositionGetMultiRoomRangeTo(pos, origin));
-    const priorities = this.colony.memory.priorityRoads?.filter(
-      (p) => !this.colony.memory.pausedRoadRooms?.includes(p.roomName),
+    const priorities = this.colony.priorityRoads.filter(
+      (p) =>
+        !this.colony.memory.pausedRoadRooms?.includes(p.roomName) &&
+        (this.memory.fixedOutpostRoads?.[p.roomName]?.includes(packCoord(p)) ?? true),
     );
-    if (priorities?.length) {
+    if (priorities.length) {
       const planned = new Set(roadPositions.map((p) => `${p.roomName}:${p.x}:${p.y}`));
       roadPositions.push(
         ...priorities
@@ -407,6 +469,12 @@ export class RoadPlanner {
       if (!road) {
         needsRoad = true;
         if (count > 0) {
+          if (
+            this.memory.usedFinalRoadPlan &&
+            pos.roomName === this.colony.name &&
+            pos.lookFor(LOOK_CONSTRUCTION_SITES).length
+          )
+            continue;
           const ret = pos.createConstructionSite(STRUCTURE_ROAD);
           if (ret != OK) {
             if (ret == ERR_NOT_OWNER) {
@@ -433,6 +501,9 @@ export class RoadPlanner {
             }
           } else {
             count--;
+            if (pos.roomName === this.colony.name && this.memory.usedFinalRoadPlan) {
+              (this.memory.automaticRoadSites ??= {})[packCoord(pos)] = Game.time;
+            }
           }
         }
       }
@@ -446,23 +517,57 @@ export class RoadPlanner {
    * Quick lookup for if a road should be in this position. Roads returning false won't be maintained.
    */
   roadShouldBeHere(pos: RoomPosition): boolean {
+    if (this.isManualRoad(pos)) return true;
     if (this._roadLookup == undefined) {
       this._roadLookup = memoize((p: RoomPosition) =>
-        (this.memory.roadCoordsPacked[p.roomName] || "").includes(packCoord(p)),
+        (
+          this.memory.fixedOutpostRoads?.[p.roomName] ??
+          this.memory.roadCoordsPacked[p.roomName] ??
+          ""
+        ).includes(packCoord(p)),
       );
     }
     return this._roadLookup(pos);
+  }
+
+  isManualRoad(pos: RoomPosition): boolean {
+    return (
+      pos.roomName === this.colony.name && !!this.memory.manualRoadsPacked?.includes(packCoord(pos))
+    );
+  }
+
+  private reconcileRoadSites(): void {
+    const planned = this.memory.roadCoordsPacked[this.colony.name] ?? "";
+    const previous = this.memory.automaticRoadSites ?? {};
+    const automatic: NonNullable<RoadPlannerMemory["automaticRoadSites"]> = {};
+    for (const site of this.colony.room.find(FIND_MY_CONSTRUCTION_SITES)) {
+      if (site.structureType !== STRUCTURE_ROAD) continue;
+      const coord = packCoord(site.pos);
+      if (previous[coord] === site.id || previous[coord] === Game.time - 1) {
+        if (
+          planned.includes(coord) ||
+          this.colony.memory.priorityRoads?.some(
+            (p) => p.roomName === site.pos.roomName && packCoord(p) === coord,
+          )
+        ) {
+          automatic[coord] = site.id;
+        } else {
+          site.remove();
+        }
+      } else if (!planned.includes(coord) && !this.isManualRoad(site.pos)) {
+        this.memory.manualRoadsPacked = (this.memory.manualRoadsPacked ?? "") + coord;
+      }
+    }
+    this.memory.automaticRoadSites = automatic;
   }
 
   /**
    * Enumerate the positions in a room which should have roads on them
    */
   getRoadPositions(roomName: string): RoomPosition[] {
-    if (this.memory.roadCoordsPacked[roomName]) {
-      return unpackCoordListAsPosList(this.memory.roadCoordsPacked[roomName], roomName);
-    } else {
-      return [];
-    }
+    const roads =
+      this.memory.fixedOutpostRoads?.[roomName] ?? this.memory.roadCoordsPacked[roomName] ?? "";
+    return unpackCoordListAsPosList(roads, roomName);
   }
 
   /* Clean up leftover road coverage locations from remotes that aren't mined or old structures */
@@ -492,12 +597,18 @@ export class RoadPlanner {
       }
     } else {
       // Once in a blue moon, recalculate the entire network and write to memory to keep it up to date
-      if (Game.time % RoadPlanner.settings.recalculateRoadNetworkInterval == this.colony.id) {
+      const finalRoadPlan = usesFinalRoadPlan(this.colony.name);
+      const needsFinalRoadPlan = finalRoadPlan && !this.memory.localRoadRoutes;
+      if (
+        needsFinalRoadPlan ||
+        Game.time % RoadPlanner.settings.recalculateRoadNetworkInterval == this.colony.id
+      ) {
         if (this.roomPlanner.storagePos) {
           this.cleanRoadCoverage();
           this.recalculateRoadNetwork(this.roomPlanner.storagePos, this.roomPlanner.getObstacles());
         }
       }
+      if (finalRoadPlan && this.memory.usedFinalRoadPlan) this.reconcileRoadSites();
       // Recompute coverage to destinations
       if (Game.time % getAllColonies().length == this.colony.id && this.roomPlanner.storagePos) {
         this.recomputeRoadCoverages(this.roomPlanner.storagePos);
@@ -505,6 +616,7 @@ export class RoadPlanner {
       // Build missing roads
       if (
         this.colony.level >= RoadPlanner.settings.buildRoadsAtRCL &&
+        (!finalRoadPlan || this.memory.usedFinalRoadPlan) &&
         this.roomPlanner.shouldRecheck(3)
       ) {
         this.buildMissing();

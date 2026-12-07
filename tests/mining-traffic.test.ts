@@ -20,11 +20,13 @@ function pos(x: number, y: number, roomName = "E58S42") {
     isEqualTo(p: { x: number; y: number; roomName: string }) {
       return this.x === p.x && this.y === p.y && this.roomName === p.roomName;
     },
+    getRangeTo(p: { x: number; y: number; roomName: string }) {
+      return this.roomName === p.roomName
+        ? Math.max(Math.abs(this.x - p.x), Math.abs(this.y - p.y))
+        : Infinity;
+    },
     isNearTo(p: { x: number; y: number; roomName: string }) {
-      return (
-        this.roomName === p.roomName &&
-        Math.max(Math.abs(this.x - p.x), Math.abs(this.y - p.y)) <= 1
-      );
+      return this.getRangeTo(p) <= 1;
     },
   };
 }
@@ -87,6 +89,77 @@ test("zero movement priorities survive defaults for managers and explicit overri
   assert.equal(Movement.getPushPriority({ memory: { role: "manager" } }), 0);
   assert.equal(Movement.getPushPriority({ memory: { role: "worker", _go: { priority: 0 } } }), 0);
   assert.equal(Movement.getPushPriority({ memory: { role: "unknown" } }), 10);
+});
+test("adjacent sources reserve the shared container for the miner with no other harvest tile", () => {
+  const north = { id: "north", pos: pos(24, 9) };
+  const south = { id: "south", pos: pos(24, 10) };
+  const shared = { pos: pos(25, 9), hits: 250000, hitsMax: 250000 };
+  const northTile = pos(24, 8);
+  const room = { find: () => [] };
+  const scope: TestScope = {
+    ...constants,
+    Game: { rooms: { [north.pos.roomName]: room }, time: 100 },
+    getSharedMiningLinkPos: () => undefined,
+    compact: (values: unknown[]) => values.filter(Boolean),
+    getRoomSources: () => [north, south],
+    getRoomContainers: () => [shared],
+    getRoomMineral: () => undefined,
+    roomPositionAvailableNeighbors: (sourcePos: ReturnType<typeof pos>) =>
+      sourcePos.isEqualTo(north.pos)
+        ? [shared.pos, northTile, pos(25, 8)]
+        : [shared.pos, north.pos],
+    roomPositionFindClosestByLimitedRange: (_origin: unknown, candidates: unknown[]) =>
+      candidates[0],
+    roomPositionInRangeToPos: (
+      a: ReturnType<typeof pos>,
+      b: ReturnType<typeof pos>,
+      range: number,
+    ) => a.getRangeTo(b) <= range,
+  };
+  const MiningOverlord = methods(
+    "src/overlords/mining/miner.ts",
+    "MiningOverlord",
+    [
+      "populateStructures",
+      "assignNearbyHarvestPosition",
+      "calculateContainerPos",
+      "standardMiningActions",
+      "goToMiningSite",
+      "isSleeping",
+    ],
+    scope,
+  );
+  const harvested: string[] = [];
+  function mine(source: typeof north, minerPos: ReturnType<typeof pos>) {
+    const overlord = new MiningOverlord();
+    overlord.pos = Object.assign(source.pos, { lookFor: () => [source], findInRange: () => [] });
+    overlord.colony = { availableLinks: [] };
+    overlord.harvestOrSleep = (_miner: unknown, target: typeof north) => harvested.push(target.id);
+    overlord.populateStructures();
+    overlord.harvestPos = overlord.container?.pos ?? overlord.calculateContainerPos();
+    const moves: ReturnType<typeof pos>[] = [];
+    const miner = {
+      pos: minerPos,
+      memory: { sleepUntil: 101 },
+      store: { energy: 0, getCapacity: () => 50 },
+      goTo: (target: ReturnType<typeof pos>) => moves.push(target),
+    };
+    return { overlord, miner, moves };
+  }
+  const northMine = mine(north, shared.pos);
+  const southMine = mine(south, shared.pos);
+  assert.equal(northMine.overlord.container, undefined);
+  assert.equal(northMine.overlord.harvestPos, northTile);
+  assert.equal(southMine.overlord.container, shared);
+  assert.equal(southMine.overlord.harvestPos, shared.pos);
+
+  northMine.overlord.standardMiningActions(northMine.miner);
+  assert.deepEqual(northMine.moves, [northTile]);
+  northMine.miner.pos = northTile;
+  scope.Game.time = 101;
+  northMine.overlord.standardMiningActions(northMine.miner);
+  southMine.overlord.standardMiningActions(southMine.miner);
+  assert.deepEqual(harvested, [north.id, south.id]);
 });
 test("paths avoid source containers without blocking access or overwriting impassable tiles", () => {
   class CostMatrix {

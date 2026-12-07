@@ -10,6 +10,7 @@ import {
   MY_USERNAME,
   PROFILER_COLONY_LIMIT,
   USE_SCREEPS_PROFILER,
+  usesFinalRoadPlan,
 } from "../~settings";
 import { defaultsDeep, isEmpty } from "es-toolkit/compat";
 
@@ -289,6 +290,7 @@ export class Mem {
       // Add constructionSites to memory and remove really old ones
       for (const id in Game.constructionSites) {
         const site = Game.constructionSites[id];
+        if (site.structureType === STRUCTURE_ROAD && usesFinalRoadPlan(site.pos.roomName)) continue;
         if (!Memory.constructionSites[id]) {
           Memory.constructionSites[id] = Game.time;
         } else if (Game.time - Memory.constructionSites[id] >= CONSTRUCTION_SITE_TIMEOUT) {

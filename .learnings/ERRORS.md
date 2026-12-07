@@ -600,3 +600,68 @@ Use a short, idempotent expression and a directive flag in a visible owned room;
 - Related Files: plans/E57S44/next-raid.json
 
 ---
+
+## [ERR-20261116-ZSH-GLOB] Scoped repository search
+
+**Logged**: 2026-11-16T08:00:00+08:00
+**Priority**: low
+**Status**: resolved
+**Area**: infra
+
+### Summary
+An unmatched unquoted `src/trade*` glob caused zsh to reject a read-only search.
+
+### Suggested Fix
+Use verified directory paths and quote wildcard patterns passed to rg. The corrected scoped search succeeded; no game operation was affected.
+
+### Metadata
+- Reproducible: yes
+- Tags: zsh, rg, glob
+
+## [ERR-20261116-SCREEPS-429] Final account status probe
+
+**Logged**: 2026-11-16
+**Priority**: low
+**Status**: resolved
+**Area**: infra
+
+### Summary
+A parallel final status probe received HTTP 429 from one Screeps API request.
+
+### Suggested Fix
+Back off before retrying, include the endpoint and Retry-After in sanitized errors, and inspect independent probes with Promise.allSettled so successful results are retained. The subsequent room and Memory probes succeeded.
+
+---
+
+## [ERR-20261116-RESTORE-TIMEOUT] Screeps code restore acknowledgement
+
+**Logged**: 2026-11-16
+**Priority**: medium
+**Status**: resolved
+**Area**: infra
+
+### Summary
+The code restore POST timed out after the server had saved the original module. An early local audit copy also ran before its producer finished.
+
+### Resolution
+A fresh authenticated code read confirmed the original main module hash and absence of the temporary liquidation module, so no second restore POST was sent. Final account reads confirmed 14,939,861.07 CR and 175 pixels. Saved the audit only after the producer completed, then copied it successfully. Treat mutation timeouts as unknown outcomes and verify remote content before retrying.
+
+---
+
+## [ERR-20261116-CLN] scoped AST cleanup
+
+**Logged**: 2026-11-16
+**Priority**: low
+**Status**: resolved
+**Area**: backend
+
+### Summary
+A broad condition substring matched a tower energy-request guard while removing event-specific logic.
+
+### Error
+The following exact replacement failed after the enclosing guard had already been removed.
+
+### Suggested Fix
+Select AST nodes by owner and condition structure, preserve the generic branch, and verify diffs and runtime regressions before committing. Restored the generic request loop.
+
+---
