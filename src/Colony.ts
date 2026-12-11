@@ -286,6 +286,15 @@ export class Colony {
     return CONTROLLER_FOCUS_ROOMS[Game.shard.name]?.includes(this.name) ?? false;
   }
 
+  get prioritizesEnergyIncome(): boolean {
+    return (
+      this.name === "E37N46" &&
+      Game.shard.name === "shard3" &&
+      !!this.storage &&
+      this.storage.store.energy < this.upgradeSite.operatingReserve
+    );
+  }
+
   get priorityRoads(): ProtoPos[] {
     const permanent = this.memory.priorityRoads ?? [];
     const required = this.memory.roadsBeforeStorage;

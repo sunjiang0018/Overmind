@@ -38,6 +38,44 @@ test("a surveyed outpost keeps its built lane on a blind replan and rejects the 
   );
 });
 
+test("cancelled tiles stay out of automatic paving, including priority and surveyed roads", () => {
+  const { context } = loadBundle(path.resolve("dist/main.js"));
+  context.check = assert;
+  vm.runInContext(
+    `(() => {
+    const home = "E37N46", remote = "E37N47";
+    const pos = (x, y, room = home) => new RoomPosition(x, y, room);
+    const cancelled = pos(25, 1), retained = pos(24, 1);
+    const sameCoord = pos(25, 1, remote), fixed = pos(18, 1, remote);
+    const planner = Object.create(RoadPlanner.prototype);
+    planner.memory = {
+      roadCoordsPacked: { [home]: packCoordList([cancelled, retained]), [remote]: "" },
+      fixedOutpostRoads: { [remote]: packCoordList([fixed, sameCoord]) },
+      excludedRoadCoords: { [home]: packCoord(cancelled), [remote]: packCoord(fixed) },
+    };
+    planner.colony = { name: home, pos: retained, memory: {},
+      priorityRoads: [cancelled, fixed], constructionSites: [] };
+    planner.roomPlanner = { requestRecheck() {} };
+    const placed = [];
+    RoomPosition.prototype.lookFor = () => [];
+    RoomPosition.prototype.getRangeTo = () => 1;
+    RoomPosition.prototype.isEqualTo = function(p) {
+      return this.roomName === p.roomName && this.x === p.x && this.y === p.y;
+    };
+    RoomPosition.prototype.createConstructionSite = function(type) {
+      check.equal(type, STRUCTURE_ROAD);
+      placed.push(this.roomName + ":" + this.x + ":" + this.y);
+      return OK;
+    };
+    Game.rooms[home] = { name: home };
+    Game.rooms[remote] = { name: remote };
+    planner.buildMissing();
+    check.deepEqual([...placed].sort(), ["E37N46:24:1", "E37N47:25:1"]);
+  })()`,
+    context,
+  );
+});
+
 test("E37N46 routes around RCL8 buildings and preserves independently placed roads", () => {
   const { context } = loadBundle(path.resolve("dist/main.js"));
   context.check = assert;

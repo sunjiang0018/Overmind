@@ -791,6 +791,7 @@ test("paused remote roads stay paused after replanning and do not block active p
         roomPositionLookForStructure: () => undefined,
       },
       "./RoomPlanner": { RoomPlanner: { settings: { maxSitesPerColony: 10 } } },
+      "../~settings": { getPlannedMiningLinks: () => [] },
       "../utilities/outpostDevelopment": { orderDevelopmentRoads: (ps: Position[]) => ps },
     },
     { Game: { rooms: { W1N2: {}, W2N2: {}, W1N3: {} } }, RoomPosition: Position },

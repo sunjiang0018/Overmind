@@ -161,8 +161,26 @@ export class TransportOverlord extends Overlord {
     const currentTransportPower = sumBy(this.transporters, (t) => t.bodypartCounts[CARRY]);
     this.memory.transporterSaturation = currentTransportPower / neededTransportPower;
 
-    const normalFleet = Math.ceil((1.2 * neededTransportPower) / transportPowerEach + 0.1);
+    const estimatedFleet = Math.ceil((1.2 * neededTransportPower) / transportPowerEach + 0.1);
+    const recoveryFleet = this.colony.prioritizesEnergyIncome ? 2 : 0;
+    const normalFleet =
+      this.colony.name === "E38N46" && Game.shard.name === "shard3"
+        ? Math.min(estimatedFleet, 4)
+        : Math.max(estimatedFleet, recoveryFleet);
     this.normalFleet = normalFleet;
+    if (recoveryFleet) {
+      const viable = this.lifetimeFilter(this.transporters).length;
+      if (viable < recoveryFleet) {
+        this.wishlist(recoveryFleet, setup, {
+          priority:
+            viable === 0
+              ? OverlordPriority.ownedRoom.firstTransport
+              : OverlordPriority.ownedRoom.recoveryTransport,
+          spawnOneAtATime: true,
+        });
+        return;
+      }
+    }
     const orders = this.ruinOrders;
     const spareCapacityOrders = orders.filter(
       (order) => order.colony !== this.colony && order.memory.energyAssist?.useSpareSpawnCapacity,

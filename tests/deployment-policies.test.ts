@@ -95,7 +95,7 @@ test("controller focus spends the operating surplus within the available upgrade
   const site = subject(
     "src/hiveClusters/upgradeSite.ts",
     "UpgradeSite",
-    ["surplusEnergy", "getUpgradePowerNeeded", "init"],
+    ["operatingReserve", "surplusEnergy", "getUpgradePowerNeeded", "init"],
     {
       DEFCON: { safe: 0 },
       ColonyStage: { Larva: 0 },

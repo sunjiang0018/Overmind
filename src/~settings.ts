@@ -90,11 +90,15 @@ export function usesFinalRoadPlan(roomName: string): boolean {
   return roomName === "E37N46" && Game.shard.name === "shard3";
 }
 
-/** Shared link between the E38N46 harvest tiles at (24,8) and (25,9). */
-export function getSharedMiningLinkPos(roomName: string): RoomPosition | undefined {
-  if (roomName === "E38N46" && Game.shard.name === "shard3") {
-    return new RoomPosition(25, 8, roomName);
+/** Fixed mining links in build order. Each serves the sources within two tiles. */
+export function getPlannedMiningLinks(roomName: string): RoomPosition[] {
+  if (Game.shard.name === "shard3") {
+    if (roomName === "E37N46") {
+      return [new RoomPosition(6, 7, roomName), new RoomPosition(40, 36, roomName)];
+    }
+    if (roomName === "E38N46") return [new RoomPosition(25, 8, roomName)];
   }
+  return [];
 }
 
 /**

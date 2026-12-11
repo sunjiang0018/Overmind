@@ -395,6 +395,37 @@ test("a spare truck on another colony's ruin order takes only energy back to its
   assert.equal(h.secondTruck.memory.ruinHaul, h.order.name);
 });
 
+test("only E38N46 on shard3 caps its ordinary transport fleet at four", () => {
+  const h = transporterHarness(0);
+  h.colony.name = "E38N46";
+  h.colony.roomPlanner = { roadPlanner: { roadCoverage: 1 } };
+  h.scope.Game.shard = { name: "shard3" };
+  h.scope.Setups = { transporters: { default: { getBodyPotential: () => 30 } } };
+  const wishlist = vi.fn();
+  Object.assign(h.overlord, {
+    transporters: [{ bodypartCounts: { carry: 30 } }],
+    memory: {},
+    neededTransportPower: () => 105,
+    wishlist,
+  });
+  h.overlord.init();
+  assert.equal(wishlist.mock.lastCall?.[0], 4);
+  h.overlord.neededTransportPower = () => 130;
+  h.overlord.init();
+  assert.equal(wishlist.mock.lastCall?.[0], 4);
+  h.overlord.neededTransportPower = () => 30;
+  h.overlord.init();
+  assert.equal(wishlist.mock.lastCall?.[0], 2);
+  h.overlord.neededTransportPower = () => 105;
+  h.scope.Game.shard.name = "shard2";
+  h.overlord.init();
+  assert.equal(wishlist.mock.lastCall?.[0], 5);
+  h.scope.Game.shard.name = "shard3";
+  h.colony.name = "E37N46";
+  h.overlord.init();
+  assert.equal(wishlist.mock.lastCall?.[0], 5);
+});
+
 test("the helper adds two trucks to ordinary logistics until the last known ruin energy expires", () => {
   const h = ruinAssistHarness();
   h.scope.Setups = { transporters: { default: { getBodyPotential: () => 10 } } };

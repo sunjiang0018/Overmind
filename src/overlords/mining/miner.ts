@@ -30,7 +30,7 @@ import { profile } from "../../profiler/decorator";
 import { Cartographer, ROOMTYPE_SOURCEKEEPER } from "../../utilities/Cartographer";
 import { getCacheExpiration } from "../../utilities/utils";
 import { Zerg } from "../../zerg/Zerg";
-import { getSharedMiningLinkPos } from "../../~settings";
+import { getPlannedMiningLinks } from "../../~settings";
 import { Overlord, OverlordMemory } from "../Overlord";
 import { compact, sum, sumBy, uniq } from "es-toolkit";
 
@@ -79,6 +79,7 @@ export class MiningOverlord extends Overlord {
   allowDropMining: boolean;
 
   private nearbyHarvestPos: RoomPosition | undefined;
+  private plannedLinkPos: RoomPosition | undefined;
   private dismantlePositions: RoomPosition[] | undefined;
 
   static settings = {
@@ -267,7 +268,7 @@ export class MiningOverlord extends Overlord {
   private assignNearbyHarvestPosition(
     room: Room,
     sources: Source[],
-    sharedLinkPos: RoomPosition | undefined,
+    plannedLinks: RoomPosition[],
   ): RoomPosition | undefined {
     const blockers = compact([...sources, getRoomMineral(room), room.controller]);
     const containers = getRoomContainers(room);
@@ -282,13 +283,14 @@ export class MiningOverlord extends Overlord {
       return sources.filter((source) => pos.isNearTo(source.pos)).length + 2;
     };
     const mines = sources
-      .map((source) => ({
-        source,
-        positions: roomPositionAvailableNeighbors(source.pos, true)
-          .filter((pos) => !sharedLinkPos || pos.getRangeTo(sharedLinkPos) == 1)
+      .map((source) => {
+        const linkPos = plannedLinks.find((pos) => pos.inRangeTo(source.pos, 2));
+        const positions = roomPositionAvailableNeighbors(source.pos, true)
+          .filter((pos) => !linkPos || pos.getRangeTo(linkPos) == 1)
           .filter((pos) => !blockers.some((blocker) => pos.isEqualTo(blocker.pos)))
-          .sort((a, b) => preference(a) - preference(b)),
-      }))
+          .sort((a, b) => preference(a) - preference(b));
+        return { source, positions };
+      })
       .sort(
         (a, b) => a.positions.length - b.positions.length || a.source.id.localeCompare(b.source.id),
       );
@@ -325,28 +327,30 @@ export class MiningOverlord extends Overlord {
 
     this.source = this.pos.lookFor(LOOK_SOURCES)[0];
     const sources = getRoomSources(room);
-    const sharedLinkPos = getSharedMiningLinkPos(this.pos.roomName);
-    const harvestPos = sources.some((source) => {
-      const range = source.pos.getRangeTo(this.pos);
-      return range > 0 && range <= 2;
-    })
-      ? this.assignNearbyHarvestPosition(room, sources, sharedLinkPos)
-      : undefined;
+    const plannedLinks = getPlannedMiningLinks(this.pos.roomName);
+    const linkPos = plannedLinks.find((pos) => pos.inRangeTo(this.pos, 2));
+    this.plannedLinkPos = linkPos;
+    const harvestPos =
+      linkPos ||
+      sources.some((source) => {
+        const range = source.pos.getRangeTo(this.pos);
+        return range > 0 && range <= 2;
+      })
+        ? this.assignNearbyHarvestPosition(room, sources, plannedLinks)
+        : undefined;
     this.nearbyHarvestPos = harvestPos;
     const sites = this.pos.findInRange(FIND_MY_CONSTRUCTION_SITES, 2);
-    const sharedLinkSite =
-      sharedLinkPos &&
-      sites.find(
-        (site) => site.structureType == STRUCTURE_LINK && site.pos.isEqualTo(sharedLinkPos),
-      );
+    const plannedLinkSite =
+      linkPos &&
+      sites.find((site) => site.structureType == STRUCTURE_LINK && site.pos.isEqualTo(linkPos));
     this.constructionSite =
-      sharedLinkSite ??
+      plannedLinkSite ??
       sites.find((site) => {
         if (site.structureType == STRUCTURE_CONTAINER) {
           return !harvestPos || site.pos.isEqualTo(harvestPos);
         }
         return (
-          !sharedLinkPos &&
+          !linkPos &&
           site.structureType == STRUCTURE_LINK &&
           (!harvestPos || site.pos.isNearTo(harvestPos))
         );
@@ -357,8 +361,7 @@ export class MiningOverlord extends Overlord {
       : roomPositionFindClosestByLimitedRange(this.pos, containers, 1);
     this.link = roomPositionFindClosestByLimitedRange(this.pos, this.colony.availableLinks, 2, {
       filter: (link: StructureLink) =>
-        (!sharedLinkPos || link.pos.isEqualTo(sharedLinkPos)) &&
-        (!harvestPos || link.pos.isNearTo(harvestPos)),
+        (!linkPos || link.pos.isEqualTo(linkPos)) && (!harvestPos || link.pos.isNearTo(harvestPos)),
     });
   }
 
@@ -508,7 +511,15 @@ export class MiningOverlord extends Overlord {
     // Do not replace miners while harvesting is blocked by another user's reservation.
     const controller = this.room?.controller;
     if (!controller?.reservation || isControllerReservedByMe(controller)) {
-      this.wishlist(this.minersNeeded, this.setup);
+      const prioritizeOutpost =
+        this.colony.prioritizesEnergyIncome &&
+        this.pos.roomName !== this.colony.name &&
+        this.colony.isRoomActive(this.pos.roomName);
+      this.wishlist(this.minersNeeded, this.setup, {
+        priority: prioritizeOutpost
+          ? OverlordPriority.ownedRoom.recoveryOutpostMine
+          : this.priority,
+      });
     }
     this.registerEnergyRequests();
   }
@@ -640,11 +651,10 @@ export class MiningOverlord extends Overlord {
     // At this point the miner is in the room so we have vision of the source
     const source = this.source as Source;
 
-    // Both miners help finish their shared link even with a working container underfoot.
-    const buildingSharedLink =
-      this.constructionSite?.structureType === STRUCTURE_LINK &&
-      getSharedMiningLinkPos(this.pos.roomName);
-    if (this.container && !buildingSharedLink) {
+    // Help finish the planned link even with a working container underfoot.
+    const buildingPlannedLink =
+      this.constructionSite?.structureType === STRUCTURE_LINK && this.plannedLinkPos;
+    if (this.container && !buildingPlannedLink) {
       if (
         this.container.hits < this.container.hitsMax &&
         miner.store.energy >=

@@ -20,7 +20,7 @@ import { packCoord, packCoordList, unpackCoordListAsPosList } from "../utilities
 import { getCacheExpiration, onPublicServer, posFromReadableName } from "../utilities/utils";
 import { RoomPlanner } from "./RoomPlanner";
 import { shortestMineRoad } from "./mineRoad";
-import { usesFinalRoadPlan } from "../~settings";
+import { getPlannedMiningLinks, usesFinalRoadPlan } from "../~settings";
 import { compact, groupBy, memoize, remove, uniq } from "es-toolkit";
 import { range, sortBy } from "es-toolkit/compat";
 
@@ -28,6 +28,8 @@ export interface RoadPlannerMemory {
   roadCoordsPacked: { [roomName: string]: string };
   /** Surveyed outpost lanes, including both branches when two mines share an entrance. */
   fixedOutpostRoads?: Record<string, string>;
+  /** Packed tiles where automatic road construction has been cancelled. */
+  excludedRoadCoords?: Record<string, string>;
   usedFinalRoadPlan?: boolean;
   /** Ordered steps from storage to each home-room pickup, keyed by destination. */
   localRoadRoutes?: Record<string, string>;
@@ -439,6 +441,7 @@ export class RoadPlanner {
     const priorities = this.colony.priorityRoads.filter(
       (p) =>
         !this.colony.memory.pausedRoadRooms?.includes(p.roomName) &&
+        !this.isRoadPlacementExcluded(p) &&
         (this.memory.fixedOutpostRoads?.[p.roomName]?.includes(packCoord(p)) ?? true),
     );
     if (priorities.length) {
@@ -460,8 +463,10 @@ export class RoadPlanner {
       }
     }
     let needsRoad = false;
+    const miningLinks = getPlannedMiningLinks(this.colony.name);
     for (const pos of roadPositions) {
       if (this.colony.memory.pausedRoadRooms?.includes(pos.roomName)) continue;
+      if (miningLinks.some((link) => link.isEqualTo(pos))) continue;
       if (!getRoomPositionRoom(pos)) {
         continue; // can't check if there is a road here if you can't see the room
       }
@@ -536,6 +541,10 @@ export class RoadPlanner {
     );
   }
 
+  isRoadPlacementExcluded(pos: ProtoPos): boolean {
+    return this.memory.excludedRoadCoords?.[pos.roomName]?.includes(packCoord(pos)) ?? false;
+  }
+
   private reconcileRoadSites(): void {
     const planned = this.memory.roadCoordsPacked[this.colony.name] ?? "";
     const previous = this.memory.automaticRoadSites ?? {};
@@ -567,7 +576,10 @@ export class RoadPlanner {
   getRoadPositions(roomName: string): RoomPosition[] {
     const roads =
       this.memory.fixedOutpostRoads?.[roomName] ?? this.memory.roadCoordsPacked[roomName] ?? "";
-    return unpackCoordListAsPosList(roads, roomName);
+    const positions = unpackCoordListAsPosList(roads, roomName);
+    return this.memory.excludedRoadCoords?.[roomName]
+      ? positions.filter((pos) => !this.isRoadPlacementExcluded(pos))
+      : positions;
   }
 
   /* Clean up leftover road coverage locations from remotes that aren't mined or old structures */

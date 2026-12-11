@@ -110,10 +110,13 @@ export class UpgradeSite extends HiveCluster {
     return nearbyInputSites[0];
   }
 
+  get operatingReserve(): number {
+    return Math.max(5000, 2 * this.room.energyCapacityAvailable);
+  }
+
   get surplusEnergy(): number {
     if (this.colony.state.bootstrapping || this.colony.defcon > DEFCON.safe) return 0;
-    const operatingReserve = Math.max(5000, 2 * this.room.energyCapacityAvailable);
-    return Math.max(0, (this.colony.storage?.store.energy ?? 0) - operatingReserve);
+    return Math.max(0, (this.colony.storage?.store.energy ?? 0) - this.operatingReserve);
   }
 
   private getUpgradePowerNeeded(): number {

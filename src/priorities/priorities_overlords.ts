@@ -50,6 +50,8 @@ export let OverlordPriority = {
     // Operation of an owned room
     firstTransport: 500, // High priority to spawn the first transporter
     mine: 501,
+    recoveryTransport: 501.25, // Second hauler while storage is below the operating reserve
+    recoveryOutpostMine: 501.5,
     work: 502,
     mineralRCL8: 503,
     transport: 510, // Spawn the rest of the transporters

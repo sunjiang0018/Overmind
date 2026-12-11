@@ -99,7 +99,7 @@ test("adjacent sources reserve the shared container for the miner with no other 
   const scope: TestScope = {
     ...constants,
     Game: { rooms: { [north.pos.roomName]: room }, time: 100 },
-    getSharedMiningLinkPos: () => undefined,
+    getPlannedMiningLinks: () => [],
     compact: (values: unknown[]) => values.filter(Boolean),
     getRoomSources: () => [north, south],
     getRoomContainers: () => [shared],

@@ -32,7 +32,7 @@ import { BuildPriorities, DemolishStructurePriorities } from "../priorities/prio
 import { profile } from "../profiler/decorator";
 import { bullet } from "../utilities/stringConstants";
 import { hasMinerals, onPublicServer } from "../utilities/utils";
-import { getSharedMiningLinkPos, MY_USERNAME, usesFinalRoadPlan } from "../~settings";
+import { getPlannedMiningLinks, MY_USERNAME, usesFinalRoadPlan } from "../~settings";
 import { BarrierPlanner } from "./BarrierPlanner";
 import { bunkerLayout } from "./layouts/bunker";
 import { commandCenterLayout } from "./layouts/commandCenter";
@@ -450,8 +450,7 @@ export class RoomPlanner {
     obstacles = obstacles.concat(this.colony.sources.map((source) => source.pos));
     obstacles = obstacles.concat(this.colony.extractors.map((extr) => extr.pos));
     obstacles.push(this.colony.controller.pos);
-    const sharedMiningLink = getSharedMiningLinkPos(this.colony.name);
-    if (sharedMiningLink) obstacles.push(sharedMiningLink);
+    obstacles.push(...getPlannedMiningLinks(this.colony.name));
     const passableStructureTypes: string[] = [
       STRUCTURE_ROAD,
       STRUCTURE_CONTAINER,
@@ -610,13 +609,13 @@ export class RoomPlanner {
       if (structureType == STRUCTURE_CONTAINER || structureType == STRUCTURE_LINK) {
         const sources = getRoomSources(this.colony.room);
         if (structureType == STRUCTURE_LINK) {
-          const shared = getSharedMiningLinkPos(pos.roomName);
+          const planned = getPlannedMiningLinks(pos.roomName);
           if (
-            shared &&
+            planned.length &&
             !pos.inRangeTo(this.colony.controller.pos, 3) &&
             sources.some((source) => pos.inRangeTo(source.pos, 2))
           ) {
-            return pos.isEqualTo(shared);
+            return planned.some((linkPos) => pos.isEqualTo(linkPos));
           }
         }
         const thingsBuildingLinksAndContainers = [
@@ -850,6 +849,8 @@ export class RoomPlanner {
       if (!this.map[structureType]) continue;
       if (structureType === STRUCTURE_ROAD && usesFinalRoadPlan(this.colony.name)) continue;
       for (const pos of this.map[structureType]) {
+        if (structureType === STRUCTURE_ROAD && this.roadPlanner.isRoadPlacementExcluded(pos))
+          continue;
         if (structureType == STRUCTURE_RAMPART && isControllerRampartDeferred(this.colony, pos))
           continue;
         if (RoomPlanner.canBuild(structureType, pos) && remainingSites > 0) {
@@ -975,8 +976,10 @@ export class RoomPlanner {
     );
     let anchor = this.colony.controller.pos;
     if (upgradeLink) {
-      const shared = getSharedMiningLinkPos(this.colony.name);
-      if (shared) return linksEtAl.some((pos) => pos.isEqualTo(shared)) ? undefined : shared;
+      const planned = getPlannedMiningLinks(this.colony.name);
+      if (planned.length) {
+        return planned.find((linkPos) => !linksEtAl.some((pos) => pos.isEqualTo(linkPos)));
+      }
 
       // MiningSites by decreasing distance
       const origin = (

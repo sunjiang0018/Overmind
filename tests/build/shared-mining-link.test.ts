@@ -4,6 +4,19 @@ import path from "node:path";
 import vm from "node:vm";
 import { loadBundle } from "../helpers/screeps-runtime";
 
+const mockRoomPositions = `
+Object.assign(RoomPosition.prototype, {
+  getRangeTo(o) { const p = o.pos ?? o; return Math.max(Math.abs(this.x-p.x), Math.abs(this.y-p.y)); },
+  inRangeTo(o, n) { return this.getRangeTo(o) <= n; },
+  isNearTo(o) { return this.inRangeTo(o, 1); },
+  isEqualTo(o) { return this.inRangeTo(o, 0); },
+  findInRange(items, n, opts) { return (Array.isArray(items) ? items : colony.room.find(items))
+    .filter(o => this.inRangeTo(o, n) && (!opts?.filter || opts.filter(o))); },
+  findClosestByRange(items) { return items.sort((a,b) => this.getRangeTo(a) - this.getRangeTo(b))[0]; },
+  lookFor(type) { return (type === LOOK_SOURCES ? sources : structures).filter(o => this.isEqualTo(o)); },
+});
+`;
+
 test("E38N46 builds one shared link and both miners transfer from distinct harvest tiles", () => {
   const { context } = loadBundle(path.resolve("dist/main.js"));
   context.check = assert;
@@ -24,16 +37,7 @@ test("E38N46 builds one shared link and both miners transfer from distinct harve
       Game.getObjectById = id => structures.find(s => s.id === id);
       Game.map.getRoomTerrain = () => ({ get: (x,y) =>
         (y === 8 && x >= 24 || y === 9 && x >= 25) ? 0 : TERRAIN_MASK_WALL });
-      Object.assign(RoomPosition.prototype, {
-        getRangeTo(o) { const p = o.pos ?? o; return Math.max(Math.abs(this.x-p.x), Math.abs(this.y-p.y)); },
-        inRangeTo(o, n) { return this.getRangeTo(o) <= n; },
-        isNearTo(o) { return this.inRangeTo(o, 1); },
-        isEqualTo(o) { return this.inRangeTo(o, 0); },
-        findInRange(items, n, opts) { return (Array.isArray(items) ? items : colony.room.find(items))
-          .filter(o => this.inRangeTo(o, n) && (!opts?.filter || opts.filter(o))); },
-        findClosestByRange(items) { return items.sort((a,b) => this.getRangeTo(a) - this.getRangeTo(b))[0]; },
-        lookFor(type) { return (type === LOOK_SOURCES ? sources : structures).filter(o => this.isEqualTo(o)); },
-      });
+      ${mockRoomPositions}
       const planner = Object.assign(Object.create(RoomPlanner.prototype), { colony, map: {link: []} });
       check(planner.nextNeededLinkPos().isEqualTo(link.pos));
       check(planner.structureShouldBeHere(STRUCTURE_LINK, link.pos));
@@ -75,9 +79,70 @@ test("E38N46 builds one shared link and both miners transfer from distinct harve
         network.requestTransmit(m.link);
       }
       check.equal(network.transmit.length, 1);
-      check.equal(getSharedMiningLinkPos("E37N46"), undefined);
       Game.shard.name = "shard2";
-      check.equal(getSharedMiningLinkPos(name), undefined);
+      check.equal(getPlannedMiningLinks(name).length, 0);
+    })()`,
+    context,
+  );
+});
+
+test("E37N46 replaces its old mine site and unlocks the second planned link at RCL7", () => {
+  const { context } = loadBundle(path.resolve("dist/main.js"));
+  context.check = assert;
+  vm.runInContext(
+    `(() => {
+      const name = "E37N46", pos = (x, y) => new RoomPosition(x, y, name);
+      const sources = [{ id: "west", pos: pos(4,7) }, { id: "east", pos: pos(41,34) }];
+      const targets = [pos(6,7), pos(40,36)];
+      const containers = [pos(5,6), pos(41,35)].map((pos, i) =>
+        ({ pos, id: "container" + i, structureType: STRUCTURE_CONTAINER }));
+      const old = { pos: pos(4,5), structureType: STRUCTURE_LINK, owner: { username: MY_USERNAME },
+        remove() { colony.constructionSites.splice(colony.constructionSites.indexOf(this), 1); } };
+      const structures = [...containers];
+      const colony = { name, level: 6, controller: {pos: pos(36,17), level: 6},
+        links: [{pos: pos(25,24)}, {pos: pos(33,20)}], constructionSites: [old],
+        availableLinks: [], commandCenter: {link: {}}, bunker: {}, sources, extractors: [] };
+      colony.room = Game.rooms[name] = { name, controller: colony.controller, find: type =>
+        type === FIND_SOURCES ? sources : type === FIND_STRUCTURES ? structures :
+        [FIND_MY_CONSTRUCTION_SITES, FIND_CONSTRUCTION_SITES].includes(type) ? colony.constructionSites : [] };
+      Game.getObjectById = id => structures.find(s => s.id === id);
+      ${mockRoomPositions}
+      RoomPosition.prototype.createConstructionSite = function(type) {
+        colony.constructionSites.push({ pos: this, structureType: type });
+        return OK;
+      };
+      const planner = Object.assign(Object.create(RoomPlanner.prototype), { colony, map: {link: []}, memory: {} });
+      const obstacles = planner.getObstacles();
+      for (const target of targets) {
+        check(obstacles.some(p => p.isEqualTo(target)));
+        check(planner.structureShouldBeHere(STRUCTURE_LINK, target));
+      }
+      planner.removeMisplacedConstructionSites();
+      check.equal(colony.constructionSites.length, 0);
+      for (const [i, target] of targets.entries()) {
+        planner.buildNeededLinks();
+        const [site] = colony.constructionSites;
+        check.equal(colony.constructionSites.length, 1);
+        check(site.pos.isEqualTo(target));
+        planner.buildNeededLinks();
+        check.equal(colony.constructionSites.length, 1);
+        const mine = Object.assign(Object.create(MiningOverlord.prototype), { colony, pos: sources[i].pos });
+        mine.populateStructures();
+        check.equal(mine.constructionSite, site);
+        check(mine.nearbyHarvestPos.isEqualTo(containers[i].pos));
+        colony.links.push(site);
+        colony.availableLinks.push(site);
+        colony.constructionSites.pop();
+        mine.populateStructures();
+        check.equal(mine.link, site);
+        check(mine.nearbyHarvestPos.isNearTo(site));
+        planner.buildNeededLinks();
+        check.equal(colony.constructionSites.length, 0);
+        colony.level = colony.controller.level = 7;
+      }
+      check.equal(planner.nextNeededLinkPos(), undefined);
+      Game.shard.name = "shard2";
+      check.equal(getPlannedMiningLinks(name).length, 0);
     })()`,
     context,
   );
