@@ -1045,12 +1045,12 @@ export const bunkerCoordLookup = mapValues(_allBunkerCoords, (coordArr: Coord[])
 ) as { [rcl: number]: { [coordName: string]: true | undefined } };
 
 // Fast function for checking if a position is inside the bunker
-export function insideBunkerBounds(pos: RoomPosition, colony: Colony): boolean {
+export function insideBunkerBounds(pos: Coord, colony: Colony, level = colony.level): boolean {
   if (colony.roomPlanner.memory.bunkerData?.anchor) {
     const dx = bunkerLayout.data.anchor.x - colony.roomPlanner.memory.bunkerData.anchor.x;
     const dy = bunkerLayout.data.anchor.y - colony.roomPlanner.memory.bunkerData.anchor.y;
     const coord = { x: pos.x + dx, y: pos.y + dy };
-    return !!bunkerCoordLookup[colony.level][packCoord(coord)];
+    return !!bunkerCoordLookup[level][packCoord(coord)];
   }
   return false;
 }

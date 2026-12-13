@@ -10,10 +10,10 @@ import { isRampart } from "../declarations/typeGuards";
 import { Mem } from "../memory/Memory";
 import { profile } from "../profiler/decorator";
 import { packCoord, packCoordList, unpackCoordListAsPosList } from "../utilities/packrat";
-import { BUNKER_RADIUS, bunkerLayout, insideBunkerBounds } from "./layouts/bunker";
-import { colonyCriticalRamparts, isControllerRampartDeferred } from "../strategy/colonyDefense";
-import { getAllStructureCoordsFromLayout, RoomPlanner, translatePositions } from "./RoomPlanner";
-import { clamp, compact, memoize } from "es-toolkit";
+import { BUNKER_RADIUS } from "./layouts/bunker";
+import { colonyCriticalRamparts, isBarrierDeferred } from "../strategy/colonyDefense";
+import { RoomPlanner } from "./RoomPlanner";
+import { clamp, compact } from "es-toolkit";
 
 export interface BarrierPlannerMemory {
   barrierCoordsPacked: string;
@@ -30,7 +30,6 @@ export class BarrierPlanner {
   private memory: BarrierPlannerMemory;
   private roomPlanner: RoomPlanner;
   private barrierPositions: RoomPosition[];
-  private _barrierLookup: ((pos: RoomPosition) => boolean) | undefined;
 
   static settings = {
     buildBarriersAtRCL: 3,
@@ -132,29 +131,19 @@ export class BarrierPlanner {
   }
 
   /* Quick lookup for if a barrier should be in this position. Barriers returning false won't be maintained. */
-  barrierShouldBeHere(pos: RoomPosition): boolean {
-    if (isControllerRampartDeferred(this.colony, pos)) return false;
-    if (
-      this.colony.memory.colonyDefense?.enabled &&
-      colonyCriticalRamparts(this.colony).some((p) => p.isEqualTo(pos))
-    )
-      return true;
-    if (this.memory.wallCoordsPacked && this.memory.barrierCoordsPacked.includes(packCoord(pos)))
-      return true;
-    // Once you are high level, only maintain ramparts at bunker or controller
-    if (
-      this.colony.layout == "bunker" &&
-      this.colony.level >= BarrierPlanner.settings.bunkerizeRCL
-    ) {
-      return insideBunkerBounds(pos, this.colony) || pos.getRangeTo(this.colony.controller) == 1;
-    }
-    // Otherwise look up from memory
-    if (this._barrierLookup == undefined) {
-      this._barrierLookup = memoize((p: RoomPosition) =>
-        this.memory.barrierCoordsPacked.includes(packCoord(p)),
-      );
-    }
-    return this._barrierLookup(pos);
+  barrierShouldBeHere(
+    pos: RoomPosition,
+    structureType: typeof STRUCTURE_RAMPART | typeof STRUCTURE_WALL = STRUCTURE_RAMPART,
+  ): boolean {
+    if (isBarrierDeferred(this.colony, pos, structureType)) return false;
+    return (
+      this.memory.barrierCoordsPacked.includes(packCoord(pos)) ||
+      (this.colony.layout == "bunker" &&
+        this.colony.level >= BarrierPlanner.settings.bunkerizeRCL &&
+        pos.getRangeTo(this.colony.controller) == 1) ||
+      (!!this.colony.memory.colonyDefense?.enabled &&
+        colonyCriticalRamparts(this.colony).some((p) => p.isEqualTo(pos)))
+    );
   }
 
   wallShouldBeHere(pos: RoomPosition): boolean {
@@ -172,7 +161,7 @@ export class BarrierPlanner {
   }
 
   fortificationTarget(barrier: StructureWall | StructureRampart, targetHits: number): number {
-    if (!this.barrierShouldBeHere(barrier.pos)) return 0;
+    if (!this.barrierShouldBeHere(barrier.pos, barrier.structureType)) return 0;
     if (!this.wallShouldBeHere(barrier.pos)) return targetHits;
     if (barrier.structureType === STRUCTURE_WALL) {
       // Retain the protection already invested in the rampart through the handoff.
@@ -204,8 +193,8 @@ export class BarrierPlanner {
     }
 
     for (const pos of barrierPositions) {
-      if (!this.barrierShouldBeHere(pos)) continue;
       const structureType = this.wallShouldBeHere(pos) ? STRUCTURE_WALL : STRUCTURE_RAMPART;
+      if (!this.barrierShouldBeHere(pos, structureType)) continue;
       if (structureType === STRUCTURE_WALL) {
         const wall = roomPositionLookForStructure(pos, STRUCTURE_WALL);
         if (wall) {
@@ -219,37 +208,6 @@ export class BarrierPlanner {
         if (ret != OK) {
           log.warning(
             `${this.colony.name}: couldn't create ${structureType} site at ${getRoomPositionPrint(pos)}. Result: ${ret}`,
-          );
-        } else {
-          count--;
-        }
-      }
-    }
-  }
-
-  private buildMissingBunkerRamparts(): void {
-    if (!this.roomPlanner.bunkerPos) return;
-    const bunkerCoords = getAllStructureCoordsFromLayout(bunkerLayout, this.colony.level);
-    bunkerCoords.push(bunkerLayout.data.anchor); // add center bunker tile
-    let bunkerPositions = bunkerCoords.map(
-      (coord) => new RoomPosition(coord.x, coord.y, this.colony.name),
-    );
-    bunkerPositions = translatePositions(
-      bunkerPositions,
-      bunkerLayout.data.anchor,
-      this.roomPlanner.bunkerPos,
-    );
-    let count = RoomPlanner.settings.maxSitesPerColony - this.colony.constructionSites.length;
-    for (const pos of bunkerPositions) {
-      if (
-        count > 0 &&
-        !roomPositionLookForStructure(pos, STRUCTURE_RAMPART) &&
-        pos.lookFor(LOOK_CONSTRUCTION_SITES).length == 0
-      ) {
-        const ret = pos.createConstructionSite(STRUCTURE_RAMPART);
-        if (ret != OK) {
-          log.warning(
-            `${this.colony.name}: couldn't create bunker rampart at ${getRoomPositionPrint(pos)}. Result: ${ret}`,
           );
         } else {
           count--;
@@ -279,9 +237,6 @@ export class BarrierPlanner {
         this.roomPlanner.shouldRecheck(2)
       ) {
         this.buildMissingBarriers();
-        if (this.colony.layout == "bunker" && this.colony.level >= 7) {
-          this.buildMissingBunkerRamparts();
-        }
       }
     }
   }

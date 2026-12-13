@@ -86,7 +86,14 @@ function defense() {
     getRoomClaimingPlayerHostiles: () => claims,
     getRoomPlayerHostiles: () => [...threats, ...claims],
   };
-  const f = load("src/strategy/colonyDefense.ts", { "../game/Room": roomDeps }, scope);
+  const f = load(
+    "src/strategy/colonyDefense.ts",
+    {
+      "../game/Room": roomDeps,
+      "../roomPlanner/layouts/bunker": { insideBunkerBounds: () => false },
+    },
+    scope,
+  );
   const colony: TestScope = {
     name: "E57S45",
     level: 1,
@@ -438,16 +445,13 @@ test("controller shielding can be deferred without suppressing the original sout
   const positions = r.f.colonyCriticalRamparts(r.colony);
   assert.equal(positions[0].x, 28);
   assert.equal(positions[0].y, 45);
-  assert.equal(r.f.isControllerRampartDeferred(r.colony, { x: 40, y: 41 }), true);
-  assert.equal(r.f.isControllerRampartDeferred(r.colony, { x: 39, y: 42 }), true);
-  assert.equal(r.f.isControllerRampartDeferred(r.colony, { x: 42, y: 43 }), false);
+  assert.equal(r.f.isBarrierDeferred(r.colony, { x: 40, y: 41 }), true);
+  assert.equal(r.f.isBarrierDeferred(r.colony, { x: 39, y: 42 }), true);
+  assert.equal(r.f.isBarrierDeferred(r.colony, { x: 42, y: 43 }), false);
   assert.ok(
     !positions.some((p: TestScope) => Math.max(Math.abs(p.x - 41), Math.abs(p.y - 41)) <= 1),
   );
-  assert.equal(
-    r.f.isControllerRampartDeferred({ ...r.colony, memory: {} }, { x: 40, y: 41 }),
-    false,
-  );
+  assert.equal(r.f.isBarrierDeferred({ ...r.colony, memory: {} }, { x: 40, y: 41 }), false);
 });
 
 test("south warning distinguishes enemies, clear vision and loss of vision, with throttled notices", () => {

@@ -15,7 +15,7 @@ import {
   colonyRampartTarget,
   hasColonySupportCapacity,
   colonyDefenseTarget,
-  isControllerRampartDeferred,
+  isBarrierDeferred,
   isColonyDefenseActive,
 } from "../../strategy/colonyDefense";
 import { CombatZerg } from "../../zerg/CombatZerg";
@@ -168,7 +168,7 @@ export class ColonySupportOverlord extends Overlord {
   private maintainSites(child: Colony) {
     if (child.level < 2 || Game.time % 5 != 0) return;
     for (const site of child.room.find(FIND_MY_CONSTRUCTION_SITES)) {
-      if (site.structureType == STRUCTURE_RAMPART && isControllerRampartDeferred(child, site.pos))
+      if (site.structureType == STRUCTURE_RAMPART && isBarrierDeferred(child, site.pos))
         site.remove();
     }
     if (!isColonyDefenseActive(child)) return;

@@ -5,6 +5,7 @@ import {
 } from "../../game/RoomPosition";
 import { log } from "../../console/log";
 import { profile } from "../../profiler/decorator";
+import { insideBunkerBounds } from "../../roomPlanner/layouts/bunker";
 import { Directive } from "../Directive";
 import { NotifierPriority } from "../Notifier";
 
@@ -54,6 +55,7 @@ export class DirectiveNukeResponse extends Directive {
   static shouldReinforceLocation(pos: RoomPosition): boolean {
     const dontReinforce: StructureConstant[] = [STRUCTURE_ROAD, STRUCTURE_RAMPART, STRUCTURE_WALL];
     const colony = Overmind.colonies[pos.roomName];
+    if (colony && insideBunkerBounds(pos, colony, 8)) return false;
     if (colony && colony.assets.energy < 200000) {
       dontReinforce.push(STRUCTURE_EXTENSION);
     }

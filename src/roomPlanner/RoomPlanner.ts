@@ -38,7 +38,7 @@ import { bunkerLayout } from "./layouts/bunker";
 import { commandCenterLayout } from "./layouts/commandCenter";
 import { hatcheryLayout } from "./layouts/hatchery";
 import { RoadPlanner } from "./RoadPlanner";
-import { isControllerRampartDeferred, isColonyDefenseActive } from "../strategy/colonyDefense";
+import { isBarrierDeferred, isColonyDefenseActive } from "../strategy/colonyDefense";
 import { compact, flatten, mapValues, sum, sumBy, uniq, uniqBy } from "es-toolkit";
 import { isEmpty, maxBy, sortBy } from "es-toolkit/compat";
 
@@ -851,8 +851,7 @@ export class RoomPlanner {
       for (const pos of this.map[structureType]) {
         if (structureType === STRUCTURE_ROAD && this.roadPlanner.isRoadPlacementExcluded(pos))
           continue;
-        if (structureType == STRUCTURE_RAMPART && isControllerRampartDeferred(this.colony, pos))
-          continue;
+        if (structureType == STRUCTURE_RAMPART && isBarrierDeferred(this.colony, pos)) continue;
         if (RoomPlanner.canBuild(structureType, pos) && remainingSites > 0) {
           // Don't build defensive structures while the room is in safe mode if you are at low RCL
           if (

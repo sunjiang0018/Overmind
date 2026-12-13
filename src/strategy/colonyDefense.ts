@@ -4,6 +4,7 @@ import {
   getRoomDangerousPlayerHostiles,
   getRoomPlayerHostiles,
 } from "../game/Room";
+import { insideBunkerBounds } from "../roomPlanner/layouts/bunker";
 
 /** Opt-in protection for a supported colony. The parent's policy is never inherited. */
 export interface ColonyDefenseSettings {
@@ -24,7 +25,12 @@ export function isColonyDefenseActive(colony: Colony): boolean {
   return !!colony.memory.colonyDefense?.enabled;
 }
 
-export function isControllerRampartDeferred(colony: Colony, pos: Coord): boolean {
+export function isBarrierDeferred(
+  colony: Colony,
+  pos: Coord,
+  structureType: typeof STRUCTURE_RAMPART | typeof STRUCTURE_WALL = STRUCTURE_RAMPART,
+): boolean {
+  if (structureType === STRUCTURE_RAMPART && insideBunkerBounds(pos, colony, 8)) return true;
   const policy = colony.memory.colonyDefense;
   if (!policy?.enabled || policy.protectController !== false) return false;
   const distance = Math.max(
@@ -81,7 +87,7 @@ export function colonyCriticalRamparts(colony: Colony): RoomPosition[] {
       p.y > 0 &&
       p.y < 49 &&
       !(terrain.get(p.x, p.y) & TERRAIN_MASK_WALL) &&
-      !isControllerRampartDeferred(colony, p)
+      !isBarrierDeferred(colony, p)
     ) {
       unique.set(`${p.x}:${p.y}`, new RoomPosition(p.x, p.y, colony.name));
     }
