@@ -146,6 +146,7 @@ export class LogisticsNetwork {
 
   refresh(): void {
     this.memory = Mem.wrap(this.colony.memory, "logisticsNetwork", getDefaultLogisticsMemory);
+    this.buffers = compact([this.colony.storage, this.colony.terminal]);
     this.requests = [];
     this.targetToRequest = {};
     this._matching = undefined;
@@ -683,6 +684,8 @@ export class LogisticsNetwork {
     for (const request of this.requests) {
       const { target, amount, resourceType } = request;
       if (amount >= 0 && !request.mine) continue;
+      // Opportunistic pickups take a whole load and could strip a staged factory recipe.
+      if (target === this.colony.factory) continue;
       if (resourceType !== RESOURCE_ENERGY && resourceType !== "all") continue;
       if (isDirective(target) || isAnyZerg(target)) continue;
       consider(target, request);

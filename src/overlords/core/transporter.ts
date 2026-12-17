@@ -241,6 +241,38 @@ export class TransportOverlord extends Overlord {
     return true;
   }
 
+  /** Factory orders are bounded batches. Never dump a whole carry or empty a staged ingredient. */
+  private haulFactory(
+    truck: Zerg,
+    factory: StructureFactory,
+    resource: ResourceConstant,
+    amount: number,
+    pickupRef: string,
+  ): boolean {
+    const space = truck.store.getFreeCapacity();
+    if (amount > 0) {
+      const carried = truck.store[resource] || 0;
+      const source = this.colony.logisticsNetwork.buffers.find((buffer) => buffer.id === pickupRef);
+      const take = Math.min(space, Math.max(0, amount - carried), source?.store[resource] || 0);
+      const deliver = Math.min(amount, carried + take);
+      if (!deliver) return false;
+      const transfer = Tasks.transfer(factory, resource, deliver);
+      truck.task =
+        source && take ? transfer.fork(Tasks.withdraw(source, resource, take)) : transfer;
+    } else {
+      const buffers = this.colony.logisticsNetwork.buffers;
+      const destination =
+        buffers.find((buffer) => buffer.store.getFreeCapacity() >= Math.min(space, -amount)) ??
+        buffers.find((buffer) => buffer.store.getFreeCapacity() > 0);
+      if (!destination || !space) return false;
+      const take = Math.min(-amount, space, destination.store.getFreeCapacity());
+      truck.task = Tasks.transfer(destination, resource, take).fork(
+        Tasks.withdraw(factory, resource, take),
+      );
+    }
+    return true;
+  }
+
   private handleTransporter(transporter: Zerg, request: LogisticsRequest | undefined) {
     if ((!request || request.resourceType == RESOURCE_ENERGY) && transporter.hasMineralsInCarry) {
       const buffers = compact([this.colony.storage, this.colony.terminal]).filter(
@@ -280,6 +312,24 @@ export class TransportOverlord extends Overlord {
         // A listed request may already be covered, or have no available resources/capacity.
         // Finish carrying resources home instead of parking with a full load or visiting an empty buffer.
         this.handleTransporter(transporter, undefined);
+        this.colony.logisticsNetwork.invalidateCache(transporter, request);
+        return;
+      }
+      if (request.target === this.colony.factory && request.resourceType !== "all") {
+        if (
+          this.haulFactory(
+            transporter,
+            request.target,
+            request.resourceType,
+            amount,
+            bestChoice.targetRef,
+          )
+        ) {
+          // The factory is the second target of a supply trip and enters the target cache next tick.
+          request.amount = 0;
+        } else {
+          this.handleTransporter(transporter, undefined);
+        }
         this.colony.logisticsNetwork.invalidateCache(transporter, request);
         return;
       }

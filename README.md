@@ -63,6 +63,19 @@ Create `screeps.json` from the [example file](screeps.example.json). Run `pnpm r
 
 The uploader uses Node.js fetch and supports tokens, private-server email/password authentication, custom server paths, branch creation and JavaScript/Wasm modules. Failed uploads exit nonzero. Requests time out after 30 seconds without automatic retries. The old assimilation checksum system is disabled in this checkout.
 
+### RCL7 factory production
+
+An active, owned factory at RCL7 or RCL8 automatically converts energy and the seven raw minerals (H, O, U, L, K, Z, X) using the game’s `COMMODITIES` recipes. These recipes need no power creep. Tune [FactoryProduction.settings](src/hiveClusters/factory.ts) to change the defaults.
+
+| Resource         | Compress surplus above | Unpack below |
+| ---------------- | ---------------------: | -----------: |
+| Energy           |                500,000 |      100,000 |
+| Each raw mineral |                 20,000 |        7,000 |
+
+Only whole recipes run. Battery unpacking takes priority, followed by mineral shortages, mineral compression and battery production. Mineral processing leaves at least 100,000 energy in local stock. The gap between thresholds avoids repeated conversions and their energy cost.
+
+Mobile transporters collect ingredients from storage or the terminal, stage up to four cycles and return products and leftover inputs. Stock in the factory counts toward the thresholds. Cargo heading back to storage or the terminal reduces shortages. Factory orders pause during bootstrapping, evacuation and rebuilding.
+
 ### Terminal transfers and market deals
 
 Since the [Terminal Nodes update](https://steamdb.info/patchnotes/27451653/), terminals in rooms sharing a side always connect. Longer routes and diagonal neighbors need a chain of active nodes. A room can reach two networks without connecting them to each other. Overmind checks each pair with [Game.map.hasTerminalConnection](https://docs.screeps.com/api/#Game.map.hasTerminalConnection) and rechecks on the next tick. Older private servers without this API retain unrestricted routes.

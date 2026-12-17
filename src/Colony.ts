@@ -39,6 +39,7 @@ import { DirectiveHarvest, HARVEST_MEM } from "./directives/resource/harvest";
 import { HiveCluster } from "./hiveClusters/_HiveCluster";
 import { CommandCenter } from "./hiveClusters/commandCenter";
 import { EvolutionChamber } from "./hiveClusters/evolutionChamber";
+import { FactoryProduction } from "./hiveClusters/factory";
 import { Hatchery } from "./hiveClusters/hatchery";
 import { SporeCrawler } from "./hiveClusters/sporeCrawler";
 import { UpgradeSite } from "./hiveClusters/upgradeSite";
@@ -201,6 +202,7 @@ export class Colony {
   hatchery: Hatchery | undefined; // Component to encapsulate spawner logic
   spawnGroup: SpawnGroup | undefined;
   evolutionChamber: EvolutionChamber | undefined; // Component for mineral processing
+  factoryProduction: FactoryProduction | undefined;
   upgradeSite: UpgradeSite; // Component to provide upgraders with uninterrupted energy
   sporeCrawler: SporeCrawler;
   // miningSites: { [sourceID: string]: MiningSite };	// Component with logic for mining and hauling
@@ -704,6 +706,9 @@ export class Colony {
     // Instantiate the command center if there is storage in the room - this must be done first!
     if (this.storage) {
       this.commandCenter = new CommandCenter(this, this.storage);
+    }
+    if (this.factory) {
+      this.factoryProduction = new FactoryProduction(this, this.factory);
     }
     // Instantiate the hatchery - the incubation directive assignes hatchery to incubator's hatchery if none exists
     if (this.spawns[0]) {
