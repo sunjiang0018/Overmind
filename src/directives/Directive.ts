@@ -134,7 +134,8 @@ export abstract class Directive {
     return Game.time - this.memory[MEM.TICK]!;
   }
 
-  private info(): string {
+  /** Inspect a directive in the Screeps console with global[flagName].info(). */
+  info(): string {
     let msg: string = `Info for ${this.print}: —————————————————————————————————————————————————————————————————————————`;
     const info1 = {
       "Type:": this.directiveName,
@@ -236,28 +237,6 @@ export abstract class Directive {
       unweighted: memDistance[MEM_DISTANCE.UNWEIGHTED],
       terrainWeighted: memDistance[MEM_DISTANCE.WEIGHTED],
     };
-  }
-
-  private handleRelocation(): boolean {
-    if (this.memory.setPos) {
-      const pos = derefRoomPosition(this.memory.setPos);
-      if (!this.flag.pos.isEqualTo(pos)) {
-        const result = this.flag.setPosition(pos);
-        if (result == OK) {
-          log.debug(
-            `Moving ${this.name} from ${getRoomPositionPrint(this.flag.pos)} to ${getRoomPositionPrint(pos)}.`,
-          );
-        } else {
-          log.warning(`Could not set room position to ${JSON.stringify(this.memory.setPos)}!`);
-        }
-      } else {
-        delete this.memory.setPos;
-      }
-      this.pos = pos;
-      this.room = Game.rooms[pos.roomName];
-      return true;
-    }
-    return false;
   }
 
   /**

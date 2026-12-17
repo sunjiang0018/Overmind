@@ -283,6 +283,35 @@ test("idle transporters withdraw actual tombstone cargo and reserve only what th
   }
 });
 
+test("ruin orders adopt every hauler even when reassignment shrinks the live roster", () => {
+  const Haul = load(
+    `export class Haul {${method("src/overlords/situational/hauler.ts", "HaulingOverlord", "init")}}`,
+    {},
+  ).Haul;
+  const logistics = {};
+  const haulers: TestScope[] = [];
+  const trucks = ["first", "second", "third"].map((name) => ({
+    name,
+    memory: {} as { ruinHaul?: string },
+    store: createStore({}, 100),
+    set overlord(next: unknown) {
+      assert.equal(next, logistics);
+      haulers.splice(haulers.indexOf(this), 1);
+    },
+  }));
+  haulers.push(...trucks);
+  const haul = Object.assign(new Haul(), {
+    haulers,
+    colony: { overlords: { logistics } },
+    directive: { name: "ruins", memory: { roomRuinHaulers: 3 } },
+  });
+
+  haul.init();
+
+  assert.equal(haulers.length, 0);
+  for (const truck of trucks) assert.equal(truck.memory.ruinHaul, "ruins");
+});
+
 test("idle colony trucks share ruin trips and deliver the last minerals before picking up energy", () => {
   const h = transporterHarness(0);
   const Order = load(

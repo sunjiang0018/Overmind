@@ -25,7 +25,6 @@ export class DirectiveInvasionDefense extends Directive {
   memory: DirectiveInvasionDefenseMemory;
   room: Room | undefined;
 
-  private relocateFrequency: number;
   // Safe end time is how long after last enemy this turns off
   safeEndTime: 500;
 
@@ -107,27 +106,6 @@ export class DirectiveInvasionDefense extends Directive {
     });
   }
 
-  private printPlayerExpenditure(): void {
-    let t3Count = 0;
-    let energyCount = 0;
-    const mem = Memory.playerCreepTracker.inakrin;
-    for (const boostid in mem.boosts) {
-      const boost = mem.boosts[boostid];
-      console.log(`${boostid} : ${boost * 30}`);
-      t3Count += boost * 30;
-      energyCount += 20;
-    }
-    for (const partType in mem.parts) {
-      const partCount = mem.parts[partType];
-      const cost = BODYPART_COST[partType as BodyPartConstant];
-      console.log(`${partType} : ${cost * partCount}`);
-      energyCount += cost * partCount;
-    }
-
-    console.log(`Total T3 Cost: ${t3Count}`);
-    console.log(`Total Energy Cost: ${energyCount}`);
-  }
-
   private cleanUpPlayerMem(): void {
     const mem = Memory.playerCreepTracker;
     for (const player of Object.keys(mem ?? {})) {
@@ -145,7 +123,6 @@ export class DirectiveInvasionDefense extends Directive {
       this.memory.safeSince = Game.time;
       this.recordBaddies();
     }
-    // this.printPlayerExpenditure();
 
     if (Game.time % 5000 == 0) {
       // clean up, ya this shit

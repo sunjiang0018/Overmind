@@ -35,8 +35,9 @@ export class HaulingOverlord extends Overlord {
 
   init() {
     if (this.directive.memory.roomRuinHaulers) {
-      // Adopt trucks from an existing per-site order, including a truck still spawning.
-      for (const truck of [...this.haulers]) {
+      // Reassigning a truck removes it from this.haulers, so iterate a snapshot.
+      const trucksToAdopt = [...this.haulers];
+      for (const truck of trucksToAdopt) {
         truck.overlord = this.colony.overlords.logistics;
         truck.memory.ruinHaul = this.directive.name;
         if (truck.store.getUsedCapacity() > 0 && this.colony.storage) {

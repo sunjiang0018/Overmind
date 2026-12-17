@@ -257,16 +257,14 @@ export class Hatchery extends HiveCluster {
     if (this.link && isStructureEmpty(this.link)) {
       this.colony.linkNetwork.requestReceive(this.link);
     }
-    if (this.batteries.length > 0) {
-      for (const battery of this.batteries) {
-        const threshold = this.colony.stage == ColonyStage.Larva ? 0.75 : 0.5;
-        if (getStoredEnergy(battery) < threshold * battery.store.getCapacity()) {
-          this.colony.logisticsNetwork.requestInput(battery, { multiplier: 1.5 });
-        }
-        // get rid of any minerals in the container if present
-        if (hasMinerals(battery.store)) {
-          this.colony.logisticsNetwork.requestOutputMinerals(battery);
-        }
+    for (const battery of this.batteries) {
+      const threshold = this.colony.stage == ColonyStage.Larva ? 0.75 : 0.5;
+      if (getStoredEnergy(battery) < threshold * battery.store.getCapacity()) {
+        this.colony.logisticsNetwork.requestInput(battery, { multiplier: 1.5 });
+      }
+      // get rid of any minerals in the container if present
+      if (hasMinerals(battery.store)) {
+        this.colony.logisticsNetwork.requestOutputMinerals(battery);
       }
     }
     // Register energy transport requests (goes on hatchery store group, which can be colony store group)

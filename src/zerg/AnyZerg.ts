@@ -1,7 +1,7 @@
 import { MEM } from "../memory/MemoryKeys";
 import { getStoreContents } from "../game/Structures";
 import { isCreepInRampart } from "../game/Creep";
-import { getRoomContainers, getRoomKeeperLairs, getRoomStorageUnits } from "../game/RoomStructures";
+import { getRoomContainers, getRoomStorageUnits } from "../game/RoomStructures";
 import {
   getRoomDangerousHostiles,
   getRoomDangerousPlayerHostiles,
@@ -409,14 +409,6 @@ export abstract class AnyZerg {
       fleeRange: 5,
     });
     return Movement.kite(this, avoidGoals, options);
-  }
-
-  private defaultFleeGoals() {
-    let fleeGoals: (RoomPosition | HasPos)[] = [];
-    fleeGoals = fleeGoals
-      .concat(getRoomHostiles(this.room))
-      .concat(getRoomKeeperLairs(this.room).filter((lair) => (lair.ticksToSpawn || Infinity) < 10));
-    return fleeGoals;
   }
 
   /**

@@ -11,10 +11,8 @@ import {
   getRoomPositionPrint,
   roomPositionAvailableNeighbors,
   roomPositionFindClosestByLimitedRange,
-  roomPositionGetPositionAtDirection,
   roomPositionGetPositionsInRange,
   roomPositionInRangeToPos,
-  roomPositionIsWalkable,
   roomPositionLookForStructure,
 } from "../../game/RoomPosition";
 import { $ } from "../../caching/GlobalCache";
@@ -136,12 +134,7 @@ export class MiningOverlord extends Overlord {
     } else if (this.colony.room.energyCapacityAvailable < StandardMinerSetupCost) {
       this.mode = "early";
       this.setup = Setups.drones.miners.default;
-    }
-    // else if (this.isDoubleSource() && this.colony.room.energyCapacityAvailable > DoubleMinerSetupCost) {
-    // 	this.mode = 'double';
-    // 	this.setup = Setups.drones.miners.double;
-    // }
-    else if (this.link) {
+    } else if (this.link) {
       this.mode = "link";
       if (this.colony.assets.energy >= 100000) {
         this.setup = Setups.drones.miners.linkOptimized;
@@ -178,45 +171,6 @@ export class MiningOverlord extends Overlord {
         this.harvestPos = this.calculateContainerPos();
       }
     }
-  }
-
-  /**
-   * Calculates if this source has another one very nearby that should be handled by the same miner
-   * TODO: plug in
-   */
-  private isDoubleSource(): boolean {
-    if (this.memory.doubleSource !== undefined) {
-      return this.memory.doubleSource;
-    }
-    const room = Game.rooms[this.pos.roomName];
-    if (room) {
-      this.source = this.source || getRoomSources(room)[0];
-      const otherSource = this.source.pos
-        .findInRange(FIND_SOURCES, 2)
-        .find((source) => source.id != (this.source ? this.source.id : ""));
-      if (otherSource) {
-        this.secondSource = otherSource;
-        // If its over 1 spot away, is there spot in between to mine?
-        if (this.source.pos.getRangeTo(this.secondSource) > 1) {
-          const miningPos = roomPositionGetPositionAtDirection(
-            this.source.pos,
-            this.source.pos.getDirectionTo(this.secondSource.pos),
-          );
-          if (!roomPositionIsWalkable(miningPos)) {
-            // console.log(`Double mining found but there is no spot between ${this.secondSource}
-            // ${this.secondSource.pos.print} isWalkable ${miningPos}`);
-            return false;
-          }
-        }
-        // Disable mining from the source with greater id
-        if (this.source.id > this.secondSource.id) {
-          // console.log(`This is a disabled mining ${this.directive.name} via source id`);
-          this.isDisabled = true;
-        }
-        return true;
-      }
-    }
-    return false;
   }
 
   /**

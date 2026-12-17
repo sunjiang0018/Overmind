@@ -113,7 +113,7 @@ export class TemplateOverlord extends Overlord {
    * Complex creep number calculations should be placed on a helper method
    */
   private computeNeededWorkers(): number {
-    return $.number(this, "numWorkers", () => 42);
+    return $.number(this, "numWorkers", () => 1);
   }
 
   /**
@@ -134,7 +134,7 @@ export class TemplateOverlord extends Overlord {
   init() {
     this.registerEnergyRequests();
     this.wishlist(1, Setups.upgraders.default);
-    this.wishlist(1, Setups.workers.default);
+    this.wishlist(this.computeNeededWorkers(), Setups.workers.default);
   }
 
   // Zerg handling methods should be placed between init() and run() methods. Each method should be called

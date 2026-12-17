@@ -21,7 +21,6 @@ import { DefenseDirective } from "../directives/defense/_DefenseDirective";
 import { CombatIntel, CombatPotentials } from "../intel/CombatIntel";
 import { RoomIntel } from "../intel/RoomIntel";
 import { Pathing } from "../movement/Pathing";
-import { CombatOverlord } from "../overlords/CombatOverlord";
 import { ema, getCacheExpiration } from "../utilities/utils";
 import { CombatZerg } from "../zerg/CombatZerg";
 import { compact, randomInt, sumBy } from "es-toolkit";
@@ -107,34 +106,6 @@ export class CombatPlanner {
 
   get memory(): CombatPlannerMemory {
     return Memory.combatPlanner;
-  }
-
-  private static computeHitsToSpawn(_room: Room): number {
-    // TODO
-    return 0;
-  }
-
-  // private getNeededPotentials(): CombatPotentials {
-  // 	// TODO
-  // }
-
-  private spawnNeededCreeps() {}
-
-  private assembleSquads(): void {
-    // Figure out the best thing for each creep to be doing
-    const idleCreeps: CombatZerg[] = [];
-
-    for (const creep of this.creeps) {
-      if (!creep.overlord) {
-        idleCreeps.push(creep);
-      } else {
-        const creepDirective = (<CombatOverlord>creep.overlord).directive;
-        if (creepDirective && creepDirective instanceof DefenseDirective) {
-          if (this.memory.threats[creepDirective.ref]) {
-          }
-        }
-      }
-    }
   }
 
   static getThreat(directive: DefenseDirective): Threat {

@@ -1,4 +1,3 @@
-import { getRoomPositionPrint } from "../../game/RoomPosition";
 import {
   getRoomCreeps,
   getRoomFlags,
@@ -19,7 +18,6 @@ import { ClaimingOverlord } from "../../overlords/colonization/claimer";
 import { profile } from "../../profiler/decorator";
 import { Cartographer, ROOMTYPE_CONTROLLER } from "../../utilities/Cartographer";
 import { printRoomName } from "../../utilities/utils";
-import { Zerg } from "../../zerg/Zerg";
 import { MY_USERNAME } from "../../~settings";
 import { Directive } from "../Directive";
 import { DirectiveHaul } from "../resource/haul";
@@ -117,24 +115,6 @@ export class DirectiveClearRoom extends Directive {
       return true;
     } else {
       return false;
-    }
-  }
-
-  private findStructureBlockingController(pioneer: Zerg): Structure | undefined {
-    const blockingPos = Pathing.findBlockingPos(
-      pioneer.pos,
-      pioneer.room.controller!.pos,
-      getRoomStructures(pioneer.room).filter((s) => !isStructureWalkable(s)),
-    );
-    if (blockingPos) {
-      const structure = blockingPos.lookFor(LOOK_STRUCTURES)[0];
-      if (structure) {
-        return structure;
-      } else {
-        log.error(
-          `${this.print}: no structure at blocking pos ${getRoomPositionPrint(blockingPos)}! (Why?)`,
-        );
-      }
     }
   }
 

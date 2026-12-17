@@ -63,6 +63,23 @@ for (const scenario of [
   });
 }
 
+test("the Screeps console can inspect directives and the terminal network", () => {
+  const { context, logs } = loadBundle(bundle);
+  vm.runInContext(
+    `
+    class InspectionDirective extends Directive { static directiveName = "inspect"; }
+    Overmind.colonies.W1N1 = { name: "W1N1", print: "W1N1", flags: [] };
+    new InspectionDirective({
+      name: "inspect:W1N1", memory: { C: "W1N1" }, pos: new RoomPosition(25, 25, "W1N1")
+    });
+    `,
+    context,
+  );
+  assert.match(context["inspect:W1N1"].info(), /inspect:W1N1/);
+  context.TerminalNetwork.summarize();
+  assert.ok(logs.some((line) => line.includes("TerminalNetwork Summary")));
+});
+
 test("bucket recovery suspends below 100 and resumes at 100", () => {
   const runtime = loadBundle(bundle, { bucket: 99 });
   const { context } = runtime;

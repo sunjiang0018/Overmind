@@ -1302,8 +1302,6 @@ export class TerminalNetworkV2 implements ITerminalNetwork {
       }
     }
 
-    // this.summarize();
-
     // Display notifications
     if (this.notifications.length > 0) {
       this.notifications.sort();
@@ -1424,9 +1422,9 @@ export class TerminalNetworkV2 implements ITerminalNetwork {
   }
 
   /**
-   * Prints the current state of the terminal network to the console
+   * Inspect the network from the Screeps console with TerminalNetwork.summarize().
    */
-  private summarize(resourceOrColony?: string | Colony): void {
+  summarize(resourceOrColony?: string | Colony): void {
     const {
       activeRequestors,
       passiveRequestors,

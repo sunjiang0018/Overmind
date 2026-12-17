@@ -19,7 +19,6 @@ export class DirectiveBootstrap extends Directive {
   colony: Colony; // Emergency flag definitely has a colony
   room: Room; // Definitely has a room
   private needsMiner: boolean; // Whether a miner needs to be spawned
-  private needsManager: boolean; // Whether a manager needs to be spawned
   private needsQueen: boolean; // Whether a supplier needs to be spawned
 
   constructor(flag: Flag) {
@@ -31,11 +30,6 @@ export class DirectiveBootstrap extends Directive {
     super.refresh();
     this.colony.state.bootstrapping = true;
     this.needsMiner = this.colony.getCreepsByRole(Roles.drone).length == 0;
-    this.needsManager =
-      this.colony.commandCenter != undefined &&
-      this.colony.commandCenter.overlord != undefined &&
-      this.colony.commandCenter.link != undefined &&
-      this.colony.getCreepsByRole(Roles.manager).length == 0;
     this.needsQueen = this.colony.getCreepsByRole(Roles.queen).length == 0;
   }
 

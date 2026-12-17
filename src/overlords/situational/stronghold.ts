@@ -51,7 +51,6 @@ export class StrongholdOverlord extends CombatOverlord {
   room: Room | undefined;
   directive: DirectiveStronghold;
   _target: RoomObject | null;
-  _attackPos?: RoomPosition;
 
   static settings = {
     retreatHitsPercent: 0.85,
@@ -205,16 +204,6 @@ export class StrongholdOverlord extends CombatOverlord {
 
     // Should probably do cost matrix to avoid ramparts, wrote a getNearRampartsMatrix in pathing but need to use it
     return locationToHostilesMapping;
-  }
-
-  private get attackPos(): RoomPosition | undefined {
-    if (this._attackPos) {
-      return this._attackPos;
-    }
-    if (this.memory.target && this.memory.attackingPosition) {
-      this._attackPos = posFromReadableName(this.memory.attackingPosition);
-      return this._attackPos;
-    }
   }
 
   private handleKiller(killer: CombatZerg): void {

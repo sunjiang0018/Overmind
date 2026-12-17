@@ -49,7 +49,6 @@ export class CommandCenter extends HiveCluster {
   transportRequests: TransportRequestGroup; // Box for energy requests
 
   private observeRoom: string | undefined;
-  private _idlePos: RoomPosition; // Cached idle position
 
   static settings = {
     enableIdleObservation: true,

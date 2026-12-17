@@ -82,8 +82,6 @@ const getDefaultOverseerMemory: () => OverseerMemory = () => ({});
  */
 @profile
 export class Overseer implements IOverseer {
-  private memory: OverseerMemory;
-
   private directives: Directive[];
   private directivesByType: { [directiveName: string]: Directive[] };
   private directivesByRoom: { [roomName: string]: Directive[] };
@@ -107,7 +105,7 @@ export class Overseer implements IOverseer {
   };
 
   constructor() {
-    this.memory = Mem.wrap(Memory, "overseer", getDefaultOverseerMemory);
+    Mem.wrap(Memory, "overseer", getDefaultOverseerMemory);
     this.directives = [];
     this.overlords = [];
     this.overlordsByColony = {};
@@ -117,7 +115,7 @@ export class Overseer implements IOverseer {
   }
 
   refresh() {
-    this.memory = Mem.wrap(Memory, "overseer", getDefaultOverseerMemory);
+    Mem.wrap(Memory, "overseer", getDefaultOverseerMemory);
     this.notifier.clear();
   }
 

@@ -1,15 +1,8 @@
 import { MEM } from "../memory/MemoryKeys";
 import { getRoomStructures } from "../game/Room";
-import {
-  getEnergyCapacity,
-  getGhodiumCapacity,
-  getStoredGhodium,
-  getStoredEnergy,
-} from "../game/Structures";
-import { Colony } from "../Colony";
 import { getCacheExpiration } from "../utilities/utils";
 import { sumBy } from "es-toolkit";
-import { defaults, maxBy, minBy } from "es-toolkit/compat";
+import { defaults, maxBy } from "es-toolkit/compat";
 
 const structureScores: { [structureType: string]: number } = {
   [STRUCTURE_TERMINAL]: 30,
@@ -111,54 +104,6 @@ export class NukePlanner {
         },
         [MEM.EXPIRATION]: getCacheExpiration(EVALUATE_ROOM_EXPIRATION, 100),
       };
-    }
-  }
-
-  private handleNuker(colony: Colony): RoomPosition | undefined {
-    if (
-      !colony.nuker ||
-      colony.nuker.cooldown > 0 ||
-      getStoredGhodium(colony.nuker) < getGhodiumCapacity(colony.nuker) ||
-      getStoredEnergy(colony.nuker) < getEnergyCapacity(colony.nuker)
-    ) {
-      return;
-    }
-
-    const targetRoomName = minBy(Object.keys(this.memory.targetRooms ?? {}), (roomName) => {
-      if (
-        Game.map.getRoomLinearDistance(colony.name, roomName) <= NUKE_RANGE &&
-        this.memory.targetRooms[roomName].operation
-      ) {
-        return this.memory.targetRooms[roomName].operation!.priority;
-      }
-      return undefined;
-    });
-
-    if (!targetRoomName) {
-      return;
-    }
-
-    const nukesInRoom = (this.memory.nukes || []).filter(
-      (nukeMem) => nukeMem.pos.roomName == targetRoomName,
-    );
-
-    if (
-      nukesInRoom.some(
-        (nuke) => NUKE_LAND_TIME - nuke.ticksToLand < CONTROLLER_NUKE_BLOCKED_UPGRADE,
-      )
-    ) {
-      // Try to keep a 200-tick separation between nuke strikes
-      return;
-    }
-
-    const intel = this.memory.targetRooms[targetRoomName].intel;
-    if (intel && intel.plan && intel[MEM.EXPIRATION]) {
-    }
-
-    if (Game.rooms[targetRoomName]) {
-      this.evaluateRoom(Game.rooms[targetRoomName]);
-    } else {
-      this.requestVision(targetRoomName);
     }
   }
 

@@ -378,11 +378,6 @@ export class TransportOverlord extends Overlord {
     // console.log(JSON.stringify(transporter.memory.task));
   }
 
-  private handleBigTransporter(bigTransporter: Zerg) {
-    const bestRequestViaStableMatching = this.colony.logisticsNetwork.matching[bigTransporter.name];
-    this.handleTransporter(bigTransporter, bestRequestViaStableMatching);
-  }
-
   /* Handles small transporters, which don't do well with the logisticsNetwork's stable matching system */
   private handleSmolTransporter(smolTransporter: Zerg) {
     const network = this.colony.logisticsNetwork;
@@ -422,24 +417,6 @@ export class TransportOverlord extends Overlord {
       delete smolTransporter.memory.ruinHaul;
     }
     this.handleTransporter(smolTransporter, bestRequest);
-  }
-
-  private pickupDroppedResources(transporter: Zerg) {
-    const droppedResource = transporter.pos.lookFor(LOOK_RESOURCES)[0];
-    if (droppedResource) {
-      transporter.pickup(droppedResource);
-      return;
-    }
-    const tombstone = transporter.pos.lookFor(LOOK_TOMBSTONES)[0];
-    if (tombstone) {
-      const resourceType = last(
-        sortBy(
-          Object.keys(tombstone.store ?? {}),
-          (resourceType) => tombstone.store[<ResourceConstant>resourceType] || 0,
-        ),
-      );
-      transporter.withdraw(tombstone, <ResourceConstant>resourceType);
-    }
   }
 
   private checkRemoteTrip(transporter: Zerg): void {

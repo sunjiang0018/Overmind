@@ -1,6 +1,5 @@
 import { MEM } from "../../memory/MemoryKeys";
 import { getRoomHostiles } from "../../game/Room";
-import { $ } from "../../caching/GlobalCache";
 import { log } from "../../console/log";
 import { TemplateOverlord } from "../../overlords/~template/templateOverlord";
 import { profile } from "../../profiler/decorator";
@@ -18,13 +17,6 @@ interface DirectiveTemplateMemory extends FlagMemory {
 const getDefaultDirectiveTemplateMemory: () => DirectiveTemplateMemory = () => ({
   memoryProperty1: 69,
 });
-
-// If you are using a state that can be one of only a few values, it should be an enum type
-const enum DirectiveTemplateState {
-  state1 = "one",
-  state2 = "two",
-  state3 = "three",
-}
 
 /**
  * Template directive that you can copy/paste as an example of how to write a directive. Some description of what
@@ -51,14 +43,8 @@ export class DirectiveTemplate extends Directive {
     overlordName: TemplateOverlord;
   };
 
-  // Unless absolutely necessary, all properties on a directive shold be private.
-  // Additionally, properties that refer to game objects like creeps or structures should most likely go on the
-  // associated overlord, not the directive
-  private property1: boolean;
-  private property2: number;
-
-  // If you are using a state that can be one of only a few values, it should be an enum type
-  private state: DirectiveTemplateState;
+  // Keep directive settings private. Track creeps and structures on the associated overlord.
+  private static readonly lifetime = 5000;
 
   /**
    * constructor() tips:
@@ -84,9 +70,6 @@ export class DirectiveTemplate extends Directive {
    */
   refresh(): void {
     super.refresh();
-    this.property2 = $.number(this, "property1", () => {
-      return 42; // some expensive computation
-    });
     this.colony.state.bootstrapping = true;
   }
 
@@ -127,7 +110,7 @@ export class DirectiveTemplate extends Directive {
     if (
       this.room &&
       getRoomHostiles(this.room).length == 0 &&
-      Game.time > this.memory[MEM.TICK]! + 5000
+      Game.time > this.memory[MEM.TICK]! + DirectiveTemplate.lifetime
     ) {
       this.remove();
     }

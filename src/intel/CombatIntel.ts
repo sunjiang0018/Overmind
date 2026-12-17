@@ -5,7 +5,7 @@ import {
   getRoomPrint,
   isRoomMine,
 } from "../game/Room";
-import { getRoomBarriers, getRoomSpawns, getRoomTowers } from "../game/RoomStructures";
+import { getRoomTowers } from "../game/RoomStructures";
 import { getStoredEnergy } from "../game/Structures";
 import {
   getRoomPositionNeighbors,
@@ -29,7 +29,7 @@ import { Cartographer } from "../utilities/Cartographer";
 import { getBodyBoosts } from "../utilities/creepUtils";
 import { toCreep, Zerg } from "../zerg/Zerg";
 import { RoomIntel } from "./RoomIntel";
-import { flatten, last, sumBy, uniq } from "es-toolkit";
+import { flatten, sumBy, uniq } from "es-toolkit";
 import { max, min, sortBy } from "es-toolkit/compat";
 
 interface CombatIntelMemory {
@@ -102,26 +102,6 @@ export class CombatIntel {
     } else {
       log.warning(`CombatIntel.towerDamageAtPos: room visibility at ${getRoomPositionPrint(pos)}!`);
       return 0;
-    }
-  }
-
-  // Cost matrix calculations
-
-  private computeCostMatrix(): CostMatrix | undefined {
-    if (this.room) {
-      const matrix = new PathFinder.CostMatrix();
-      const barriers = getRoomBarriers(this.room);
-      if (barriers.length > 0) {
-        const highestHits = last(sortBy(barriers, (barrier) => barrier.hits))!.hits;
-        for (const barrier of barriers) {
-          matrix.set(
-            barrier.pos.x,
-            barrier.pos.y,
-            Math.ceil((barrier.hits * 10) / highestHits) * 10,
-          );
-        }
-      }
-      return matrix;
     }
   }
 
@@ -205,81 +185,6 @@ export class CombatIntel {
       );
       return matrix;
     }
-  }
-
-  // Fallback and exit calculations ==================================================================================
-
-  private findBestExit(
-    matrix: CostMatrix,
-    towers: StructureTower[],
-    _spawns: StructureSpawn[],
-  ): RoomPosition | undefined {
-    if (!this.room) {
-      return;
-    }
-    let bestExit: RoomPosition | undefined;
-    const destination = getRoomSpawns(this.room)[0] || this.room.storage; // enemy structure you are trying to get to
-    if (!destination) {
-      return;
-    }
-    const ret = Pathing.findPath(this.colony.pos, destination.pos, { range: 1 });
-    if (!ret.incomplete) {
-      bestExit = ret.path.find((p) => p.roomName == this.room!.name);
-    }
-
-    // Figure out possible exits to go from enemy room back to colony in a reasonable amount of time
-    const maxRoomDistance = 8;
-    const allowedExits: { [direction: string]: boolean } = {};
-    if (!bestExit) {
-      const exitData = Game.map.describeExits(this.room.name);
-      for (const direction in exitData) {
-        const roomName = exitData[<"1" | "3" | "5" | "7">direction] as string;
-        const allowedRooms = Pathing.findRoute(this.colony.name, roomName);
-        if (allowedRooms && Object.keys(allowedRooms).length <= maxRoomDistance) {
-          allowedExits[direction] = true;
-        }
-      }
-      if (Object.keys(allowedExits ?? {}).length == 0) {
-        return;
-      }
-    }
-
-    const exitPositions: RoomPosition[] = [];
-    const terrain = Game.map.getRoomTerrain(this.room.name);
-
-    for (let x = 0; x < 50; x += 49) {
-      for (let y = 0; y < 50; y++) {
-        if (x !== 0 && y !== 0 && x !== 49 && y !== 49) {
-          continue;
-        }
-        if (terrain.get(x, y) === TERRAIN_MASK_WALL) {
-          continue;
-        }
-        matrix.set(x, y, 0xff);
-        if (bestExit) {
-          continue;
-        }
-        if (allowedExits["1"] && y === 0) {
-          exitPositions.push(new RoomPosition(x, y, this.room.name));
-        } else if (allowedExits["3"] && x === 49) {
-          exitPositions.push(new RoomPosition(x, y, this.room.name));
-        } else if (allowedExits["5"] && y === 49) {
-          exitPositions.push(new RoomPosition(x, y, this.room.name));
-        } else if (allowedExits["7"] && x === 0) {
-          exitPositions.push(new RoomPosition(x, y, this.room.name));
-        }
-      }
-    }
-
-    if (!bestExit) {
-      bestExit = sortBy(
-        exitPositions,
-        (p: RoomPosition) => -sumBy(towers, (t: Structure) => p.getRangeTo(t)),
-      )[0];
-    }
-    matrix.set(bestExit.x, bestExit.y, 1);
-
-    return bestExit;
   }
 
   // static findBestSiegeExit(roomName: string, matrix?: CostMatrix): RoomPosition | undefined  {

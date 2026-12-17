@@ -283,15 +283,6 @@ export class RoomPlanner {
     this.map = this.mapFromPlan(this.plan);
   }
 
-  /**
-   * Adds the specified structure directly to the map. Only callable after this.map is generated.
-   * Doesn't check for conflicts, so don't use freely.
-   */
-  private placeStructure(type: StructureConstant, pos: RoomPosition): void {
-    if (!this.map[type]) this.map[type] = [];
-    this.map[type].push(pos);
-  }
-
   addComponent(
     componentName: "hatchery" | "commandCenter" | "bunker",
     pos: RoomPosition,
@@ -325,10 +316,8 @@ export class RoomPlanner {
         const anchor: Coord = layout.data.anchor;
         const pos = this.placements[<"hatchery" | "commandCenter" | "bunker">name];
         if (!pos) continue;
-        // let rotation: number = pos!.lookFor(LOOK_FLAGS)[0]!.memory.rotation || 0;
         const componentMap = this.parseLayout(layout, level);
         this.translateComponent(componentMap, anchor, pos!);
-        // if (rotation != 0) this.rotateComponent(componentMap, pos!, rotation);
         plan[name] = {
           map: componentMap,
           pos: new RoomPosition(anchor.x, anchor.y, this.colony.name),
@@ -386,31 +375,6 @@ export class RoomPlanner {
       for (const pos of map[structureType]) {
         pos.x += dx;
         pos.y += dy;
-      }
-    }
-  }
-
-  // No-fixTODO: component rotation isn't currently fully supported
-  /* Rotates component positions about a pivot point counterclockwise by the given angle; done in-place */
-  private rotateComponent(map: StructureMap, pivot: RoomPosition | Coord, angle: number): void {
-    let R = ([x, y]: number[]) => [x, y];
-    if (angle == 0) {
-      return;
-    } else if (angle == 90 || angle == 1) {
-      R = ([x, y]) => [-y, x];
-    } else if (angle == 180 || angle == 2) {
-      R = ([x, y]) => [-x, -y];
-    } else if (angle == 270 || angle == 3) {
-      R = ([x, y]) => [y, -x];
-    }
-    // Apply the rotation to the map
-    let offset, dx, dy;
-    for (const structureType in map) {
-      for (const pos of map[structureType]) {
-        offset = [pos.x - pivot.x, pos.y - pivot.y];
-        [dx, dy] = R(offset);
-        pos.x = pivot.x + dx;
-        pos.y = pivot.y + dy;
       }
     }
   }

@@ -48,19 +48,6 @@ export class PowerDrillOverlord extends CombatOverlord {
     this.wishlist(2, CombatSetups.coolant.small);
   }
 
-  private getHostileDrill(powerBank: StructurePowerBank) {
-    return (
-      powerBank.hits < powerBank.hitsMax && powerBank.pos.findInRange(FIND_HOSTILE_CREEPS, 2)[0]
-    );
-  }
-
-  private handleHostileDrill(hostileDrill: Creep, powerBank: StructurePowerBank) {
-    Game.notify(
-      `${hostileDrill.owner.username} power harvesting ${powerBank.room.name}, competing for same power bank.`,
-    );
-    // this.directive.remove();
-  }
-
   private handleDrill(drill: CombatZerg) {
     if (drill.spawning) {
       return;

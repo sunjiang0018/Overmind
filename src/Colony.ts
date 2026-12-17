@@ -68,7 +68,7 @@ import { Cartographer, ROOMTYPE_CONTROLLER } from "./utilities/Cartographer";
 import { packCoord, unpackCoordListAsPosList } from "./utilities/packrat";
 import { mergeSum } from "./utilities/utils";
 import { Zerg } from "./zerg/Zerg";
-import { clone, compact, flatten, sumBy } from "es-toolkit";
+import { compact, flatten, sumBy } from "es-toolkit";
 import { defaultsDeep, maxBy, minBy, sortBy } from "es-toolkit/compat";
 
 export enum ColonyStage {
@@ -381,7 +381,7 @@ export class Colony {
     this.creeps = Overmind.cache.creepsByColony[this.name] || [];
     this.creepsByRole = Object.groupBy(this.creeps, (creep) => creep.memory.role);
     // Register the rest of the colony components; the order in which these are called is important!
-    this.registerRoomObjects_cached(); // Register real colony components
+    this.registerRoomObjects();
     this.registerOperationalState(); // Set the colony operational state
     this.registerUtilities(); // Register logistics utilities, room planners, and layout info
     this.registerHiveClusters(); // Build the hive clusters
@@ -460,60 +460,9 @@ export class Colony {
   }
 
   /**
-   * Registers physical game objects to the colony
+   * Register the colony's physical game objects using the shared cache.
    */
   private registerRoomObjects(): void {
-    // Create placeholder arrays for remaining properties to be filled in by the Overmind
-    this.flags = []; // filled in by directives
-    this.destinations = []; // filled in by various hive clusters and directives
-    // Register room objects across colony rooms
-    this.controller = this.room.controller!; // must be controller since colonies are based in owned rooms
-    this.spawns = sortBy(
-      getRoomSpawns(this.room).filter((spawn) => spawn.my && spawn.isActive()),
-      (spawn) => getRoomObjectRef(spawn),
-    );
-    this.extensions = getRoomExtensions(this.room);
-    this.storage =
-      this.room.storage && this.room.storage.isActive() ? this.room.storage : undefined;
-    this.links = getRoomLinks(this.room);
-    this.availableLinks = clone(getRoomLinks(this.room));
-    this.terminal =
-      this.room.terminal && this.room.terminal.isActive() ? this.room.terminal : undefined;
-    const factory = getRoomFactory(this.room);
-    this.factory = factory?.isActive() ? factory : undefined;
-    this.towers = getRoomTowers(this.room);
-    this.labs = sortBy(
-      getRoomLabs(this.room).filter((lab) => lab.my && lab.isActive()),
-      (lab) => 50 * lab.pos.y + lab.pos.x,
-    ); // Labs are sorted in reading order of positions
-    this.powerSpawn = getRoomPowerSpawn(this.room);
-    this.nuker = getRoomNuker(this.room);
-    this.observer = getRoomObserver(this.room);
-    this.pos = (this.storage || this.terminal || this.spawns[0] || this.controller).pos;
-    // Register physical objects across all rooms in the colony
-    this.sources = sortBy(flatten(this.rooms.map((room) => getRoomSources(room))), (source) =>
-      roomPositionGetMultiRoomRangeTo(source.pos, this.pos),
-    );
-    this.extractors = sortBy(
-      compact(this.rooms.map((room) => getRoomExtractor(room))).filter(
-        (extractor) =>
-          (extractor.my && isRoomMine(extractor.room)) ||
-          Cartographer.roomType(extractor.room.name) != ROOMTYPE_CONTROLLER,
-      ),
-      (extractor) => roomPositionGetMultiRoomRangeTo(extractor.pos, this.pos),
-    );
-    this.constructionSites = flatten(this.rooms.map((room) => getRoomConstructionSites(room)));
-    this.drops = this.computeDrops();
-    this.repairables = flatten(this.rooms.map((room) => getRoomRepairables(room)));
-    this.rechargeables = flatten(this.rooms.map((room) => getRoomRechargeables(room)));
-    // Register assets
-    this.assets = this.computeAssets();
-  }
-
-  /**
-   * Version of Colony.registerRoomObjects with additional caching functionality
-   */
-  private registerRoomObjects_cached(): void {
     // Create placeholder arrays for remaining properties to be filled in by the Overmind
     this.flags = []; // filled in by directives
     this.destinations = []; // filled in by various hive clusters and directives
@@ -809,15 +758,6 @@ export class Colony {
       suspendReason: reason,
       [MEM.EXPIRATION]: Game.time + duration,
     };
-  }
-
-  private handleReactivatingOutposts(): void {
-    for (const roomName in this.memory.outposts) {
-      const outpostData = this.memory.outposts[roomName];
-      if (!outpostData.active && Game.time >= (outpostData[MEM.EXPIRATION] || Infinity)) {
-        this.memory.outposts[roomName] = { active: true };
-      }
-    }
   }
 
   /**
