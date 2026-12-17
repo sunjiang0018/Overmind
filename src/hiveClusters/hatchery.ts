@@ -14,7 +14,6 @@ import { bodyCost, CreepSetup } from "../creepSetups/CreepSetup";
 import { TransportRequestGroup } from "../logistics/TransportRequestGroup";
 import { Mem } from "../memory/Memory";
 import { Movement } from "../movement/Movement";
-import { Pathing } from "../movement/Pathing";
 import { QueenOverlord } from "../overlords/core/queen";
 import { BunkerQueenOverlord } from "../overlords/core/queen_bunker";
 import { Overlord } from "../overlords/Overlord";
@@ -476,28 +475,28 @@ export class Hatchery extends HiveCluster {
           break;
         }
       }
-      // Move creeps off of exit position to let the spawning creep out if necessary
+      // A blocked spawn waits for a free exit. Never count on displacing a hostile creep.
       for (const spawn of this.spawns) {
-        if (
-          spawn.spawning &&
-          spawn.spawning.remainingTime <= 1 &&
-          spawn.pos.findInRange(FIND_MY_CREEPS, 1).length > 0
-        ) {
-          let directions: DirectionConstant[];
-          if (spawn.spawning.directions) {
-            directions = spawn.spawning.directions;
-          } else {
-            directions = roomPositionAvailableNeighbors(spawn.pos, true).map((pos) =>
-              spawn.pos.getDirectionTo(pos),
-            );
-          }
-          const exitPos = Pathing.positionAtDirection(spawn.pos, directions[0]) as RoomPosition;
-          Movement.vacatePos(exitPos);
-        }
+        if (spawn.spawning && spawn.spawning.remainingTime <= 1) this.clearSpawnExit(spawn);
       }
     }
 
     this.recordStats();
+  }
+
+  private clearSpawnExit(spawn: StructureSpawn): void {
+    const directions = spawn.spawning?.directions;
+    const occupied: RoomPosition[] = [];
+    for (const pos of roomPositionAvailableNeighbors(spawn.pos, true)) {
+      if (directions?.length && !directions.includes(spawn.pos.getDirectionTo(pos))) continue;
+      if (pos.lookFor(LOOK_POWER_CREEPS).length > 0) continue;
+      const creep = pos.lookFor(LOOK_CREEPS)[0];
+      if (!creep) return;
+      if (creep.my && !creep.spawning && !creep.fatigue) occupied.push(pos);
+    }
+    for (const pos of occupied) {
+      if (Movement.vacatePos(pos)) return;
+    }
   }
 
   private recordStats() {

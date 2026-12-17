@@ -1,6 +1,12 @@
 import { getRoomPrint } from "../game/Room";
 import { getRoomMineral } from "../game/RoomStructures";
-import { hasTerminalReceived, isTerminalReady, sendTerminalResources } from "../game/Structures";
+import {
+  hasTerminalReceived,
+  isTerminalReady,
+  planTerminalTransfer,
+  sendTerminalResources,
+} from "../game/Structures";
+import { hasTerminalConnection } from "../game/terminalState";
 import { assimilationLocked } from "../assimilation/decorator";
 import { Colony } from "../Colony";
 import { log } from "../console/log";
@@ -19,7 +25,7 @@ import { alignedNewline, bullet, leftArrow, rightArrow } from "../utilities/stri
 import { ema, mergeSum, printRoomName } from "../utilities/utils";
 import { TraderJoe } from "./TradeNetwork";
 import { flatten, shuffle, sum, sumBy, zipObject } from "es-toolkit";
-import { defaults, isEmpty, maxBy, minBy, sortBy } from "es-toolkit/compat";
+import { defaults, isEmpty, minBy, sortBy } from "es-toolkit/compat";
 
 interface TerminalNetworkMemory {
   debug?: boolean;
@@ -307,7 +313,7 @@ export class TerminalNetworkV2 implements ITerminalNetwork {
   private colonies: Colony[];
   private colonyThresholds: { [colName: string]: { [resourceType: string]: Thresholds } };
   private colonyLockedAmounts: { [colName: string]: { [resourceType: string]: number } };
-  private _energyThresholds: Thresholds | undefined;
+  private energyThresholds: Record<string, Thresholds>;
 
   private colonyStates: { [colName: string]: { [resourceType: string]: TN_STATE } };
   private _colonyStatesAssigned: boolean;
@@ -347,7 +353,7 @@ export class TerminalNetworkV2 implements ITerminalNetwork {
   refresh(): void {
     this.colonyThresholds = {};
     this.colonyLockedAmounts = {};
-    this._energyThresholds = undefined;
+    this.energyThresholds = {};
 
     this.colonyStates = {};
     this._colonyStatesAssigned = false;
@@ -408,7 +414,6 @@ export class TerminalNetworkV2 implements ITerminalNetwork {
     amount: number,
     description: string,
   ): ScreepsReturnCode {
-    Game.market.calcTransactionCost(amount, sender.room.name, receiver.room.name);
     const response = sendTerminalResources(
       sender,
       resourceType,
@@ -473,26 +478,27 @@ export class TerminalNetworkV2 implements ITerminalNetwork {
   /**
    * Computes the dynamically-changing energy thresholds object
    */
-  private getEnergyThresholds(): Thresholds {
-    if (!this._energyThresholds) {
+  private getEnergyThresholds(room: Colony): Thresholds {
+    if (!this.energyThresholds[room.name]) {
+      // Each terminal can see a different set of peers, even when they share a neighbor.
       const nonExceptionalColonies = this.colonies.filter(
         (colony) =>
           colony.storage &&
-          !(
-            this.colonyThresholds[colony.name] &&
-            this.colonyThresholds[colony.name][RESOURCE_ENERGY]
-          ),
+          !this.colonyThresholds[colony.name]?.[RESOURCE_ENERGY] &&
+          hasTerminalConnection(room.name, colony.name),
       );
       const avgEnergy =
-        sumBy(nonExceptionalColonies, (colony) => colony.assets.energy) /
-        nonExceptionalColonies.length;
-      this._energyThresholds = {
+        nonExceptionalColonies.length > 0
+          ? sumBy(nonExceptionalColonies, (colony) => colony.assets.energy) /
+            nonExceptionalColonies.length
+          : room.assets.energy;
+      this.energyThresholds[room.name] = {
         target: avgEnergy,
         surplus: ENERGY_SURPLUS,
         tolerance: avgEnergy / 5,
       };
     }
-    return this._energyThresholds;
+    return this.energyThresholds[room.name];
   }
 
   /**
@@ -538,7 +544,7 @@ export class TerminalNetworkV2 implements ITerminalNetwork {
       return this.colonyThresholds[colony.name][resource];
     } else {
       if (resource == RESOURCE_ENERGY) {
-        return this.getEnergyThresholds();
+        return this.getEnergyThresholds(colony);
       } else {
         return ALL_THRESHOLDS[resource];
       }
@@ -800,31 +806,34 @@ export class TerminalNetworkV2 implements ITerminalNetwork {
     this._colonyStatesAssigned = true;
   }
 
-  /**
-   * Gets the best partner colony to send requested resources from based on a heuristic that minimizes transaction
-   * cost while accounting for:
-   * 1. If a terminal has a high output load (often on cooldown), receivers will de-prioritize it (avgCooldown term)
-   * 2. If a terminal is far away, receivers will wait longer to find a less expensive sender (K term)
-   * 3. Bigger transactions with higher costs will wait longer for a closer colony, while smaller transactions
-   *    are less picky (BIG_COST term)
-   */
-  private getBestSenderColony(
-    resource: ResourceConstant,
-    amount: number,
+  /** Rank feasible senders by transfer cost and average cooldown, preferring ready terminals. */
+  private bestSupply(
     colony: Colony,
     partners: Colony[],
-  ): Colony {
-    if (partners.length == 0) {
-      log.error(`Passed an empty list of sender partners!`);
-    }
-    const K = 2; // these constants might need tuning
-    const BIG_COST = 2000; // size of a typical large transaction cost
-    return maxBy(partners, (partner) => {
-      const sendCost = Game.market.calcTransactionCost(amount, partner.name, colony.name);
+    resource: ResourceConstant,
+    requested: number,
+    takeBelowTarget: boolean,
+  ) {
+    let best: { sender: StructureTerminal; amount: number; score: number } | undefined;
+    for (const partner of partners) {
+      const { target, tolerance } = this.thresholds(partner, resource);
+      const reserve = takeBelowTarget ? 0 : target - tolerance;
+      const available = partner.assets[resource] - this.lockedAmount(partner, resource) - reserve;
+      const sender = partner.terminal!;
+      const plan = planTerminalTransfer(
+        sender,
+        colony.name,
+        Math.min(requested, available),
+        resource,
+      );
+      if (!plan) continue;
       const avgCooldown = this.stats.terminals.avgCooldown[partner.name] || 0;
-      const score = -1 * sendCost * (K + sendCost / BIG_COST + avgCooldown);
-      return score;
-    }) as Colony;
+      // Compare equivalent shipment sizes so a nearly empty terminal doesn't win on cost alone.
+      const cost = (plan.cost * requested) / plan.amount;
+      const score = isTerminalReady(sender) ? cost * (2 + cost / 2000 + avgCooldown) : Infinity;
+      if (!best || score < best.score) best = { sender, amount: plan.amount, score };
+    }
+    return best;
   }
 
   /**
@@ -843,8 +852,14 @@ export class TerminalNetworkV2 implements ITerminalNetwork {
     } else {
       requestAmount = Math.min(requestAmount, TerminalNetworkV2.settings.maxResourceSendAmount);
     }
-    // Try to find the best single colony to obtain resources from
-    for (const partners of partnerSets) {
+    // Filter before ranking or splitting so a blockaded supplier never takes a slot.
+    const connectedSets = partnerSets.map((partners) =>
+      partners.filter(
+        (partner) =>
+          partner.name !== colony.name && hasTerminalConnection(partner.name, colony.name),
+      ),
+    );
+    for (const partners of connectedSets) {
       // First try to find a partner that has more free resources than (target + request)
       let validPartners: Colony[] = partners.filter(
         (partner) =>
@@ -866,52 +881,29 @@ export class TerminalNetworkV2 implements ITerminalNetwork {
             partner.assets[resource] - requestAmount - this.lockedAmount(partner, resource) > 0,
         );
       }
-      if (validPartners.length > 0) {
-        const bestPartner = this.getBestSenderColony(
-          resource,
-          requestAmount,
-          colony,
-          validPartners,
-        );
-        const lockedAmount = this.lockedAmount(bestPartner, resource);
-        const thresholds = this.thresholds(bestPartner, resource);
-        const sendTerm = bestPartner.terminal!;
-        const recvTerm = colony.terminal!;
-        const sendAmount = opts.takeFromColoniesBelowTarget
-          ? Math.min(
-              requestAmount,
-              sendTerm.store[resource],
-              bestPartner.assets[resource] - lockedAmount,
-            )
-          : Math.min(
-              requestAmount,
-              sendTerm.store[resource],
-              bestPartner.assets[resource] -
-                (thresholds.target - thresholds.tolerance) -
-                lockedAmount,
-            );
-        if (sendAmount <= 0) {
-          log.error(
-            `Request from ${colony.print} to ${bestPartner.print} for ${sendAmount} ${resource}`,
-          );
-          return false;
-        }
-        // Send the resources or mark the terminal as overloaded for this tick
-        if (!opts.dryRun) {
-          if (isTerminalReady(sendTerm)) {
-            this.transfer(sendTerm, recvTerm, resource, sendAmount, `request`);
-          } else {
-            this.terminalOverload[sendTerm.room.name] = true;
-          }
-        }
+      const supply = this.bestSupply(
+        colony,
+        validPartners,
+        resource,
+        requestAmount,
+        !!opts.takeFromColoniesBelowTarget,
+      );
+      if (!supply) continue;
+      if (opts.dryRun) return true;
+      if (!isTerminalReady(supply.sender)) {
+        // Wait for the supplier to avoid an unnecessary market order.
+        this.terminalOverload[supply.sender.room.name] = true;
         return true;
       }
+      return (
+        this.transfer(supply.sender, colony.terminal!, resource, supply.amount, "request") === OK
+      );
     }
 
     // If no colony is sufficient to send you the resources, try to divvy it up among several colonies
     if (opts.allowDivvying) {
       const MAX_SEND_REQUESTS = 3;
-      const allPartners = flatten(partnerSets) as Colony[];
+      const allPartners = flatten(connectedSets);
       // find all colonies that have more than target amt of resource and pick 3 with the most amt
       let validPartners: Colony[] = sortBy(
         allPartners.filter(
@@ -946,14 +938,14 @@ export class TerminalNetworkV2 implements ITerminalNetwork {
           : sendTerm.store[resource] -
             this.lockedAmount(partner, resource) -
             this.thresholds(partner, resource).target;
-        let sendAmount = Math.min(amountPartnerCanSend, remainingAmount);
-        if (resource == RESOURCE_ENERGY) {
-          // if we're sending energy, make sure we have amount + cost
-          const sendCost = Game.market.calcTransactionCost(sendAmount, colony.name, partner.name);
-          if (sendAmount + sendCost > sendTerm.store[resource]) {
-            sendAmount -= sendCost;
-          }
-        }
+        const plan = planTerminalTransfer(
+          sendTerm,
+          colony.name,
+          Math.min(amountPartnerCanSend, remainingAmount),
+          resource,
+        );
+        if (!plan) continue;
+        const sendAmount = plan.amount;
         // Send the resources or mark the terminal as overloaded for this tick
         if (opts.dryRun) {
           remainingAmount -= sendAmount;
@@ -963,8 +955,6 @@ export class TerminalNetworkV2 implements ITerminalNetwork {
             if (ret == OK) {
               remainingAmount -= sendAmount;
               sentSome = true;
-            } else {
-              this.terminalOverload[sendTerm.room.name] = true;
             }
           } else {
             this.terminalOverload[sendTerm.room.name] = true;
@@ -1064,7 +1054,11 @@ export class TerminalNetworkV2 implements ITerminalNetwork {
         }
       }
       // Try to find the best single colony to send resources to
-      for (const partners of partnerSets) {
+      for (const candidates of partnerSets) {
+        const partners = candidates.filter(
+          (partner) =>
+            partner.name !== colony.name && hasTerminalConnection(colony.name, partner.name),
+        );
         // First try to find a partner that has less resources than target - sendAmount and can hold more stuff
         let validPartners: Colony[] = partners.filter(
           (partner) =>
@@ -1107,25 +1101,17 @@ export class TerminalNetworkV2 implements ITerminalNetwork {
           ) as Colony;
           const sendTerm = colony.terminal!;
           const recvTerm = bestPartner.terminal!;
-          sendAmount = Math.min(
-            sendAmount,
-            sendTerm.store[resource] - this.lockedAmount(colony, resource),
+          const plan = planTerminalTransfer(
+            sendTerm,
+            bestPartner.name,
+            Math.min(sendAmount, sendTerm.store[resource] - this.lockedAmount(colony, resource)),
+            resource,
           );
-          if (resource == RESOURCE_ENERGY) {
-            // if we're sending energy, make sure we have amount + cost
-            const sendCost = Game.market.calcTransactionCost(
-              sendAmount,
-              colony.name,
-              bestPartner.name,
-            );
-            if (sendAmount + sendCost > sendTerm.store[resource]) {
-              sendAmount -= sendCost;
-            }
-          }
+          if (!plan) continue;
           // Send the resources or mark the terminal as overloaded for this tick
           if (!opts.dryRun) {
             if (isTerminalReady(sendTerm)) {
-              this.transfer(sendTerm, recvTerm, resource, sendAmount, `provide`);
+              return this.transfer(sendTerm, recvTerm, resource, plan.amount, "provide") === OK;
             } else {
               this.terminalOverload[sendTerm.room.name] = true;
             }

@@ -1,3 +1,4 @@
+import { isTerminalNode } from "../../game/Structures";
 import { profile } from "../../profiler/decorator";
 import { Task } from "../Task";
 
@@ -18,11 +19,11 @@ export class TaskRepair extends Task<repairTargetType> {
   }
 
   isValidTarget() {
-    return !!this.target && this.target.hits < this.target.hitsMax;
+    return !!this.target && !isTerminalNode(this.target) && this.target.hits < this.target.hitsMax;
   }
 
   work() {
-    if (!this.target) return ERR_INVALID_TARGET;
+    if (!this.target || isTerminalNode(this.target)) return ERR_INVALID_TARGET;
     const result = this.creep.repair(this.target);
     if (this.target.structureType == STRUCTURE_ROAD) {
       // prevents workers from idling for a tick before moving to next target

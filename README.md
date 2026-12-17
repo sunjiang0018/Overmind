@@ -41,7 +41,7 @@ If you just want to run Overmind without modification, you can copy the compiled
 
 ### Compiling from source
 
-Use Node.js 24.11 or newer within the 24.x line (`nvm use`) and pnpm 12.16.1 (`pnpm install --frozen-lockfile`). Versions are recorded in `.nvmrc` and `package.json`. Vite+ 1.5.0 is installed locally; no global CLI is required. To deploy, create a `screeps.json` file from the [example file](https://github.com/bencbartlett/Overmind/blob/master/screeps.example.json), then use one of the following commands:
+Use Node.js 26 (`nvm use`) and pnpm 12.16.1 (`pnpm install --frozen-lockfile`). Vite+ 1.5.0 is installed locally. To deploy, create a `screeps.json` file from the [example file](https://github.com/bencbartlett/Overmind/blob/master/screeps.example.json), then use one of the following commands:
 
 - Compile and deploy to public server: `npm run push-main`
 - Compile and deploy to private server: `npm run push-pserver`
@@ -57,6 +57,14 @@ Vite+ Pack builds a self-contained CommonJS `dist/main.js` exporting `loop`, wit
 Deployment uses the project-owned `scripts/upload.cjs` with Node.js fetch; no Screeps bundler plugin is installed. The `push-*` scripts directly chain `vp run build && node scripts/upload.cjs --destination <name>`, uploading only after a successful build. To upload an already-built bundle directly, run `node scripts/upload.cjs --destination main` (optionally `--output dist/main.js`). The destination names and credentials still come from `screeps.json`. The uploader supports tokens, private-server email/password authentication, custom server paths, branch creation, and JavaScript/Wasm modules. Failed uploads exit nonzero; requests time out after 30 seconds and are not automatically retried.
 
 Both type checking and bundling use Vite+: `pnpm run typecheck` invokes Vite+'s bundled Go-based TypeScript checker, and `pnpm run build` runs that check followed by `vp pack`. The standalone TypeScript CLI dependency has been removed. Tests and TypeDoc retain the official TypeScript compiler API compatibility package. `typecheck` disables lint rules with `-A all` so it checks types only; `pnpm run check` runs the existing format/lint rules followed by Vite+ type checking, including TypeScript tests. Formatting uses Oxfmt defaults throughout, including TypeScript; the `fmt` block in `vite.config.mjs` only defines ignored files. All tests and test helpers are TypeScript, with strict checking configured in `tests/tsconfig.json`. Tests use Vite+'s bundled Vitest (`vite-plus/test`): `pnpm test` runs the full suite, `pnpm run test:unit` runs source tests, `pnpm run test:bundle` runs build/upload tests. These commands run once; the bundle project builds once before its tests. Test fixtures obtain Lodash 3 from `@screeps/common`; the application has no Lodash dependency. The runtime dependencies are `es-toolkit` for shared utilities and `columnify` for logistics console tables.
+
+### Terminal transfers and market deals
+
+Since the [Terminal Nodes update](https://steamdb.info/patchnotes/27451653/), terminals in rooms sharing a side always connect. Longer routes and diagonal neighbors need a chain of active nodes. A room can reach two networks without connecting them to each other. Overmind checks each pair with [Game.map.hasTerminalConnection](https://docs.screeps.com/api/#Game.map.hasTerminalConnection) and rechecks on the next tick. Older private servers without this API retain unrestricted routes.
+
+Use the Terminal Nodes map layer to investigate interrupted supply lines. Nodes repair and regrow automatically. Overmind excludes them from room cleanup, repairs and dismantling. Energy balancing and lab stock planning count only reachable colonies.
+
+For [market trades](https://docs.screeps.com/market.html), the terminal executing a deal pays the transfer energy and incurs cooldown, including when buying energy. Overmind filters orders by the dealing room and uses `Game.market.calcTransactionCost` for pricing. Costs depend on direct room distance without wrapping at the world edges. Listing an order costs 5% of its value in credits.
 
 ### Development notes
 

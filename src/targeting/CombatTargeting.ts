@@ -5,6 +5,7 @@ import {
   getRoomTowers,
 } from "../game/RoomStructures";
 import { isCreepInRampart } from "../game/Creep";
+import { isTerminalNode } from "../game/Structures";
 import {
   getRoomPositionPrint,
   getRoomPositionRangeToEdge,
@@ -69,8 +70,8 @@ export class CombatTargeting {
     );
     // If no owned structures to attack and not in colony room or outpost, target unowned structures
     if (allowUnowned && nearbyStructures.length == 0 && !Overmind.colonyMap[zerg.room.name]) {
-      nearbyStructures = getRoomStructures(zerg.room).filter((s) =>
-        roomPositionInRangeToXY(zerg.pos, s.pos.x, s.pos.y, range),
+      nearbyStructures = getRoomStructures(zerg.room).filter(
+        (s) => !isTerminalNode(s) && roomPositionInRangeToXY(zerg.pos, s.pos.x, s.pos.y, range),
       );
     }
     return maxBy(nearbyStructures, function (structure) {
@@ -288,7 +289,7 @@ export class CombatTargeting {
     let targets: Structure[] = getRoomSpawns(room);
     if (targets.length == 0) targets = getRoomRepairables(room);
     if (targets.length == 0) targets = getRoomBarriers(room);
-    if (targets.length == 0) targets = getRoomStructures(room);
+    if (targets.length == 0) targets = getRoomStructures(room).filter((s) => !isTerminalNode(s));
     if (targets.length == 0) return;
 
     // Recalculate approach targets
@@ -384,7 +385,7 @@ export class CombatTargeting {
     if (targets.length == 0) targets = getRoomTowers(room);
     if (targets.length == 0) targets = getRoomRepairables(room);
     if (targets.length == 0) targets = getRoomBarriers(room);
-    if (targets.length == 0) targets = getRoomStructures(room);
+    if (targets.length == 0) targets = getRoomStructures(room).filter((s) => !isTerminalNode(s));
     if (targets.length == 0) return;
 
     // Recalculate approach targets

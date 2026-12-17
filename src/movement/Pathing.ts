@@ -1,5 +1,5 @@
 import { RMEM } from "../memory/MemoryKeys";
-import { isStructureWalkable } from "../game/Structures";
+import { isStructureWalkable, isTerminalNode } from "../game/Structures";
 import { getRoomPositionPrint, roomPositionGetOffsetPos } from "../game/RoomPosition";
 import { getRoomTowers } from "../game/RoomStructures";
 import { getRoomDangerousHostiles, getRoomOwner, isRoomMine } from "../game/Room";
@@ -1219,6 +1219,16 @@ export class Pathing {
   // 	return Memory.pathing.weightedDistances[pos1.name][pos2.name];
   // }
 
+  private static obstacleMatrix(obstacles: (RoomPosition | HasPos)[]): CostMatrix {
+    const matrix = new PathFinder.CostMatrix();
+    for (const obstacle of obstacles) {
+      // A finite cost would turn the node's terrain wall into a candidate dismantling route.
+      const pos = hasPos(obstacle) ? obstacle.pos : obstacle;
+      matrix.set(pos.x, pos.y, isTerminalNode(obstacle) ? 0xff : 0xfe);
+    }
+    return matrix;
+  }
+
   /**
    * Whether another object in the same room can be reached from the current position.
    * This method is very expensive and kind of stupid, so use it sparingly!
@@ -1239,14 +1249,7 @@ export class Pathing {
       log.error(`isReachable() should only be used within a single room!`);
       return false;
     }
-    const matrix = new PathFinder.CostMatrix();
-    obstacles.forEach((obstacle) => {
-      if (hasPos(obstacle)) {
-        matrix.set(obstacle.pos.x, obstacle.pos.y, 0xfe);
-      } else {
-        matrix.set(obstacle.x, obstacle.y, 0xfe);
-      }
-    });
+    const matrix = this.obstacleMatrix(obstacles);
     const callback = (roomName: string) => (roomName == endPos.roomName ? matrix : false);
     const ret = PathFinder.search(
       startPos,
@@ -1290,14 +1293,7 @@ export class Pathing {
       log.error(`findBlockingPos() should only be used within a single room!`);
       return undefined;
     }
-    const matrix = new PathFinder.CostMatrix();
-    obstacles.forEach((obstacle) => {
-      if (hasPos(obstacle)) {
-        matrix.set(obstacle.pos.x, obstacle.pos.y, 0xfe);
-      } else {
-        matrix.set(obstacle.x, obstacle.y, 0xfe);
-      }
-    });
+    const matrix = this.obstacleMatrix(obstacles);
     const callback = (roomName: string) => (roomName == endPos.roomName ? matrix : false);
     const ret = PathFinder.search(
       startPos,

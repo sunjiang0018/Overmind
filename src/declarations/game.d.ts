@@ -1,3 +1,15 @@
+// Terminal Nodes (December 2026), pending support in @types/screeps.
+interface GameMap {
+  hasTerminalConnection?(roomName1: string, roomName2: string): boolean;
+}
+
+interface Market {
+  getAllOrders(
+    filter: OrderFilter | ((order: Order) => boolean) | undefined,
+    roomName: string,
+  ): Order[];
+}
+
 // Application-owned state still attached by combat, intel and movement systems.
 // Derived game data and helpers live in src/game and do not augment engine prototypes.
 interface Creep {

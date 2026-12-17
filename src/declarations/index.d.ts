@@ -1,8 +1,6 @@
 declare const require: (module: string) => any;
 declare var global: any;
 
-declare const MARKET_FEE: 300; // missing in the typed-screeps declarations
-
 declare const NO_ACTION: 1;
 declare type NO_ACTION = typeof NO_ACTION;
 

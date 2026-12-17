@@ -271,6 +271,45 @@ test("cached undefined singletons resolve once per tick, separate room objects, 
   assert.equal(finds, 3);
 });
 
+test("a severed connection is cached for one tick without consuming either terminal's intent", () => {
+  let checks = 0,
+    sends = 0;
+  const receiver = { cooldown: 0 };
+  const sender = {
+    room: { name: "W1N1" },
+    cooldown: 0,
+    send() {
+      sends++;
+      return constants.OK;
+    },
+  };
+  const game = {
+    time: 1,
+    rooms: { W2N2: { terminal: receiver } },
+    map: {
+      hasTerminalConnection() {
+        checks++;
+        return game.time > 1;
+      },
+    },
+  };
+  const runtime = createGameRuntime({ Game: game });
+  const api = runtime.load("Structures");
+  const send = () => api.sendTerminalResources(sender, "energy", 1000, "W2N2");
+  assert.equal(send(), constants.ERR_NO_PATH);
+  assert.equal(runtime.load("terminalState").hasTerminalConnection("W2N2", "W1N1"), false);
+  assert.equal(checks, 1);
+  assert.equal(sends, 0);
+  assert.equal(api.isTerminalReady(sender), true);
+  assert.equal(api.hasTerminalReceived(receiver), undefined);
+  game.time++;
+  assert.equal(send(), constants.OK);
+  assert.equal(checks, 2);
+  assert.equal(sends, 1);
+  assert.equal(api.isTerminalReady(sender), false);
+  assert.equal(api.hasTerminalReceived(receiver), true);
+});
+
 test("terminal sends preserve receiver and return code, mark arrivals, and reset without instance writes", () => {
   const scope: TestScope = { Game: { time: 1, rooms: {} } };
   const runtime = createGameRuntime(scope),
@@ -278,6 +317,7 @@ test("terminal sends preserve receiver and return code, mark arrivals, and reset
   let response = -6;
   const calls: TestScope[] = [];
   const sender = Object.freeze({
+    room: { name: "source" },
     cooldown: 0,
     send(...args: unknown[]) {
       calls.push([this, ...args]);

@@ -1,5 +1,6 @@
 import { getRoomPositionNeighbors, roomPositionIsWalkable } from "../../game/RoomPosition";
 import { getRoomSources } from "../../game/RoomStructures";
+import { isTerminalNode } from "../../game/Structures";
 import {
   getRoomConstructionSites,
   getRoomDangerousHostiles,
@@ -140,16 +141,7 @@ export class DirectivePoisonRoom extends Directive {
       return; // failsafe to prevent you from accidentally killing your own room
     }
     if (this.room) {
-      const removeStructures = this.room.find(FIND_STRUCTURES, {
-        filter: (s: Structure) =>
-          s.structureType != STRUCTURE_CONTROLLER &&
-          s.structureType != STRUCTURE_STORAGE &&
-          s.structureType != STRUCTURE_TERMINAL &&
-          s.structureType != STRUCTURE_FACTORY &&
-          s.structureType != STRUCTURE_LAB &&
-          s.structureType != STRUCTURE_NUKER,
-      });
-      removeStructures.forEach((s) => s.destroy());
+      this.clearRoom();
       this.room.find(FIND_HOSTILE_CONSTRUCTION_SITES).forEach((csite) => csite.remove());
     }
   }
@@ -177,6 +169,7 @@ export class DirectivePoisonRoom extends Directive {
     if (this.room) {
       const allStructures = this.room.find(FIND_STRUCTURES, {
         filter: (s: Structure) =>
+          !isTerminalNode(s) &&
           s.structureType != STRUCTURE_CONTROLLER &&
           s.structureType != STRUCTURE_STORAGE &&
           s.structureType != STRUCTURE_TERMINAL &&

@@ -7,7 +7,12 @@ import {
   getRoomStructures,
   isRoomMine,
 } from "../../game/Room";
-import { getStoredEnergy, isStructureEmpty, isStructureWalkable } from "../../game/Structures";
+import {
+  getStoredEnergy,
+  isStructureEmpty,
+  isStructureWalkable,
+  isTerminalNode,
+} from "../../game/Structures";
 import { log } from "../../console/log";
 import { Pathing } from "../../movement/Pathing";
 import { ClaimingOverlord } from "../../overlords/colonization/claimer";
@@ -81,7 +86,7 @@ export class DirectiveClearRoom extends Directive {
       const allStructures = this.room.find(FIND_STRUCTURES);
       let i = 0;
       for (const s of allStructures) {
-        if (s.structureType == STRUCTURE_CONTROLLER) {
+        if (s.structureType == STRUCTURE_CONTROLLER || isTerminalNode(s)) {
           continue;
         }
         if (

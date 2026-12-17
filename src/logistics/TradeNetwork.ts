@@ -1,8 +1,8 @@
 import { marketDeal } from "../game/Game";
-import { getStoredEnergy, isTerminalReady } from "../game/Structures";
+import { isTerminalReady, planTerminalTransfer } from "../game/Structures";
 import { getRoomPrint, isRoomMine } from "../game/Room";
 import { assimilationLocked } from "../assimilation/decorator";
-import { getAllColonies } from "../Colony";
+import { hasTerminalConnection } from "../game/terminalState";
 import { log } from "../console/log";
 import { Mem } from "../memory/Memory";
 import { profile } from "../profiler/decorator";
@@ -11,7 +11,13 @@ import { alignedNewline, bullet, leftArrow, rightArrow } from "../utilities/stri
 import { printRoomName } from "../utilities/utils";
 import { RESERVE_CREDITS } from "../~settings";
 import { defaults, max, maxBy, min, minBy, sortBy } from "es-toolkit/compat";
-import { groupBy, last, shuffle, take, sumBy } from "es-toolkit";
+import { groupBy, last, sumBy } from "es-toolkit";
+
+interface DirectDeal {
+  order: Order;
+  amount: number;
+  adjustedPrice: number;
+}
 
 interface MarketCache {
   sell: { [resourceType: string]: { high: number; low: number } };
@@ -262,57 +268,9 @@ export class TraderJoe implements ITradeNetwork {
     }
   }
 
-  /**
-   * Computes the effective price of energy accounting for transfer costs
-   */
-  private computeEffectiveEnergyPrices(): void {
-    const energyOrders = groupBy(
-      Game.market
-        .getAllOrders({ resourceType: RESOURCE_ENERGY })
-        .filter((order) => order.amount >= 5000),
-      (order) => order.type,
-    );
-    const sellOrders = energyOrders[ORDER_SELL];
-    const buyOrders = energyOrders[ORDER_BUY];
-
-    for (const colony of take(shuffle(getAllColonies()), 5)) {
-      const room = colony.room.name;
-      maxBy(buyOrders, (order) => order.price - this.marginalTransactionPrice(order, room));
-      minBy(sellOrders, (order) => order.price + this.marginalTransactionPrice(order, room));
-      this.computeCompetitivePrice(ORDER_SELL, RESOURCE_ENERGY, room);
-      this.computeCompetitivePrice(ORDER_BUY, RESOURCE_ENERGY, room);
-    }
-
-    // TODO: this implicitly requires knonwledge of energy price for this.marginalTransactionPrice() -> problematic?
-  }
-
   private invalidateMarketCache(): void {
     this.memory.cache = getDefaultTraderMemory().cache;
   }
-
-  // /**
-  //  * Pretty-prints transaction information in the console
-  //  */
-  // private logTransaction(order: Order, terminalRoomName: string, amount: number, response: number): void {
-  // 	const cost = (order.price * amount).toFixed(0);
-  // 	const fee = order.roomName ? Game.market.calcTransactionCost(amount, order.roomName, terminalRoomName) : 0;
-  // 	const roomName = printRoomName(terminalRoomName, true);
-  // 	let msg: string;
-  // 	if (order.type == ORDER_SELL) { // I am buying
-  // 		msg = `Direct: ${roomName} ${leftArrow} ${Math.round(amount)} ${order.resourceType} ${leftArrow} ` +
-  // 			  `${printRoomName(order.roomName!)} (-${cost}c)`;
-  // 		if (response != OK) {
-  // 			msg += ` (ERROR: ${response})`;
-  // 		}
-  // 	} else { // I am selling
-  // 		msg = `Direct: ${roomName} ${rightArrow} ${Math.round(amount)} ${order.resourceType} ${rightArrow} ` +
-  // 			  `${printRoomName(order.roomName!)} (+${cost}c)`;
-  // 		if (response != OK) {
-  // 			msg += ` (ERROR: ${response})`;
-  // 		}
-  // 	}
-  // 	// this.notify(msg); // use the transactions from the ledger instead
-  // }
 
   /**
    * Returns a list of orders you have already placed for this type for this resource.
@@ -342,40 +300,72 @@ export class TraderJoe implements ITradeNetwork {
     return orders;
   }
 
-  /**
-   * Returns whether an order is yours
-   */
-  private isOrderMine(order: Order): boolean {
-    return Game.rooms[order.roomName!] && isRoomMine(Game.rooms[order.roomName!]);
+  /** Use the current room's order book for both quotes and deals. Older servers may ignore roomName. */
+  private roomOrders(roomName: string, filter: OrderFilter, minAmount: number) {
+    return Game.market
+      .getAllOrders(filter, roomName)
+      .filter(
+        (order): order is Order & { roomName: string } =>
+          !!order.roomName &&
+          order.active !== false &&
+          order.amount >= minAmount &&
+          !Game.market.orders?.[order.id] &&
+          !(Game.rooms[order.roomName] && isRoomMine(Game.rooms[order.roomName])) &&
+          hasTerminalConnection(roomName, order.roomName),
+      );
   }
 
-  /**
-   * The effective cost in credits of the energy transfer cost per unit to deal to a given order
-   */
-  private marginalTransactionPrice(order: Order, dealerRoomName: string): number {
-    if (order.roomName) {
-      const transferCost =
-        Game.market.calcTransactionCost(10000, order.roomName, dealerRoomName) / 10000;
-      // Average distance between any two rooms is 25 since the map wraps, which has 56% transaction price, so
-      // energy is 44% what is is normally. This is a bit pessimistic, so let's bump it to 55%, which currently
-      // is what computeCompetitivePrice(sell, energy) is telling me it should be around...
-      const energyPriceGuess = 0.55 * this.memory.cache.history.energy.avg14;
-      const energyToCreditMultiplier = Math.min(energyPriceGuess, 0.1);
-      return transferCost * energyToCreditMultiplier;
-    } else {
-      // no order.roomName means subscription token, and I don't trade these so this should never get used
-      log.error(`order.roomName is unspecified!`);
-      return Infinity;
+  /** The dealer pays postage. For energy trades compare credits per net unit received or spent. */
+  private adjustedOrderPrice(order: Order, amount: number, cost: number): number {
+    const buying = order.type === ORDER_SELL;
+    if (order.resourceType === RESOURCE_ENERGY) {
+      const netEnergy = buying ? amount - cost : amount + cost;
+      return netEnergy > 0 ? (order.price * amount) / netEnergy : Infinity;
     }
+    const energyPrice =
+      this.memory.cache.history.energy?.avg14 ?? this.memory.cache.energyPrice.sell;
+    const postage = (cost / amount) * energyPrice;
+    return buying ? order.price + postage : order.price - postage;
   }
 
-  private adjustedOrderPrice(
-    order: Order,
-    roomName: string,
-    costDirection: 1 | -1,
-  ): number | undefined {
-    const price = order.price + costDirection * this.marginalTransactionPrice(order, roomName);
-    return price !== costDirection * Infinity ? price : undefined;
+  private bestDirectDeal(
+    terminal: StructureTerminal,
+    resource: ResourceConstant,
+    type: ORDER_BUY | ORDER_SELL,
+    amount: number,
+    minAmount: number,
+  ): DirectDeal | number {
+    const buying = type === ORDER_SELL;
+    const room = terminal.room.name;
+    let best: DirectDeal | undefined;
+    let error = buying ? ERR_NO_ORDER_TO_BUY_FROM : ERR_NO_ORDER_TO_SELL_TO;
+    for (const order of this.roomOrders(room, { resourceType: resource, type }, minAmount)) {
+      const quantity = Math.min(amount, order.amount);
+      if (buying && quantity * order.price > Game.market.credits) {
+        error = ERR_NOT_ENOUGH_RESOURCES;
+        continue;
+      }
+      const plan = planTerminalTransfer(
+        terminal,
+        order.roomName,
+        quantity,
+        buying ? undefined : resource,
+      );
+      if (!plan) {
+        error = ERR_INSUFFICIENT_ENERGY_IN_TERMINAL;
+        continue;
+      }
+      const price = this.adjustedOrderPrice(order, plan.amount, plan.cost);
+      if (!Number.isFinite(price)) continue;
+      if (
+        !best ||
+        (buying ? price < best.adjustedPrice : price > best.adjustedPrice) ||
+        (price === best.adjustedPrice && order.amount > best.order.amount)
+      ) {
+        best = { order, amount: plan.amount, adjustedPrice: price };
+      }
+    }
+    return best ?? error;
   }
 
   /**
@@ -419,21 +409,18 @@ export class TraderJoe implements ITradeNetwork {
       return Infinity;
     }
 
-    // Get all orders for this resource and group by type
-    const allOrdersOfResource = groupBy(
-      Game.market.getAllOrders({ resourceType: resource }),
-      (order) => order?.type,
+    const orders = groupBy(
+      this.roomOrders(room, { resourceType: resource }, 100),
+      (order) => order.type,
     );
-    const allBuyOrders = allOrdersOfResource[ORDER_BUY];
-    const allSellOrders = allOrdersOfResource[ORDER_SELL];
-
-    // Find most competitive orders, ignoring small orders and orders which are mine
-    const highestBuyOrder = maxBy(allBuyOrders, (o) =>
-      o.amount < 100 || this.isOrderMine(o) ? undefined : this.adjustedOrderPrice(o, room, -1),
-    );
-    const lowestSellOrder = minBy(allSellOrders, (o) =>
-      o.amount < 100 || this.isOrderMine(o) ? undefined : this.adjustedOrderPrice(o, room, 1),
-    );
+    const quote = (order: Order & { roomName: string }) => {
+      const amount = Math.min(10000, order.amount);
+      const cost = Game.market.calcTransactionCost(amount, room, order.roomName);
+      const price = this.adjustedOrderPrice(order, amount, cost);
+      return Number.isFinite(price) ? price : undefined;
+    };
+    const highestBuyOrder = maxBy(orders[ORDER_BUY], quote);
+    const lowestSellOrder = minBy(orders[ORDER_SELL], quote);
     if (!highestBuyOrder || !lowestSellOrder) {
       log.error(`No buy orders or no sell orders for ${resource}!`);
       return Infinity;
@@ -442,7 +429,7 @@ export class TraderJoe implements ITradeNetwork {
     // Compute an adjustment factor based on how long it's been sitting on the market
     const adjustMagnitude = 0.1;
     let adjustment = 1;
-    const existingOrder = this.getExistingOrders(ORDER_SELL, resource, room)[0];
+    const existingOrder = this.getExistingOrders(type, resource, room)[0];
     if (existingOrder) {
       const timeOnMarket = Game.time - existingOrder.created;
       const orderDiscountTimescale = 50000; // order will change by adjustMagnitude percent every this many ticks
@@ -510,12 +497,10 @@ export class TraderJoe implements ITradeNetwork {
     if (!this.ordersProcessedThisTick()) {
       return OK; // No action needed on these ticks; we'll pretend this works OK
     }
-    // Cap the amount based on the maximum you can make a buy/sell order with
-    if (type == ORDER_SELL) {
-      amount = Math.min(amount, TraderJoe.settings.market.orders.maxBuyOrderAmount);
-    } else {
-      amount = Math.min(amount, TraderJoe.settings.market.orders.maxSellOrderAmount);
-    }
+    const limits = TraderJoe.settings.market.orders;
+    amount = Math.floor(
+      Math.min(amount, type === ORDER_BUY ? limits.maxBuyOrderAmount : limits.maxSellOrderAmount),
+    );
     // Wait until you accumulate more of the resource to order with bigger transactions
     const minAmount =
       type == ORDER_BUY
@@ -532,7 +517,7 @@ export class TraderJoe implements ITradeNetwork {
     if (existingOrder) {
       // Figure out if price should be changed - if the competitive price is now significantly different
       const price = +this.computeCompetitivePrice(type, resource, terminal.room.name).toFixed(3); // market only allows for 3 decimal places of precision
-      if (price == Infinity || price == 0) {
+      if (!Number.isFinite(price) || price <= 0) {
         log.warning(
           `TradeNetwork: sanity checks not passed to handle existing ${type} order ${resource} ` +
             `in ${printRoomName(terminal.room.name)}!`,
@@ -545,7 +530,11 @@ export class TraderJoe implements ITradeNetwork {
 
       // Extend the order if you need to sell more of the resource
       if (amount > existingOrder.remainingAmount && normalFluctuation) {
-        const addAmount = amount - existingOrder.remainingAmount;
+        const addAmount = Math.min(
+          amount - existingOrder.remainingAmount,
+          Math.floor(Game.market.credits / (existingOrder.price * MARKET_FEE)),
+        );
+        if (addAmount <= 0) return ERR_NOT_ENOUGH_RESOURCES;
         const ret = Game.market.extendOrder(existingOrder.id, addAmount);
         this.notify(
           `${getRoomPrint(terminal.room)}: extending ${type} order for ${resource} by ${addAmount}.` +
@@ -556,6 +545,9 @@ export class TraderJoe implements ITradeNetwork {
 
       // Small chance of changing the price if it's not competitive; don't do too often or you are high risk
       if (!normalFluctuation && Math.random() < 1 / 2000) {
+        const fee =
+          Math.max(0, price - existingOrder.price) * existingOrder.remainingAmount * MARKET_FEE;
+        if (fee > Game.market.credits) return ERR_NOT_ENOUGH_RESOURCES;
         const ret = Game.market.changeOrderPrice(existingOrder.id, price);
         this.notify(
           `${getRoomPrint(terminal.room)}: changing ${type} order price for ${resource} from ` +
@@ -586,7 +578,7 @@ export class TraderJoe implements ITradeNetwork {
 
       // Compute the buy or sell price
       const price = +this.computeCompetitivePrice(type, resource, terminal.room.name).toFixed(3); // market only allows for 3 decimal places of precision
-      if (price == Infinity || price == 0) {
+      if (!Number.isFinite(price) || price <= 0) {
         log.warning(
           `TradeNetwork: sanity checks not passed to create ${type} order ${resource} in ` +
             `${printRoomName(terminal.room.name)}!`,
@@ -594,11 +586,9 @@ export class TraderJoe implements ITradeNetwork {
         return ERR_NOT_ENOUGH_MARKET_DATA;
       }
 
-      // adjust the amount to only immediately list what you can afford; it can be extended later
-      const brokersFee = price * amount * MARKET_FEE;
-      if (Game.market.credits < brokersFee) {
-        amount = ((amount * Game.market.credits) / brokersFee) * 0.9;
-      }
+      // Only the listing fee is due up front. Unfunded orders can remain inactive.
+      amount = Math.min(amount, Math.floor(Game.market.credits / (price * MARKET_FEE)));
+      if (amount <= 0) return ERR_NOT_ENOUGH_RESOURCES;
 
       // Create the order
       const params = {
@@ -721,29 +711,10 @@ export class TraderJoe implements ITradeNetwork {
     const minAmount = opts.flexibleAmount
       ? Math.min(TraderJoe.settings.market.orders.minBuyDirectAmount, amount)
       : amount;
-    const validOrders = Game.market
-      .getAllOrders({ resourceType: resource, type: ORDER_SELL })
-      .filter((order) => order.amount >= minAmount);
-
-    // Find the cheapest order, minimizing by (buying price + marginal cost of transaction)
-    const order = minBy(validOrders, (order) => {
-      const price = this.adjustedOrderPrice(order, terminal.room.name, 1);
-      return price === undefined ? undefined : price - order.amount / 1000000000;
-    }); // last bit prioritizes biggest orders
-
-    // If no valid order, notify a warning and return an error so it can be handled in .buy()
-    if (!order) {
-      if (!opts.dryRun) {
-        this.notify(
-          `No valid market order to buy from! Buy request: ${amount} ${resource} to ` +
-            `${printRoomName(terminal.room.name)}`,
-        );
-      }
-      return ERR_NO_ORDER_TO_BUY_FROM;
-    }
-
-    // Check that the buy price isn't too expensive
-    const adjustedPrice = order.price + this.marginalTransactionPrice(order, terminal.room.name);
+    if (amount <= 0) return ERR_NOT_ENOUGH_RESOURCES;
+    const deal = this.bestDirectDeal(terminal, resource, ORDER_SELL, amount, minAmount);
+    if (typeof deal === "number") return deal;
+    const { order, adjustedPrice } = deal;
     const priceForBaseIngredients = this.getPriceForBaseIngredients(resource);
     const maxPriceWillingToPay = priceForBaseIngredients * (1.5 + Game.market.credits / 2e6);
     this.debug(
@@ -766,29 +737,8 @@ export class TraderJoe implements ITradeNetwork {
       return ERR_BUY_DIRECT_PRICE_TOO_HIGH;
     }
 
-    // Do the deal
-    const buyAmount = Math.min(order.amount, amount);
-    const transactionCost = Game.market.calcTransactionCost(
-      buyAmount,
-      terminal.room.name,
-      order.roomName!,
-    );
-    if (getStoredEnergy(terminal) >= transactionCost) {
-      // If this is a dry run just check that you have enough credits
-      if (opts.dryRun) {
-        const haveEnoughCredits = Game.market.credits >= buyAmount * order.price;
-        return haveEnoughCredits ? OK : ERR_NOT_ENOUGH_RESOURCES;
-      }
-      // Otherwise make the deal
-      const response = marketDeal(order.id, buyAmount, terminal.room.name);
-      this.debug(
-        `buyDirect executed for ${getRoomPrint(terminal.room)}: ${buyAmount} ${resource} (${response})`,
-      );
-      // this.logTransaction(order, terminal.room.name, amount, response);
-      return response;
-    } else {
-      return ERR_INSUFFICIENT_ENERGY_IN_TERMINAL;
-    }
+    if (opts.dryRun) return OK;
+    return marketDeal(order.id, deal.amount, terminal.room.name);
   }
 
   /**
@@ -825,29 +775,10 @@ export class TraderJoe implements ITradeNetwork {
     const minAmount = opts.flexibleAmount
       ? Math.min(amount, TraderJoe.settings.market.orders.minSellDirectAmount)
       : amount;
-    const validOrders = Game.market
-      .getAllOrders({ resourceType: resource, type: ORDER_BUY })
-      .filter((order) => order.amount >= minAmount);
-
-    // Find the best order, maximizing by (buying price - marginal loss from transaction)
-    const order = maxBy(validOrders, (order) => {
-      const price = this.adjustedOrderPrice(order, terminal.room.name, -1);
-      return price === undefined ? undefined : price + order.amount / 1000000000;
-    }); // last bit prioritizes biggest orders
-
-    // If no order found, notify a warning and return an error so it can be handled in .sell()
-    if (!order) {
-      if (!opts.dryRun) {
-        this.notify(
-          `No valid market order to sell to! Sell request: ${amount} ${resource} from ` +
-            `${printRoomName(terminal.room.name)}`,
-        );
-      }
-      return ERR_NO_ORDER_TO_SELL_TO;
-    }
-
-    // Check that the sell price isn't too expensive
-    const adjustedPrice = order.price - this.marginalTransactionPrice(order, terminal.room.name);
+    if (amount <= 0) return ERR_NOT_ENOUGH_RESOURCES;
+    const deal = this.bestDirectDeal(terminal, resource, ORDER_BUY, amount, minAmount);
+    if (typeof deal === "number") return deal;
+    const { order, adjustedPrice } = deal;
     const priceForBaseIngredients = this.getPriceForBaseIngredients(resource);
     const minPriceWillingToSell = 0.5 * priceForBaseIngredients;
     this.debug(
@@ -870,36 +801,8 @@ export class TraderJoe implements ITradeNetwork {
       return ERR_SELL_DIRECT_PRICE_TOO_LOW;
     }
 
-    let sellAmount = Math.min(order.amount, amount);
-    const transactionCost = Game.market.calcTransactionCost(
-      sellAmount,
-      terminal.room.name,
-      order.roomName!,
-    );
-    if (resource == RESOURCE_ENERGY) {
-      // if we're selling energy, make sure we have amount + cost
-      if (amount + transactionCost > getStoredEnergy(terminal)) {
-        sellAmount -= transactionCost;
-        if (sellAmount <= 0) {
-          return ERR_INSUFFICIENT_ENERGY_IN_TERMINAL;
-        }
-      }
-    }
-    if (getStoredEnergy(terminal) >= transactionCost) {
-      // If this is a dry run we should be able to execute the deal by now, so just return OK
-      if (opts.dryRun) {
-        return OK;
-      }
-      // Otherwise do the deal
-      const response = marketDeal(order.id, sellAmount, terminal.room.name);
-      this.debug(
-        `sellDirect executed for ${getRoomPrint(terminal.room)}: ${sellAmount} ${resource} (${response})`,
-      );
-      // this.logTransaction(order, terminal.room.name, amount, response);
-      return response;
-    } else {
-      return ERR_INSUFFICIENT_ENERGY_IN_TERMINAL;
-    }
+    if (opts.dryRun) return OK;
+    return marketDeal(order.id, deal.amount, terminal.room.name);
   }
 
   /**
@@ -950,13 +853,16 @@ export class TraderJoe implements ITradeNetwork {
       return ERR_DONT_BUY_REACTION_INTERMEDIATES;
     }
 
-    // If you don't have a lot of credits or preferDirect==true, try to sell directly to an existing buy order
+    // Try a direct purchase when no buy order is already pending.
     if (
       opts.preferDirect &&
       this.getExistingOrders(ORDER_BUY, resource, terminal.room.name).length == 0
     ) {
       const result = this.buyDirect(terminal, resource, amount, opts);
-      if (result != ERR_NO_ORDER_TO_BUY_FROM && result != ERR_BUY_DIRECT_PRICE_TOO_HIGH) {
+      if (
+        opts.dryRun ||
+        (result != ERR_NO_ORDER_TO_BUY_FROM && result != ERR_BUY_DIRECT_PRICE_TOO_HIGH)
+      ) {
         return result;
       }
       this.notify(
@@ -992,7 +898,10 @@ export class TraderJoe implements ITradeNetwork {
     ) {
       if (this.getExistingOrders(ORDER_SELL, resource, terminal.room.name).length == 0) {
         const result = this.sellDirect(terminal, resource, amount, opts);
-        if (result != ERR_NO_ORDER_TO_SELL_TO && result != ERR_SELL_DIRECT_PRICE_TOO_LOW) {
+        if (
+          opts.dryRun ||
+          (result != ERR_NO_ORDER_TO_SELL_TO && result != ERR_SELL_DIRECT_PRICE_TOO_LOW)
+        ) {
           return result; // if there's nowhere to sensibly sell, allow creating an order
         }
         this.notify(

@@ -1,6 +1,11 @@
-import { getTerminalState } from "./terminalState";
+import { getTerminalState, hasTerminalConnection } from "./terminalState";
 import { MY_USERNAME } from "../~settings";
 import { sum } from "es-toolkit";
+
+// Older runtimes and @types/screeps do not define STRUCTURE_TERMINAL_NODE.
+export function isTerminalNode(object: object): boolean {
+  return "structureType" in object && object.structureType === "terminalNode";
+}
 
 export function isStructureWalkable(structure: Structure): boolean {
   if (structure.structureType === STRUCTURE_RAMPART) {
@@ -108,6 +113,28 @@ export function isStructureEmpty(structure: FillableStructure): boolean {
   return getStoredEnergy(structure) === 0;
 }
 
+/** Plan a connected transfer. Market purchases pay the fee up front but supply no outgoing cargo. */
+export function planTerminalTransfer(
+  terminal: StructureTerminal,
+  otherRoom: string,
+  amount: number,
+  outgoing?: ResourceConstant,
+): { amount: number; cost: number } | undefined {
+  if (outgoing) amount = Math.min(amount, terminal.store[outgoing]);
+  amount = Math.floor(amount);
+  if (!(amount > 0)) return;
+  const energy = getStoredEnergy(terminal);
+  let cost = Game.market.calcTransactionCost(amount, terminal.room.name, otherRoom);
+  if (outgoing === RESOURCE_ENERGY && amount + cost > energy) {
+    // The engine rounds proportional costs up. Scale the cargo and recheck the actual fee.
+    amount = Math.floor((energy * amount) / (amount + cost));
+    if (amount <= 0) return;
+    cost = Game.market.calcTransactionCost(amount, terminal.room.name, otherRoom);
+  }
+  if (cost + (outgoing === RESOURCE_ENERGY ? amount : 0) > energy) return;
+  return { amount, cost };
+}
+
 /** Record a successful intent without adding bookkeeping fields to engine terminals. */
 export function sendTerminalResources(
   terminal: StructureTerminal,
@@ -116,6 +143,7 @@ export function sendTerminalResources(
   destination: string,
   description?: string,
 ): ScreepsReturnCode {
+  if (!hasTerminalConnection(terminal.room.name, destination)) return ERR_NO_PATH;
   const response = terminal.send(resourceType, amount, destination, description);
   if (response === OK) {
     getTerminalState(terminal).notReady = true;

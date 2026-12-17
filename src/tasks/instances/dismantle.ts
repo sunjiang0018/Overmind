@@ -1,3 +1,4 @@
+import { isTerminalNode } from "../../game/Structures";
 import { profile } from "../../profiler/decorator";
 import { Task } from "../Task";
 
@@ -16,11 +17,11 @@ export class TaskDismantle extends Task<dismantleTargetType> {
   }
 
   isValidTarget() {
-    return !!this.target && this.target.hits > 0;
+    return !!this.target && !isTerminalNode(this.target) && this.target.hits > 0;
   }
 
   work() {
-    if (!this.target) return ERR_INVALID_TARGET;
+    if (!this.target || isTerminalNode(this.target)) return ERR_INVALID_TARGET;
     return this.creep.dismantle(this.target);
   }
 }

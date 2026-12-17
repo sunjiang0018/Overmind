@@ -2,6 +2,7 @@ import { MEM } from "../memory/MemoryKeys";
 import { getRoomBarriers } from "../game/RoomStructures";
 import { getRoomPositionPrint } from "../game/RoomPosition";
 import { getRoomPrint, isRoomMine } from "../game/Room";
+import { isTerminalNode } from "../game/Structures";
 import { Colony, ColonyMemory, getAllColonies } from "../Colony";
 import { Directive } from "../directives/Directive";
 import { RoomIntel } from "../intel/RoomIntel";
@@ -475,7 +476,7 @@ export class OvermindConsole {
     const allStructures = room.find(FIND_STRUCTURES);
     let i = 0;
     for (const s of allStructures) {
-      if (s.structureType == STRUCTURE_CONTROLLER) continue;
+      if (s.structureType == STRUCTURE_CONTROLLER || isTerminalNode(s)) continue;
       if (!colony.roomPlanner.structureShouldBeHere(s.structureType, s.pos)) {
         const result = s.destroy();
         if (result == OK) {

@@ -1,8 +1,9 @@
 import { getRoomPrint } from "../game/Room";
+import { hasTerminalConnection } from "../game/terminalState";
 import { Colony, getAllColonies } from "../Colony";
 import { maxMarketPrices, TraderJoe } from "../logistics/TradeNetwork";
 import { profile } from "../profiler/decorator";
-import { onPublicServer } from "../utilities/utils";
+import { mergeSum, onPublicServer } from "../utilities/utils";
 import {
   _baseResourcesLookup,
   _boostTierLookupAllTypes,
@@ -234,13 +235,17 @@ export class Abathur {
   // Reaction scheduling =============================================================================================
 
   /**
-   * Compute the next reaction that a colony should undertake based on local and global stockpiles of all target
+   * Compute the next reaction that a colony should undertake based on local and reachable stockpiles of all target
    * compounds.
    */
   static getNextReaction(colony: Colony): Reaction | undefined {
     const BATCH_SIZE = Abathur.settings.batchSize;
-    const globalAssets = Overmind.terminalNetwork.getAssets();
-    const numColonies = getAllColonies().filter((colony) => !!colony.terminal).length;
+    const terminals = getAllColonies().filter((peer) => !!peer.terminal);
+    const reachable = terminals.filter((peer) => hasTerminalConnection(colony.name, peer.name));
+    const networkAssets =
+      reachable.length === terminals.length
+        ? Overmind.terminalNetwork.getAssets()
+        : mergeSum(reachable.map((peer) => peer.assets));
 
     let possibleReactions = REACTION_PRIORITIES;
     if (colony.labs.length < 10) {
@@ -278,9 +283,10 @@ export class Abathur {
         }
 
         // Otherwise, we're allowed to make more of this, so figure out what we should and can make
-        const globalShortage = globalAssets[resource] / numColonies < (batchNum - 3) * BATCH_SIZE;
+        const networkShortage =
+          networkAssets[resource] < (batchNum - 3) * BATCH_SIZE * reachable.length;
         const localShortage = colony.assets[resource] < batchNum * BATCH_SIZE;
-        if (globalShortage || localShortage) {
+        if (networkShortage || localShortage) {
           // Do we have enough ingredients (or can we obtain enough) to make this step of the reaction?
           const [reagent1, reagent2] = REAGENTS[resource];
           const reagent1Available =
