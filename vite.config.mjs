@@ -1,6 +1,20 @@
 import { defineConfig } from "vite-plus";
 
-export default defineConfig({
+const entry = "src/main.ts";
+const output = { entryFileNames: "main.js", codeSplitting: false, topLevelVar: false };
+
+export default defineConfig(({ command }) => ({
+  publicDir: false,
+  resolve: { tsconfigPaths: true },
+  // Let Rolldown inline const enums across modules in the production bundle.
+  oxc: command === "build" ? false : undefined,
+  build: {
+    target: "node26",
+    // Screeps loads a single CommonJS module. VM tests also use the original class names.
+    lib: { entry, formats: ["cjs"] },
+    minify: false,
+    rolldownOptions: { output },
+  },
   fmt: {
     ignorePatterns: [
       "src/deprecated/**",
@@ -33,12 +47,9 @@ export default defineConfig({
     ],
   },
   pack: {
-    entry: "src/main.ts",
+    entry,
     format: "cjs",
     deps: { alwaysBundle: [/.*/] },
-    outputOptions: {
-      entryFileNames: "main.js",
-      codeSplitting: false,
-    },
+    outputOptions: output,
   },
-});
+}));

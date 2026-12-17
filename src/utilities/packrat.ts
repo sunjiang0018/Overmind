@@ -477,12 +477,10 @@ export class PackratTests {
         posEqual = false;
         break;
       }
-      if (
-        !(
-          allCoord[i].x == coordListAsPosListUnpacked[i].x &&
-          allCoord[i].y == coordListAsPosListUnpacked[i].y
-        )
-      ) {
+      if (!(
+        allCoord[i].x == coordListAsPosListUnpacked[i].x &&
+        allCoord[i].y == coordListAsPosListUnpacked[i].y
+      )) {
         console.log(
           `Unpacked pos not equal! orig: ${JSON.stringify(allCoord[i])}; ` +
             `unpacked: ${JSON.stringify(coordListAsPosListUnpacked[i])}`,

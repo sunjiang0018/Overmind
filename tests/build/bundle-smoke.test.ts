@@ -39,7 +39,7 @@ for (const scenario of [
   { name: "operation at bucket threshold", options: { bucket: 100 }, ticks: 2 },
   { name: "full bucket pixel generation", options: { bucket: 10000 }, ticks: 1 },
 ]) {
-  test(`Vite+ Pack bundle supports ${scenario.name}`, () => {
+  test(`Vite+ build supports ${scenario.name}`, () => {
     const runtime = loadBundle(bundle, scenario.options);
     const { context } = runtime;
     assert.deepEqual(Object.keys(context.module.exports), ["loop"]);

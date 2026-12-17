@@ -96,3 +96,4 @@ applicationhost.config
 *.suo
 *.njsproj
 *.sln
+.vitest/

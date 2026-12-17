@@ -41,22 +41,27 @@ If you just want to run Overmind without modification, you can copy the compiled
 
 ### Compiling from source
 
-Use Node.js 26 (`nvm use`) and pnpm 12.16.1 (`pnpm install --frozen-lockfile`). Vite+ 1.5.0 is installed locally. To deploy, create a `screeps.json` file from the [example file](https://github.com/bencbartlett/Overmind/blob/master/screeps.example.json), then use one of the following commands:
+Use Node.js 26 and pnpm 12.16.1. The workspace pins Vite+ in `pnpm-workspace.yaml`.
 
-- Compile and deploy to public server: `npm run push-main`
-- Compile and deploy to private server: `npm run push-pserver`
-- Compile without deploying: `npm run build`
-- Run formatting, lint, type checking, and deprecated API checks: `pnpm run check`
-- Scan source, tests, and JavaScript tooling for deprecated APIs: `pnpm run check:apis`
-- Run all TypeScript tests, including a type-checked build and bundle runtime tests: `pnpm test`
-- Compare utility performance with the pre-migration revision: `node scripts/benchmark-utilities.mjs fb8d66a`
-- Generate API documentation in `dist/docs`: `npm run docs`
+```sh
+nvm use
+pnpm install --frozen-lockfile
+pnpm run build
+```
 
-Vite+ Pack builds a self-contained CommonJS `dist/main.js` exporting `loop`, with Vite+ type checking before bundling. Builds use the default tree shaking and clean the output directory; run `npm run docs` after building if you need to regenerate `dist/docs`. Configuration lives in `vite.config.mjs`. Local builds need no credentials and ignore inherited upload settings; only the explicit deployment commands upload code. The old assimilation checksum system is disabled in this checkout.
+`pnpm run build` (or `pnpm exec vp run build`) runs Vite+ type checking followed by `vp build`. The library build in `vite.config.mjs` bundles `src/main.ts` and its dependencies into a single CommonJS file, `dist/main.js`, exporting `loop`. It cleans `dist` before writing the bundle. Local builds ignore upload settings and need no credentials.
 
-Deployment uses the project-owned `scripts/upload.cjs` with Node.js fetch; no Screeps bundler plugin is installed. The `push-*` scripts directly chain `vp run build && node scripts/upload.cjs --destination <name>`, uploading only after a successful build. To upload an already-built bundle directly, run `node scripts/upload.cjs --destination main` (optionally `--output dist/main.js`). The destination names and credentials still come from `screeps.json`. The uploader supports tokens, private-server email/password authentication, custom server paths, branch creation, and JavaScript/Wasm modules. Failed uploads exit nonzero; requests time out after 30 seconds and are not automatically retried.
+- Use `pnpm exec vp build` to bundle without type checking. The previous `pnpm exec vp pack` command also works.
+- Run `pnpm run check` for formatting, lint, type checking and deprecated API checks. Use `pnpm run typecheck` or `pnpm run check:apis` to run those checks separately.
+- Run `pnpm test` for the full Vitest suite, `pnpm run test:unit` for source tests, or `pnpm run test:bundle` for build, runtime and upload tests. The bundle suite runs the type-checked build before testing.
+- Run `pnpm run docs` after building to generate API documentation in `dist/docs`.
+- Run `node scripts/benchmark-utilities.mjs fb8d66a` to compare utility performance with the pre-migration revision.
 
-Both type checking and bundling use Vite+: `pnpm run typecheck` invokes Vite+'s bundled Go-based TypeScript checker, and `pnpm run build` runs that check followed by `vp pack`. The standalone TypeScript CLI dependency has been removed. Tests and TypeDoc retain the official TypeScript compiler API compatibility package. `typecheck` disables lint rules with `-A all` so it checks types only; `pnpm run check` runs the existing format/lint rules followed by Vite+ type checking, including TypeScript tests. Formatting uses Oxfmt defaults throughout, including TypeScript; the `fmt` block in `vite.config.mjs` only defines ignored files. All tests and test helpers are TypeScript, with strict checking configured in `tests/tsconfig.json`. Tests use Vite+'s bundled Vitest (`vite-plus/test`): `pnpm test` runs the full suite, `pnpm run test:unit` runs source tests, `pnpm run test:bundle` runs build/upload tests. These commands run once; the bundle project builds once before its tests. Test fixtures obtain Lodash 3 from `@screeps/common`; the application has no Lodash dependency. The runtime dependencies are `es-toolkit` for shared utilities and `columnify` for logistics console tables.
+### Deploying to Screeps
+
+Create `screeps.json` from the [example file](screeps.example.json). Run `pnpm run push-main` for the public server or `pnpm run push-pserver` for a private server. Both commands run `vp run build` and only upload after a successful build. To upload an existing bundle directly, run `node scripts/upload.cjs --destination main` (optionally `--output dist/main.js`).
+
+The uploader uses Node.js fetch and supports tokens, private-server email/password authentication, custom server paths, branch creation and JavaScript/Wasm modules. Failed uploads exit nonzero. Requests time out after 30 seconds without automatic retries. The old assimilation checksum system is disabled in this checkout.
 
 ### Terminal transfers and market deals
 
@@ -70,7 +75,8 @@ For [market trades](https://docs.screeps.com/market.html), the terminal executin
 
 - Use `creep.store` and `store.getCapacity()` on engine creeps and Zerg wrappers; the wrappers no longer expose `carry` or `carryCapacity`. Structure resources and capacities also use the Store API; pass a resource type for restricted stores such as labs and nukers. `check:apis` checks the installed declarations' `@deprecated` tags and resolved call overloads, including legacy code under `src/deprecated`.
 - Persistent Memory key enums live in `src/memory/MemoryKeys.ts` and must be explicitly imported. Keep their values stable so existing saved Memory remains readable.
-- To change the output directory, use `pnpm exec vp pack --out-dir <directory>`. Builds clean the selected output directory.
+- To change the output directory, use `pnpm exec vp build --outDir <directory>`. Vite cleans output directories inside the project by default. Add `--emptyOutDir` only if you also want to clear a dedicated output directory outside the project.
+- Tests use `vite-plus/test` and strict checking in `tests/tsconfig.json`. Tests and TypeDoc use the TypeScript compiler API compatibility package. Test fixtures obtain Lodash 3 from `@screeps/common`. The application uses `es-toolkit` for shared utilities and `columnify` for logistics console tables.
 - Vendored/deprecated code and generated assets are excluded from formatting in `vite.config.mjs`.
 - Remote debugging evaluates global JavaScript expressions. For multiple statements, use an IIFE with an explicit return, for example `remoteDebugger.debug('(() => { const tick = Game.time; return {tick}; })()')`. It remains capable of arbitrary code execution; only enable a session when you intend to use it.
 

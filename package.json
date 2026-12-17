@@ -5,7 +5,7 @@
   "license": "MIT",
   "author": "Ben Bartlett",
   "scripts": {
-    "build": "vp run typecheck && vp pack",
+    "build": "vp run typecheck && vp build",
     "typecheck": "vp lint --type-aware --type-check -A all",
     "docs": "typedoc",
     "test:unit": "vp test --project unit",
@@ -30,7 +30,7 @@
     "@types/screeps": "^3.4.0",
     "typedoc": "^0.28.20",
     "typescript": "npm:@typescript/typescript6@6.0.2",
-    "vite-plus": "1.5.0"
+    "vite-plus": "catalog:"
   },
   "engines": {
     "node": "^26.0.0"
