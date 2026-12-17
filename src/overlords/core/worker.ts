@@ -21,7 +21,9 @@ import { Cartographer, ROOMTYPE_CONTROLLER } from "../../utilities/Cartographer"
 import { Zerg } from "../../zerg/Zerg";
 import { Overlord } from "../Overlord";
 import { isColonyDefenseActive } from "../../strategy/colonyDefense";
+import { canWorkKeeperSite } from "../../strategy/keeperMining";
 import { runColonyRetreat } from "../../utilities/colonyRetreat";
+import { isSharedKeeperRoom } from "../../~settings";
 import { max, min, minBy, sortBy } from "es-toolkit/compat";
 import { groupBy, remove, sum, sumBy } from "es-toolkit";
 
@@ -116,6 +118,13 @@ export class WorkerOverlord extends Overlord {
     this.constructionSites = this.colony.constructionSites.filter(function (site) {
       if (site.structureType === STRUCTURE_STORAGE && colony.defersStorageForRoads) return false;
       if (site.structureType === STRUCTURE_ROAD && colony.defersRoadsForStorage) return false;
+      // Energy miners build their own containers. Reserve builders for the mineral container.
+      if (
+        site.structureType === STRUCTURE_CONTAINER &&
+        isSharedKeeperRoom(site.pos.roomName) &&
+        site.pos.findInRange(FIND_SOURCES, 1).length
+      )
+        return false;
       // If site will be more than max amount of a structure at current level, ignore (happens after downgrade)
       const structureAmount = room[site.structureType + "s"]
         ? room[site.structureType + "s"].length
@@ -362,8 +371,17 @@ export class WorkerOverlord extends Overlord {
       );
       return true;
     }
+    // The extractor cannot start before its output container is built.
+    const safeSites = this.constructionSites.filter((site) => canWorkKeeperSite(site.pos));
+    const containers = safeSites.filter(
+      (site) => site.structureType === STRUCTURE_CONTAINER && isSharedKeeperRoom(site.pos.roomName),
+    );
+    if (containers.length) {
+      worker.task = Tasks.build(roomPositionFindClosestByMultiRoomRange(worker.pos, containers)!);
+      return true;
+    }
     const priorities = new Set(this.colony.priorityRoads.map(developmentPositionKey));
-    const prioritySites = this.constructionSites.filter(
+    const prioritySites = safeSites.filter(
       (s) =>
         s.structureType == STRUCTURE_ROAD &&
         (priorities.has(developmentPositionKey(s.pos)) ||
@@ -375,7 +393,7 @@ export class WorkerOverlord extends Overlord {
       );
       return true;
     }
-    const groupedSites = groupBy(this.constructionSites, (site) => site.structureType);
+    const groupedSites = groupBy(safeSites, (site) => site.structureType);
     for (const structureType of BuildPriorities) {
       if (groupedSites[structureType]) {
         const target = roomPositionFindClosestByMultiRoomRange(

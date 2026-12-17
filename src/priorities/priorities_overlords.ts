@@ -93,6 +93,10 @@ export let OverlordPriority = {
   },
 
   remoteSKRoom: {
+    // Keep the shared mines ahead of other remotes, including during energy recovery.
+    recoveryMine: 501.4,
+    priorityMine: 505,
+    firstMineral: 506,
     sourceReaper: 1000,
     mineral: 1001,
     mine: 1002,

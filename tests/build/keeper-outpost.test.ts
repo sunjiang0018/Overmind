@@ -1,0 +1,264 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+import vm from "node:vm";
+import { test } from "vite-plus/test";
+import { loadBundle } from "../helpers/screeps-runtime";
+
+function scenario(body: string) {
+  const { context } = loadBundle(path.resolve("dist/main.js"));
+  context.check = assert;
+  vm.runInContext(
+    `(() => {
+    const mining = "E37N46", defense = "E38N46", sk = "E36N46", paused = "E37N49";
+    const pos = (room, x=25, y=25) => new RoomPosition(x, y, room);
+    const objects = {};
+    Game.getObjectById = id => objects[id];
+    const queue = [];
+    function home(name, level) {
+      const spawn = objects[name] = {id:name, pos:pos(name), structureType:STRUCTURE_SPAWN};
+      const room = Game.rooms[name] = {name, controller:{my:true,level}, energyCapacityAvailable:level===7?5600:2300,
+        find: type => type === FIND_STRUCTURES ? [spawn] : []};
+      return Overmind.colonies[name] = {
+        name, level, room, controller:room.controller, pos:spawn.pos, roomNames:[name], flags:[],
+        hatchery: {pos:spawn.pos, getWaitTimeForPriority:()=>0, enqueue: request => queue.push({name,request})},
+        miningSites:{}, destinations:[], state:{}, availableLinks:[], storage: spawn, terminal:{}
+      };
+    }
+    const mine = home(mining,6), guard = home(defense,7);
+    Pathing.distance = () => 55;
+    Pathing.findPathToRoom = () => ({path:Array(90), incomplete:false});
+    Pathing.findShortestPath = start => ({path:[pos(start.roomName,start.x+1,start.y)]});
+    Object.assign(RoomPosition.prototype, {
+      getRangeTo(o) { const p=o.pos??o; return p.roomName!==this.roomName ? Infinity :
+        Math.max(Math.abs(this.x-p.x),Math.abs(this.y-p.y)); },
+      inRangeTo(o,n) { return this.getRangeTo(o)<=n; },
+      isEqualTo(o) { return this.inRangeTo(o,0); },
+      isNearTo(o) { return this.inRangeTo(o,1); },
+      findInRange(items,n) {return (Array.isArray(items)?items:[]).filter(o=>this.inRangeTo(o,n));},
+      findClosestByRange(items) {return items[0];},
+      lookFor(type) {return Object.values(objects).filter(o=>this.isEqualTo(o)&&o.look===type);},
+      createFlag(name,color,secondaryColor) {
+        Game.flags[name]={name,color,secondaryColor,pos:this,room:Game.rooms[this.roomName],
+          get memory(){return Memory.flags[name]??={};}, setPosition(p){this.nextPos=p;return OK;}};
+        return name;
+      }
+    });
+    PHASE="run";
+    ${body}
+  })()`,
+    context,
+  );
+}
+
+test("the staged SK flag sends the patrol from E38N46 while only E37N46 registers the outpost", () => {
+  scenario(`
+    guard.level = 6;
+    Overmind.overseer.placeKeeperOutpost();
+    check.equal(Object.keys(Game.flags).length,0);
+    guard.level = 7;
+    Overmind.overseer.placeKeeperOutpost();
+    const flag = Object.values(Game.flags)[0];
+    check.equal(flag.pos.roomName,defense);
+    check.equal(flag.memory.setPos.roomName,sk);
+    check.equal(flag.memory.C,defense);
+    check.deepEqual(miningOutpostsByColony([flag]),{[mining]:[sk]});
+    const adjacent={pos:pos("E37N47"),memory:{C:mining}};
+    check.deepEqual(miningOutpostsByColony([adjacent,flag]),{[mining]:[sk,"E37N47"]});
+    Memory.rooms[sk]={spawnGroup:{colonies:[mining],distances:{[mining]:12},expiration:Game.time+800}};
+    mine.level=mine.controller.level=8;
+    Overmind.registerDirectives(true);
+    const directive = Overmind.directives[flag.name];
+    const patrol = directive.overlords.sourceReaper;
+    check.equal(flag.nextPos.roomName,sk);
+    check.equal(patrol.pos.roomName,sk);
+    check.equal(patrol.colony,guard);
+    check.deepEqual(patrol.spawnGroup.colonyNames,[defense]);
+    patrol.init();
+    patrol.spawnGroup.init();
+    check.deepEqual(queue.map(q=>[q.name,q.request.setup.role]),[[defense,Roles.melee]]);
+    Overmind.overseer.placeKeeperOutpost();
+    check.equal(Object.keys(Game.flags).length,1);
+    pos(sk).createFlag("defend",COLOR_BLUE,COLOR_RED);
+    Game.flags.defend.memory.C=mining;
+    Overmind.registerDirectives();
+    check.equal(Overmind.directives.defend.colony,guard);
+  `);
+});
+
+test("the E38N46 patrol clears a live keeper before camping the next lair", () => {
+  scenario(`
+    const keeper = {owner:{username:"Source Keeper"},pos:pos(sk,36,37)};
+    const hostiles = [keeper];
+    const room = Game.rooms[sk]={name:sk,find:type=>type===FIND_HOSTILE_CREEPS?hostiles:
+      type===FIND_STRUCTURES?[objects.next,objects.active]:[]};
+    objects.next={id:"next",room,structureType:STRUCTURE_KEEPER_LAIR,pos:pos(sk,32,5),ticksToSpawn:20};
+    objects.active={id:"active",room,structureType:STRUCTURE_KEEPER_LAIR,pos:pos(sk,38,43)};
+    pos(sk).createFlag("sk",COLOR_PURPLE,COLOR_YELLOW);
+    Overmind.registerDirectives(true);
+    const patrol = Overmind.directives.sk.overlords.sourceReaper;
+    const targets = [];
+    const reaper = {room,pos:pos(sk,25,25),hits:5000,hitsMax:5000,healSelfIfPossible(){},
+      goTo(target,opts){targets.push(target);check.equal(opts.pathOpts.avoidSK,false);}};
+    patrol.handleReaper(reaper);
+    check.equal(targets.pop(),keeper);
+    Game.time++;
+    hostiles.pop();
+    objects.active.ticksToSpawn=299;
+    patrol.refresh();
+    patrol.handleReaper(reaper);
+    check.equal(targets.pop(),objects.next);
+  `);
+});
+
+test("cleared sites create three energy mines and a mineral extractor with local hauling and retreat on lost cover", () => {
+  scenario(`
+    const patrol={memory:{C:defense,O:"sk>sourceReaper"}, getActiveBodyparts:()=>20};
+    const hostiles=[{owner:{username:"Source Keeper"},pos:pos(sk,33,8),body:[{type:ATTACK,hits:100}]}];
+    const escorts=[];
+    const room=Game.rooms[sk]={name:sk,memory:{},find:type=>type===FIND_MY_CREEPS?escorts:
+      type===FIND_HOSTILE_CREEPS?hostiles:type===FIND_STRUCTURES?[objects.lair,objects.extractor]:
+      type===FIND_SOURCES?mine.sources:[]};
+    mine.roomNames.push(sk);
+    mine.sources=[[33,7],[3,13],[36,38]].map(([x,y],i)=>objects[i]={id:String(i),pos:pos(sk,x,y),room,look:LOOK_SOURCES});
+    objects.lair={id:"lair",pos:pos(sk,32,5),room,structureType:STRUCTURE_KEEPER_LAIR,look:LOOK_STRUCTURES};
+    objects.extractor={id:"extractor",pos:pos(sk,14,45),room,structureType:STRUCTURE_EXTRACTOR,look:LOOK_STRUCTURES};
+    objects.mineral={id:"U",pos:objects.extractor.pos,mineralAmount:70000,look:LOOK_MINERALS};
+    mine.extractors=[objects.extractor];
+    Overmind.overseer.placeHarvestingDirectives(mine);
+    check.equal(Object.keys(Game.flags).length,0);
+    escorts.push(patrol);
+    Game.time++;
+    Overmind.overseer.placeHarvestingDirectives(mine);
+    check.equal(Object.keys(Game.flags).length,3);
+    for(const f of Object.values(Game.flags)) f.memory.C=defense;
+    Overmind.registerDirectives(true);
+    hostiles.pop();
+    objects.lair.ticksToSpawn=299;
+    Game.time++;
+    Overmind.overseer.placeHarvestingDirectives(mine);
+    Overmind.registerDirectives(true);
+    const sites=Object.values(mine.miningSites);
+    check.equal(sites.length,3);
+    for (const site of sites) {
+      const m = site.overlords.mine;
+      check.equal(m.colony,mine);
+      check.equal(m.mode,"SK");
+      check(!m.memory.dismantleNeeded);
+      m.init();
+    }
+    const extract=Object.values(Overmind.directives).find(d=>d.directiveName==="extract").overlords.extract;
+    check.equal(extract.colony,mine);
+    check.equal(extract.mineral,objects.mineral);
+    extract.container={store:{getCapacity:()=>2000,getUsedCapacity:()=>0}};
+    extract.init();
+    check.equal(queue.length,4);
+    check(queue.every(q=>q.request.priority>OverlordPriority.ownedRoom.work &&
+        q.request.priority<OverlordPriority.ownedRoom.transport));
+    check(queue.every(q=>q.name===mining && q.request.setup.role===Roles.drone));
+    const site=sites.find(s=>s.pos.x===33).overlords.mine;
+    const returned=Game.creeps.returned={pos:pos(mining),ticksToLive:300,getActiveBodyparts:()=>6,
+      memory:{C:mining,O:mining+">worker",role:Roles.worker,colonyRetreatRoom:mining,keeperRedeploy:true}};
+    recallPausedMiners();
+    check.equal(returned.memory.role,Roles.drone);
+    check(sites.some(s=>returned.memory.O===s.overlords.mine.ref));
+    check.equal(returned.memory.colonyRetreatRoom,undefined);
+    check.equal(returned.memory.keeperRedeploy,undefined);
+    mine.prioritizesEnergyIncome=true;
+    mine.isRoomActive=()=>true;
+    site.init();
+    const priority=queue.pop().request.priority;
+    check(priority>OverlordPriority.ownedRoom.recoveryTransport);
+    check(priority<OverlordPriority.ownedRoom.recoveryOutpostMine);
+    mine.prioritizesEnergyIncome=false;
+    Overmind.overseer.handleNewOutposts(mine);
+    const builder=Object.assign(Object.create(WorkerOverlord.prototype),{
+      colony:mine,priorityDefenseSites:()=>[],
+      constructionSites:[{id:"road",structureType:STRUCTURE_ROAD,pos:pos(mining)},
+        {id:"container",structureType:STRUCTURE_CONTAINER,pos:pos(sk,15,45)}],
+    });
+    const worker={pos:pos(mining)};
+    check(builder.buildActions(worker));
+    check.equal(worker.task.targetPos.roomName,sk);
+    const outputs=[];
+    mine.logisticsNetwork={requestOutput:target=>outputs.push(target)};
+    site.container={store:{getUsedCapacity:()=>1400,energy:1400,getCapacity:()=>2000},pos:site.harvestPos};
+    site.init();
+    check.equal(outputs[0],site.container);
+    objects.lair.ticksToSpawn=5;
+    Game.time++;
+    check(!canWorkKeeperSite(site.pos));
+    check(canWorkKeeperSite(extract.pos));
+    escorts.pop();
+    Game.time++;
+    queue.length=0;
+    site.init();
+    extract.init();
+    check.equal(queue.length,0);
+    check.equal(outputs.length,1);
+    const retreats=[];
+    const drone={safelyInRoom:()=>false,goToRoom:r=>retreats.push(r)};
+    site.miners=[drone];
+    extract.drones=[drone];
+    site.run();
+    extract.run();
+    check.deepEqual(retreats,[mining,mining]);
+    const logistics = Object.assign(Object.create(TransportOverlord.prototype), {colony:mine});
+    const truck = {pos:pos(sk),memory:{task:{_target:{_pos:site.pos}}},
+      set task(t){ this.memory.task=t; }};
+    logistics.checkRemoteTrip(truck);
+    check.equal(truck.memory.task.targetPos.roomName,mining);
+    check.equal(truck.memory.task.name,"goToRoom");
+  `);
+});
+
+test("E37N48 and E37N49 recall miners independently and leave E37N47 active", () => {
+  scenario(`
+    const other="E37N47", recalled="E37N48";
+    for(const name of [paused,recalled,other]) {
+      pos(name).createFlag("outpost:"+name,COLOR_PURPLE,COLOR_PURPLE);
+      pos(name).createFlag("mine:"+name,COLOR_YELLOW,COLOR_YELLOW);
+      for(const kind of ["outpost","mine"]) Game.flags[kind+":"+name].memory.C=mining;
+      Game.creeps[name]={memory:{C:mining,O:"mine:"+name+">mine",role:Roles.drone}};
+    }
+    const task = (room, parent=null) => ({_target:{_pos:pos(room)},_parent:parent});
+    Game.creeps.truck={memory:{C:mining,role:Roles.transport,task:task(mining,task(paused))}};
+    Game.creeps.outbound={memory:{C:mining,role:Roles.transport,task:task(recalled,task(mining))}};
+    Game.creeps.returning={memory:{C:mining,role:Roles.transport,task:task(mining)}};
+    const finalPickup={...task(recalled,{...task(mining),name:"transfer"}),name:"withdraw",
+      data:{resourceType:RESOURCE_ENERGY,recoverPausedEnergy:true}};
+    Game.creeps.recovery={memory:{C:mining,role:Roles.transport,task:finalPickup}};
+    recallPausedMiners();
+    const flags = new GameCache().outpostFlags;
+    check.deepEqual(miningOutpostsByColony(flags),{[mining]:[other]});
+    check.equal(flags.length,3);
+    Overmind.registerDirectives();
+    check.equal(Object.keys(Overmind.directives).length,2);
+    check(Overmind.directives["mine:"+other]);
+    check(!Overmind.directives["mine:"+paused]);
+    check(!Overmind.directives["mine:"+recalled]);
+    check.equal(Game.creeps[paused].memory.colonyRetreatRoom,mining);
+    check.equal(Game.creeps[recalled].memory.colonyRetreatRoom,mining);
+    check.equal(Game.creeps[recalled].memory.keeperRedeploy,true);
+    check.equal(Game.creeps[other].memory.role,Roles.drone);
+    check.equal(Game.creeps.truck.memory.task,null);
+    check.equal(Game.creeps.outbound.memory.task,null);
+    check(Game.creeps.returning.memory.task);
+    check.equal(Game.creeps.recovery.memory.task,finalPickup);
+    Memory.rooms[paused]={remoteMiningPaused:false};
+    check.deepEqual(miningOutpostsByColony(flags),{[mining]:[paused,other]});
+    Overmind.registerDirectives();
+    check.equal(Object.keys(Overmind.directives).length,4);
+    check(!Overmind.directives["mine:"+recalled]);
+    Memory.rooms[recalled]={remoteMiningPaused:false};
+    Overmind.registerDirectives();
+    check.equal(Object.keys(Overmind.directives).length,6);
+    Game.shard.name="shard2";
+    delete Memory.rooms[paused].remoteMiningPaused;
+    delete Memory.rooms[recalled].remoteMiningPaused;
+    check(!isRemoteMiningPaused(paused));
+    check(!isRemoteMiningPaused(recalled));
+    check(canWorkKeeperSite(pos(sk)));
+    Overmind.overseer.placeKeeperOutpost();
+    check.equal(Object.keys(Game.flags).length,6);
+  `);
+});

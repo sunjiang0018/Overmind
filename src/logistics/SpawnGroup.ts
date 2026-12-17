@@ -8,6 +8,7 @@ import { Mem } from "../memory/Memory";
 import { Pathing } from "../movement/Pathing";
 import { profile } from "../profiler/decorator";
 import { getCacheExpiration, onPublicServer } from "../utilities/utils";
+import { isSharedKeeperRoom, KEEPER_OUTPOST } from "../~settings";
 import { compact, sum } from "es-toolkit";
 import { defaults, max, minBy } from "es-toolkit/compat";
 
@@ -84,8 +85,12 @@ export class SpawnGroup {
     };
     this.requests = [];
     this.settings = defaults(settings, defaultSettings) as SpawnGroupSettings;
-    if (Game.time >= this.memory.expiration) {
-      this.recalculateColonies();
+    const assigned = isSharedKeeperRoom(this.roomName) ? KEEPER_OUTPOST.defense : undefined;
+    if (
+      Game.time >= this.memory.expiration ||
+      (assigned && (this.memory.colonies.length !== 1 || this.memory.colonies[0] !== assigned))
+    ) {
+      this.recalculateColonies(assigned);
     }
     // Compute stats
     this.colonyNames = (this.memory.colonies || []).filter(
@@ -122,11 +127,12 @@ export class SpawnGroup {
     this._colonies = undefined;
   }
 
-  private recalculateColonies() {
+  private recalculateColonies(assigned?: string) {
     // don't use settings when recalculating colonies as spawnGroups share memory
     // Get all colonies in range that are of required level, then filter out ones that are too far from best
     let coloniesInRange = getAllColonies().filter(
       (colony) =>
+        (!assigned || colony.name === assigned) &&
         Game.map.getRoomLinearDistance(colony.room.name, this.roomName) <= MAX_LINEAR_DISTANCE,
     );
     const maxColonyLevel = max(coloniesInRange.map((colony) => colony.level)) ?? -Infinity;

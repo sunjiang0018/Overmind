@@ -6,6 +6,7 @@ import {
   type MineArrival,
 } from "./minePickup";
 import { getStoreContents } from "../game/Structures";
+import { getRoomTombstones } from "../game/Room";
 import { getRoomObjectRef, getTargetedBy } from "../game/RoomObject";
 import {
   getRoomPositionPrint,
@@ -29,6 +30,8 @@ import { DirectiveDrop } from "../directives/logistics/drop";
 import { Mem } from "../memory/Memory";
 import { Pathing } from "../movement/Pathing";
 import { profile } from "../profiler/decorator";
+import { canWorkKeeperSite } from "../strategy/keeperMining";
+import { isRemoteMiningPaused } from "../~settings";
 import { Zerg } from "../zerg/Zerg";
 import { clamp, compact, mapValues, remove, sum, sumBy } from "es-toolkit";
 import { defaults, max, sortBy } from "es-toolkit/compat";
@@ -565,13 +568,14 @@ export class LogisticsNetwork {
     return waiting;
   }
 
-  private mineChoice(transporter: Zerg, mine: MineRequest) {
+  private mineChoice(transporter: Zerg, mine: MineRequest, directOnly = false) {
     const storage = this.colony.storage;
     const warehouseSpace = storage?.store.getFreeCapacity(RESOURCE_ENERGY) ?? 0;
     if (!storage || !warehouseSpace) return;
     const space = transporter.store.getFreeCapacity();
     const cargo = transporter.store.energy;
     const canUnload =
+      !directOnly &&
       cargo > 0 &&
       !transporter.hasMineralsInCarry &&
       transporter.pos.roomName == storage.pos.roomName &&
@@ -617,8 +621,9 @@ export class LogisticsNetwork {
         capacity: Math.min(other.store.getFreeCapacity(), task.data.amount ?? Infinity),
       });
     }
+    // A collecting truck can take a partial load, but only from stock already on hand.
     const plan = chooseMineTrip(
-      mine.stock,
+      directOnly ? { ...mine.stock, harvestRate: 0 } : mine.stock,
       bookings,
       this.mineTravelTime(transporter, mine),
       space,
@@ -633,6 +638,60 @@ export class LogisticsNetwork {
       targetRef: plan.unloadFirst ? storage.id : mine.container.id,
       fullAt: plan.fullAt,
     };
+  }
+
+  /** Continue a recovery trip without unloading first or competing for another truck's load. */
+  nextEnergyPickup(truck: Zerg, localRuins: Ruin[] = []) {
+    const space = truck.store.getFreeCapacity();
+    if (!space || !truck.store.energy) return;
+    const home = this.colony.storage?.pos ?? this.colony.pos;
+    const travel = (a: RoomPosition, b: RoomPosition) =>
+      Math.ceil(
+        roomPositionGetMultiRoomRangeTo(a, b) * LogisticsNetwork.settings.rangeToPathHeuristic,
+      );
+    let best:
+      | { target: AnyStoreStructure | Resource; mine?: MineRequest; score: number; local: boolean }
+      | undefined;
+    const consider = (target: AnyStoreStructure | Resource, request?: LogisticsRequest) => {
+      const local = target.pos.roomName === truck.pos.roomName;
+      if (!local && best?.local) return;
+      const energy = isResource(target) ? target.amount : target.store.energy || 0;
+      const stock = energy + (request?.mine?.drop?.amount ?? 0);
+      if (!stock || isRemoteMiningPaused(target.pos.roomName) || !canWorkKeeperSite(target.pos))
+        return;
+      const eta = travel(truck.pos, target.pos);
+      if (eta + travel(target.pos, home) + 2 >= (truck.ticksToLive ?? CREEP_LIFE_TIME)) return;
+      if ((isTombstone(target) || isRuin(target)) && target.ticksToDecay <= eta) return;
+      if (isResource(target) && energy <= eta * Math.ceil(energy / ENERGY_DECAY)) return;
+
+      let available: number;
+      if (request?.mine) {
+        available = this.mineChoice(truck, request.mine, true)?.dQ ?? 0;
+      } else if (request) {
+        available = -this.predictedRequestAmount(truck, request);
+      } else {
+        available = stock;
+        for (const other of LogisticsNetwork.targetingTransporters(target, truck))
+          available -= other.store.getFreeCapacity();
+      }
+      const load = Math.min(space, stock, available);
+      if (load <= 0) return;
+      const score = (load * (request?.multiplier ?? 1)) / Math.max(1, eta);
+      if (!best || (local && !best.local) || score > best.score)
+        best = { target, mine: request?.mine, score, local };
+    };
+    for (const request of this.requests) {
+      const { target, amount, resourceType } = request;
+      if (amount >= 0 && !request.mine) continue;
+      if (resourceType !== RESOURCE_ENERGY && resourceType !== "all") continue;
+      if (isDirective(target) || isAnyZerg(target)) continue;
+      consider(target, request);
+    }
+    // Small tombstones below the dispatch threshold are worth collecting once already in the room.
+    for (const target of [...getRoomTombstones(truck.room), ...localRuins]) {
+      if (this.targetToRequest[target.id] === undefined) consider(target);
+    }
+    return best;
   }
 
   // Functions for computing resource change rate ====================================================================

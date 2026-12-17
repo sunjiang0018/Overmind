@@ -27,6 +27,7 @@ import { profile } from "../profiler/decorator";
 import { Cartographer, ROOMTYPE_SOURCEKEEPER } from "../utilities/Cartographer";
 import { unpackPosList } from "../utilities/packrat";
 import { color, isAlly, rgbToHex } from "../utilities/utils";
+import { isSharedKeeperRoom } from "../~settings";
 import { defaults, isEmpty, max } from "es-toolkit/compat";
 import { cloneDeep, compact } from "es-toolkit";
 
@@ -277,15 +278,17 @@ export class MatrixLib {
         .find((dir) => dir.directiveName == "outpostSK"); // had to do this ungly thing due to circular dependency problems :(
       // const skDirective = _.first(DirectiveSKOutpost.findInRoom(roomName));
 
-      if (!(skDirective && skDirective.age > 2500)) {
-        const keeperLairInfo = RoomIntel.getKeeperLairInfo(room.name);
+      // A patrolled site is accessible between spawns. Keep avoiding live threats even after startup.
+      const patrolled = skDirective && isSharedKeeperRoom(room.name);
+      if (patrolled || !(skDirective && skDirective.age > 2500)) {
+        const keeperLairInfo = patrolled ? [] : RoomIntel.getKeeperLairInfo(room.name);
         const chillPositions = compact(
           (keeperLairInfo || []).map((info) => info.chillPos),
         ) as RoomPosition[];
         const blockPositions: RoomPosition[] = [
           ...getRoomSourceKeepers(room).map((keeper) => keeper.pos),
           ...getRoomKeeperLairs(room)
-            .filter((lair) => (lair.ticksToSpawn || Infinity) < 100)
+            .filter((lair) => (lair.ticksToSpawn ?? Infinity) < (patrolled ? 11 : 100))
             .map((lair) => lair.pos),
           ...chillPositions,
         ];

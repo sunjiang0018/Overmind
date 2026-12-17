@@ -19,6 +19,11 @@ import { Overseer } from "./Overseer";
 import { profile } from "./profiler/decorator";
 import { Stats } from "./stats/stats";
 import { ExpansionPlanner } from "./strategy/ExpansionPlanner";
+import {
+  miningOutpostsByColony,
+  prepareMiningFlag,
+  recallPausedMiners,
+} from "./strategy/remoteMining";
 import { alignedNewline } from "./utilities/stringConstants";
 import { PowerZerg } from "./zerg/PowerZerg";
 import { Zerg } from "./zerg/Zerg";
@@ -105,6 +110,7 @@ export default class Overmind implements IOvermind {
 
   build(): void {
     log.debug("Rebuilding Overmind object!");
+    recallPausedMiners();
     this.cache.build();
     this.registerColonies();
     this.registerDirectives();
@@ -178,9 +184,7 @@ export default class Overmind implements IOvermind {
   private registerColonies(): void {
     const colonyOutposts: { [colonyName: string]: string[] } = {};
     this.colonyMap = {};
-    const outpostFlagsByColony = Object.groupBy(this.cache.outpostFlags, (flag) =>
-      String(flag.memory[MEM.COLONY]),
-    );
+    const outpostsByColony = miningOutpostsByColony(this.cache.outpostFlags);
 
     for (const name in Game.rooms) {
       const room = Game.rooms[name];
@@ -199,9 +203,7 @@ export default class Overmind implements IOvermind {
             this.suppressedColonies.push(name);
             continue;
           }
-          colonyOutposts[name] = (outpostFlagsByColony[name] || []).map(
-            (flag) => (flag.memory.setPos || flag.pos).roomName,
-          );
+          colonyOutposts[name] = outpostsByColony[name] ?? [];
         }
         this.colonyMap[name] = name;
       }
@@ -247,7 +249,9 @@ export default class Overmind implements IOvermind {
       if (this.directives[name]) {
         continue;
       }
-      const colonyName = Game.flags[name].memory[MEM.COLONY];
+      const flag = Game.flags[name];
+      if (!prepareMiningFlag(flag)) continue;
+      const colonyName = flag.memory[MEM.COLONY];
       if (colonyName) {
         if (USE_SCREEPS_PROFILER && !profilerRooms[colonyName]) {
           continue;
@@ -257,7 +261,7 @@ export default class Overmind implements IOvermind {
           continue;
         }
       }
-      const directive = DirectiveWrapper(Game.flags[name]);
+      const directive = DirectiveWrapper(flag);
       const isRegistered = !!this.directives[name];
       if (directive && isRegistered && spawnMoarOverlords) {
         directive.spawnMoarOverlords();

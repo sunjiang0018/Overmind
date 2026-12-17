@@ -22,9 +22,11 @@ import {
 import { Pathing } from "../../movement/Pathing";
 import { OverlordPriority } from "../../priorities/priorities_overlords";
 import { profile } from "../../profiler/decorator";
+import { canWorkKeeperSite } from "../../strategy/keeperMining";
 import { TaskCollectMine } from "../../tasks/instances/collectMine";
 import { Tasks } from "../../tasks/Tasks";
 import { Zerg } from "../../zerg/Zerg";
+import { isRemoteMiningPaused, isSharedKeeperRoom } from "../../~settings";
 import { DEFAULT_PRESPAWN, Overlord, OverlordMemory } from "../Overlord";
 import { sortBy } from "es-toolkit/compat";
 import { compact, last, sum, sumBy } from "es-toolkit";
@@ -384,6 +386,23 @@ export class TransportOverlord extends Overlord {
   /* Handles small transporters, which don't do well with the logisticsNetwork's stable matching system */
   private handleSmolTransporter(smolTransporter: Zerg) {
     const network = this.colony.logisticsNetwork;
+    if (smolTransporter.memory.collectMoreEnergy) {
+      const truck = smolTransporter;
+      const hasRuinOrder = this.ruinOrders.some((order) => order.pos.roomName === truck.room.name);
+      const next = network.nextEnergyPickup(truck, hasRuinOrder ? getRoomRuins(truck.room) : []);
+      if (next) {
+        // Re-evaluate after every pickup, including a partially stocked mine.
+        if (next.mine) truck.task = new TaskCollectMine(next.mine.container);
+        else if (isResource(next.target)) truck.task = Tasks.pickup(next.target);
+        else truck.task = Tasks.withdraw(next.target, RESOURCE_ENERGY);
+        return;
+      }
+      delete truck.memory.collectMoreEnergy;
+      if (truck.store.energy && this.colony.storage?.store.getFreeCapacity()) {
+        this.handleTransporter(truck, undefined);
+        return;
+      }
+    }
     const bestRequest = network.transporterPreferences(smolTransporter)[0];
     const orderName = smolTransporter.memory.ruinHaul;
     if (orderName) {
@@ -423,7 +442,27 @@ export class TransportOverlord extends Overlord {
     }
   }
 
+  private checkRemoteTrip(transporter: Zerg): void {
+    // A pickup can outlive the patrol that made it safe. Keep any cargo already aboard.
+    const target = transporter.memory.task?._target._pos;
+    if (
+      target &&
+      isSharedKeeperRoom(target.roomName) &&
+      !canWorkKeeperSite(derefRoomPosition(target))
+    ) {
+      transporter.task = null;
+    }
+    if (
+      !transporter.memory.task &&
+      (isRemoteMiningPaused(transporter.pos.roomName) || !canWorkKeeperSite(transporter.pos))
+    ) {
+      delete transporter.memory.collectMoreEnergy;
+      transporter.task = Tasks.goToRoom(this.colony.name);
+    }
+  }
+
   run() {
+    for (const transporter of this.transporters) this.checkRemoteTrip(transporter);
     this.autoRun(this.transporters, (transporter) => this.handleSmolTransporter(transporter));
   }
 }

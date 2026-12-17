@@ -117,9 +117,11 @@ declare global {
 
   interface CreepMemory {
     ruinHaul?: string; // Shared haul directive for the current pickup and return trip.
+    collectMoreEnergy?: boolean; // Finish filling a transport that recovered tombstone energy.
     queenRecharging?: boolean;
     colonyRetreatRoom?: string;
     colonyRetreatThreatKey?: string;
+    keeperRedeploy?: boolean;
     [MEM.OVERLORD]: string | null;
     [MEM.COLONY]: string | null;
     role: string;

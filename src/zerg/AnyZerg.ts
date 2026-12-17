@@ -18,7 +18,8 @@ import {
 import { getRoomObjectRef } from "../game/RoomObject";
 import { Colony, getAllColonies } from "../Colony";
 import { log } from "../console/log";
-import { isAnyZerg, isPowerCreep } from "../declarations/typeGuards";
+import { Roles } from "../creepSetups/setups";
+import { isAnyZerg, isPowerCreep, isTombstone } from "../declarations/typeGuards";
 import { Movement, MoveOptions } from "../movement/Movement";
 import { Pathing } from "../movement/Pathing";
 import { Overlord } from "../overlords/Overlord";
@@ -296,6 +297,15 @@ export abstract class AnyZerg {
     amount?: number,
   ) {
     const result = this.creep.withdraw(target, resourceType, amount);
+    // Store contents change next tick. Only a successful pickup starts a collection run.
+    if (
+      result === OK &&
+      resourceType === RESOURCE_ENERGY &&
+      this.memory.role === Roles.transport &&
+      isTombstone(target) &&
+      !this.memory.task?._parent
+    )
+      this.memory.collectMoreEnergy = true;
     if (!this.actionLog.withdraw) this.actionLog.withdraw = result == OK;
     return result;
   }

@@ -23,6 +23,7 @@ import { bodyCost } from "./creepSetups/CreepSetup";
 import { Roles } from "./creepSetups/setups";
 import { DirectiveColonize } from "./directives/colony/colonize";
 import { DirectiveOutpost } from "./directives/colony/outpost";
+import { DirectiveSKOutpost } from "./directives/colony/outpostSK";
 import { DirectivePoisonRoom } from "./directives/colony/poisonRoom";
 import { DirectiveGuard } from "./directives/defense/guard";
 import { DirectiveInvasionDefense } from "./directives/defense/invasionDefense";
@@ -43,6 +44,7 @@ import { Overlord } from "./overlords/Overlord";
 import { profile } from "./profiler/decorator";
 import { CombatPlanner } from "./strategy/CombatPlanner";
 import { colonySafeModeReason } from "./strategy/colonyDefense";
+import { canWorkKeeperSite } from "./strategy/keeperMining";
 import { isRoomExpansionBlocked } from "./strategy/roomExpansionPolicy";
 import {
   Cartographer,
@@ -58,7 +60,14 @@ import {
   hasJustSpawned,
   onPublicServer,
 } from "./utilities/utils";
-import { MUON, MY_USERNAME, USE_TRY_CATCH } from "./~settings";
+import {
+  isRemoteMiningPaused,
+  isSharedKeeperRoom,
+  KEEPER_OUTPOST,
+  MUON,
+  MY_USERNAME,
+  USE_TRY_CATCH,
+} from "./~settings";
 import { compact, groupBy, remove, sumBy } from "es-toolkit";
 
 // export const DIRECTIVE_CHECK_FREQUENCY = 2;
@@ -305,14 +314,29 @@ export class Overseer implements IOverseer {
 
   // Run phase methods ===============================================================================================
 
+  private placeKeeperOutpost(): void {
+    const { room, mining, defense } = KEEPER_OUTPOST;
+    if (
+      !isSharedKeeperRoom(room) ||
+      !Overmind.colonies[mining] ||
+      !(Overmind.colonies[defense]?.level >= 7) ||
+      DirectiveSKOutpost.isPresent(room)
+    )
+      return;
+    DirectiveSKOutpost.createIfNotPresent(Pathing.findPathablePosition(room), "room", {
+      memory: { [MEM.COLONY]: defense },
+    });
+  }
+
   private placeHarvestingDirectives(colony: Colony) {
     for (const source of colony.sources) {
-      DirectiveHarvest.createIfNotPresent(source.pos, "pos");
+      if (canWorkKeeperSite(source.pos)) DirectiveHarvest.createIfNotPresent(source.pos, "pos");
     }
     if (colony.controller.level >= 6 && colony.terminal) {
-      colony.extractors.forEach((extractor) =>
-        DirectiveExtract.createIfNotPresent(extractor.pos, "pos"),
-      );
+      for (const extractor of colony.extractors) {
+        if (canWorkKeeperSite(extractor.pos))
+          DirectiveExtract.createIfNotPresent(extractor.pos, "pos");
+      }
     }
   }
 
@@ -478,6 +502,19 @@ export class Overseer implements IOverseer {
   }
 
   private handleNewOutposts(colony: Colony) {
+    // Give the shared mines time to open before automatically adding more outposts.
+    if (
+      colony.name === KEEPER_OUTPOST.mining &&
+      isSharedKeeperRoom(KEEPER_OUTPOST.room) &&
+      colony.roomNames.includes(KEEPER_OUTPOST.room)
+    ) {
+      const room = Game.rooms[KEEPER_OUTPOST.room];
+      if (!room) return;
+      const staffed = Object.values(colony.miningSites).filter(
+        (site) => site.pos.roomName === room.name && site.overlords.mine.miners.length > 0,
+      );
+      if (staffed.length < getRoomSources(room).length) return;
+    }
     // TODO: rewrite to include suspension?
     const numSources = sumBy(colony.roomNames, (roomName) =>
       Memory.rooms[roomName] && Memory.rooms[roomName][RMEM.SOURCES]
@@ -490,7 +527,9 @@ export class Overseer implements IOverseer {
       neededRemotes = Math.floor(neededRemotes * 1.5);
     }
     if (numRemotes < neededRemotes) {
-      const possibleOutposts = this.computePossibleOutposts(colony);
+      const possibleOutposts = this.computePossibleOutposts(colony).filter(
+        (room) => !isRemoteMiningPaused(room),
+      );
 
       const origin = colony.pos;
       const bestOutpost = minBy(possibleOutposts, function (outpostName) {
@@ -556,6 +595,7 @@ export class Overseer implements IOverseer {
     const allColonies = getAllColonies();
 
     if (LATEST_BUILD_TICK == Game.time) {
+      this.placeKeeperOutpost();
       allColonies.forEach((colony) => this.placeHarvestingDirectives(colony));
     }
 

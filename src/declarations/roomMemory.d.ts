@@ -19,6 +19,7 @@ declare global {
   // human-readable format.
 
   interface RoomMemory {
+    remoteMiningPaused?: boolean;
     expansionDisabled?: boolean;
     expansionDisabledUntil?: number;
     spawnGroup?: any;

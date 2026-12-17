@@ -27,10 +27,11 @@ import { DirectiveHarvest } from "../../directives/resource/harvest";
 import { Pathing } from "../../movement/Pathing";
 import { OverlordPriority } from "../../priorities/priorities_overlords";
 import { profile } from "../../profiler/decorator";
+import { canWorkKeeperSite, retreatFromKeeperSite } from "../../strategy/keeperMining";
 import { Cartographer, ROOMTYPE_SOURCEKEEPER } from "../../utilities/Cartographer";
 import { getCacheExpiration } from "../../utilities/utils";
 import { Zerg } from "../../zerg/Zerg";
-import { getPlannedMiningLinks } from "../../~settings";
+import { getPlannedMiningLinks, isSharedKeeperRoom } from "../../~settings";
 import { Overlord, OverlordMemory } from "../Overlord";
 import { compact, sum, sumBy, uniq } from "es-toolkit";
 
@@ -98,7 +99,10 @@ export class MiningOverlord extends Overlord {
     this.populateStructures();
 
     // Check if dismantling is needed
-    if (this.memory.dismantleNeeded || Game.time > (this.memory[DISMANTLE_CHECK] || 0)) {
+    if (Cartographer.roomType(this.pos.roomName) === ROOMTYPE_SOURCEKEEPER) {
+      // Keeper lairs next to a source are permanent, never dismantling targets.
+      delete this.memory.dismantleNeeded;
+    } else if (this.memory.dismantleNeeded || Game.time > (this.memory[DISMANTLE_CHECK] || 0)) {
       if (this.room) {
         this.dismantlePositions = this.getDismantlePositions();
         if (this.dismantlePositions.length > 0) {
@@ -508,6 +512,7 @@ export class MiningOverlord extends Overlord {
   }
 
   init() {
+    if (!canWorkKeeperSite(this.pos)) return;
     // Do not replace miners while harvesting is blocked by another user's reservation.
     const controller = this.room?.controller;
     if (!controller?.reservation || isControllerReservedByMe(controller)) {
@@ -515,11 +520,13 @@ export class MiningOverlord extends Overlord {
         this.colony.prioritizesEnergyIncome &&
         this.pos.roomName !== this.colony.name &&
         this.colony.isRoomActive(this.pos.roomName);
-      this.wishlist(this.minersNeeded, this.setup, {
-        priority: prioritizeOutpost
-          ? OverlordPriority.ownedRoom.recoveryOutpostMine
-          : this.priority,
-      });
+      let priority = this.priority;
+      if (isSharedKeeperRoom(this.pos.roomName)) {
+        priority = prioritizeOutpost
+          ? OverlordPriority.remoteSKRoom.recoveryMine
+          : OverlordPriority.remoteSKRoom.priorityMine;
+      } else if (prioritizeOutpost) priority = OverlordPriority.ownedRoom.recoveryOutpostMine;
+      this.wishlist(this.minersNeeded, this.setup, { priority });
     }
     this.registerEnergyRequests();
   }
@@ -704,7 +711,7 @@ export class MiningOverlord extends Overlord {
    */
   private skMiningActions(miner: Zerg) {
     // Approach mining site
-    if (this.goToMiningSite(miner, false)) return;
+    if (this.goToMiningSite(miner, isSharedKeeperRoom(this.pos.roomName))) return;
 
     // Sleep until your source regens
     if (this.isSleeping(miner)) return;
@@ -969,6 +976,7 @@ export class MiningOverlord extends Overlord {
   }
 
   run() {
+    if (retreatFromKeeperSite(this.pos, this.miners, this.colony.name)) return;
     for (const miner of this.miners) {
       this.handleMiner(miner);
     }

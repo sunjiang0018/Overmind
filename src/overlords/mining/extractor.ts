@@ -14,7 +14,9 @@ import { DirectiveExtract } from "../../directives/resource/extract";
 import { Pathing } from "../../movement/Pathing";
 import { OverlordPriority } from "../../priorities/priorities_overlords";
 import { profile } from "../../profiler/decorator";
+import { canWorkKeeperSite, retreatFromKeeperSite } from "../../strategy/keeperMining";
 import { Zerg } from "../../zerg/Zerg";
+import { isSharedKeeperRoom } from "../../~settings";
 import { Overlord } from "../Overlord";
 
 const BUILD_OUTPUT_FREQUENCY = 15;
@@ -124,6 +126,7 @@ export class ExtractorOverlord extends Overlord {
   }
 
   init() {
+    if (!canWorkKeeperSite(this.pos)) return;
     this.registerOutputRequests();
 
     const amount =
@@ -133,7 +136,13 @@ export class ExtractorOverlord extends Overlord {
             ExtractorOverlord.settings.maxDrones,
           )
         : 0;
-    this.wishlist(amount, Setups.drones.extractor);
+    if (amount && !this.drones.length && isSharedKeeperRoom(this.pos.roomName)) {
+      this.wishlist(1, Setups.drones.extractor, {
+        priority: OverlordPriority.remoteSKRoom.firstMineral,
+      });
+    } else {
+      this.wishlist(amount, Setups.drones.extractor);
+    }
   }
 
   private handleDrone(drone: Zerg) {
@@ -174,6 +183,7 @@ export class ExtractorOverlord extends Overlord {
   }
 
   run() {
+    if (retreatFromKeeperSite(this.pos, this.drones, this.colony.name)) return;
     this.drones.forEach((drone) => this.handleDrone(drone));
     if (this.room && Game.time % BUILD_OUTPUT_FREQUENCY == 2) {
       this.buildOutputIfNeeded();

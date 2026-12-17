@@ -85,6 +85,28 @@ export const CONTROLLER_FOCUS_ROOMS: Record<string, readonly string[]> = {
   shard3: ["E38N46", "E37N46"],
 };
 
+/** The SK flag commands the patrol. Its outpost, workers and freight belong to the mining colony. */
+export const KEEPER_OUTPOST = {
+  shard: "shard3",
+  room: "E36N46",
+  mining: "E37N46",
+  defense: "E38N46",
+} as const;
+
+export function isSharedKeeperRoom(roomName: string): boolean {
+  return roomName === KEEPER_OUTPOST.room && Game.shard.name === KEEPER_OUTPOST.shard;
+}
+
+/** Set the selected room's remoteMiningPaused to false to resume on the next rebuild. */
+export function isRemoteMiningPaused(roomName: string): boolean {
+  return (
+    (roomName === "E37N48" || roomName === "E37N49") &&
+    Game.shard.name === "shard3" &&
+    !Game.rooms[roomName]?.controller?.my &&
+    Memory.rooms[roomName]?.remoteMiningPaused !== false
+  );
+}
+
 /** Use the RCL8 road network for automatic construction and honor player-placed road sites. */
 export function usesFinalRoadPlan(roomName: string): boolean {
   return roomName === "E37N46" && Game.shard.name === "shard3";

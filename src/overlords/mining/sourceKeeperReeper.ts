@@ -17,6 +17,7 @@ import { OverlordPriority } from "../../priorities/priorities_overlords";
 import { profile } from "../../profiler/decorator";
 import { CombatTargeting } from "../../targeting/CombatTargeting";
 import { CombatZerg } from "../../zerg/CombatZerg";
+import { isSharedKeeperRoom } from "../../~settings";
 import { CombatOverlord, CombatOverlordMemory } from "../CombatOverlord";
 
 interface SourceReaperOverlordMemory extends CombatOverlordMemory {
@@ -41,7 +42,11 @@ export class SourceReaperOverlord extends CombatOverlord {
     priority = OverlordPriority.remoteSKRoom.sourceReaper,
   ) {
     super(directive, "sourceReaper", priority, SourceReaperOverlord.requiredRCL);
-    this.priority += this.outpostIndex * OverlordPriority.remoteSKRoom.roomIncrement;
+    if (isSharedKeeperRoom(this.pos.roomName)) {
+      this.priority = OverlordPriority.outpostDefense.guard;
+    } else {
+      this.priority += this.outpostIndex * OverlordPriority.remoteSKRoom.roomIncrement;
+    }
     this.reapers = this.combatZerg(Roles.melee);
     this.defenders = this.combatZerg(Roles.ranged);
     this.memory = Mem.wrap(this.directive.memory, "sourceReaper");
@@ -56,7 +61,7 @@ export class SourceReaperOverlord extends CombatOverlord {
       if (this.room) {
         // If any lairs have an active keeper, target that
         const activeLair = getRoomKeeperLairs(this.room).find(
-          (lair) => lair.pos.findInRange(getRoomSourceKeepers(lair.room), 5).length > 0,
+          (lair) => lair.pos.findInRange(getRoomSourceKeepers(lair.room), 7).length > 0,
         );
         if (activeLair) {
           this.targetLair = activeLair;
