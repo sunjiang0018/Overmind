@@ -357,6 +357,12 @@ test("E36N45 keeps its flags but recalls crews and stops SK work without affecti
     DefaultOverlord.prototype.run.call({colony:guard,idleZerg:[{memory:{O:"sk2>sourceReaper"},pos:pos(second),
       goTo(s){recalled=s===guard.spawns[0]}}]});
     check(recalled);
+    const orphan={memory:{O:"expired>outpostDefense"},pos:pos(second),goTo(){this.goingHome=true}};
+    const idle={memory:{O:"other>outpostDefense"},pos:pos(sk),goTo(){throw Error("unrelated escort")}};
+    const retreat=()=>DefaultOverlord.prototype.run.call({colony:guard,idleZerg:[orphan,idle]});
+    retreat();check(orphan.goingHome);
+    orphan.pos=pos(sk);orphan.goingHome=false;
+    retreat();check(orphan.goingHome);
     m.remoteMiningPaused=false;
     check(keeperSiteUnlocked(Game.flags.mine2.pos));
     for(const name of ["sk2","mine2","escort"])check(prepareMiningFlag(Game.flags[name]));

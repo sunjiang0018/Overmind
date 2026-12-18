@@ -3,6 +3,7 @@ import { OverlordPriority } from "../../priorities/priorities_overlords";
 import { profile } from "../../profiler/decorator";
 import { MEM } from "../../memory/MemoryKeys";
 import { isPausedKeeperGuard } from "../../strategy/remoteMining";
+import { isRemoteMiningPaused, isSharedKeeperRoom } from "../../~settings";
 import { getOverlord } from "../../zerg/AnyZerg";
 import { Zerg } from "../../zerg/Zerg";
 import { Overlord } from "../Overlord";
@@ -32,8 +33,19 @@ export class DefaultOverlord extends Overlord {
   run() {
     // Paused flags stay on the map for resumption, but their escort orders are inactive.
     for (const zerg of this.idleZerg) {
-      const flag = Game.flags[zerg.memory[MEM.OVERLORD]?.split(">")[0] ?? ""];
-      if (!flag || !isPausedKeeperGuard(flag) || zerg.spawning) continue;
+      if (zerg.spawning) continue;
+      const ref = zerg.memory[MEM.OVERLORD];
+      const flag = Game.flags[ref?.split(">")[0] ?? ""];
+      // Temporary outpost defense flags can expire before the escort starts its return.
+      if (flag) {
+        if (!isPausedKeeperGuard(flag)) continue;
+      } else {
+        if (!ref?.endsWith(">outpostDefense")) continue;
+        if (isSharedKeeperRoom(zerg.pos.roomName) && isRemoteMiningPaused(zerg.pos.roomName)) {
+          zerg.memory.colonyRetreatRoom = this.colony.name;
+        }
+        if (zerg.memory.colonyRetreatRoom !== this.colony.name) continue;
+      }
       if (zerg.hits < zerg.hitsMax && zerg.getActiveBodyparts(HEAL)) zerg.heal(zerg);
       const spawn = this.colony.spawns[0];
       if (!spawn) continue;
