@@ -27,9 +27,21 @@ export function miningOutpostsByColony(flags: Flag[]): Record<string, string[]> 
   return outposts;
 }
 
+export function isPausedKeeperGuard(flag: Flag): boolean {
+  const room = (flag.memory.setPos ?? flag.pos).roomName;
+  return (
+    isSharedKeeperRoom(room) &&
+    isRemoteMiningPaused(room) &&
+    (DirectiveSKOutpost.filter(flag) ||
+      DirectiveGuard.filter(flag) ||
+      DirectiveOutpostDefense.filter(flag))
+  );
+}
+
 /** Resolve both staged and landed flags before the directive constructor reads cached ownership. */
 export function prepareMiningFlag(flag: Flag): boolean {
   const room = (flag.memory.setPos ?? flag.pos).roomName;
+  if (isPausedKeeperGuard(flag)) return false;
   if (
     isRemoteMiningPaused(room) &&
     (DirectiveOutpost.filter(flag) ||
@@ -69,7 +81,7 @@ export function recallPausedMiners(): void {
       const flag = Game.flags[memory[MEM.OVERLORD]?.split(">")[0] ?? ""];
       if (
         flag &&
-        DirectiveHarvest.filter(flag) &&
+        (DirectiveHarvest.filter(flag) || DirectiveExtract.filter(flag)) &&
         isRemoteMiningPaused((flag.memory.setPos ?? flag.pos).roomName)
       ) {
         // Work at home until the patrol opens a site.

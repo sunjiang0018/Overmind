@@ -326,7 +326,7 @@ export class Overseer implements IOverseer {
     )
       return;
     for (const room of Object.keys(KEEPER_ROOMS)) {
-      if (DirectiveSKOutpost.isPresent(room)) continue;
+      if (isRemoteMiningPaused(room) || DirectiveSKOutpost.isPresent(room)) continue;
       DirectiveSKOutpost.createIfNotPresent(Pathing.findPathablePosition(room), "room", {
         memory: { [MEM.COLONY]: defense },
       });

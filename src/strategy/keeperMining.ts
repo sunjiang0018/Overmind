@@ -7,10 +7,16 @@ import {
 } from "../game/Room";
 import { MEM } from "../memory/MemoryKeys";
 import type { Zerg } from "../zerg/Zerg";
-import { isSharedKeeperRoom, KEEPER_OUTPOST, KEEPER_ROOMS } from "../~settings";
+import {
+  isRemoteMiningPaused,
+  isSharedKeeperRoom,
+  KEEPER_OUTPOST,
+  KEEPER_ROOMS,
+} from "../~settings";
 
 /** Restrict mining flags only. Roads, containers and passing haulers use the normal safety check. */
 export function keeperSiteUnlocked(pos: ProtoPos): boolean {
+  if (isRemoteMiningPaused(pos.roomName)) return false;
   const plan = isSharedKeeperRoom(pos.roomName) && KEEPER_ROOMS[pos.roomName];
   if (!plan) return true;
   const index = plan.sourceOrder.findIndex(({ x, y }) => pos.x === x && pos.y === y);
@@ -22,7 +28,7 @@ export function advanceKeeperMining(colony: Colony): void {
   if (Game.shard.name !== KEEPER_OUTPOST.shard || colony.name !== KEEPER_OUTPOST.mining) return;
   for (const roomName of colony.roomNames) {
     const plan = KEEPER_ROOMS[roomName];
-    if (!plan || !Game.rooms[roomName]) continue;
+    if (!plan || isRemoteMiningPaused(roomName) || !Game.rooms[roomName]) continue;
     const memory = (Memory.rooms[roomName] ??= {});
     const count = (memory.keeperSourcesUnlocked ??= 1);
     const next = plan.sourceOrder[count];
@@ -51,6 +57,7 @@ export function advanceKeeperMining(colony: Colony): void {
 /** Open each site independently as the patrol clears it, including after a loss of vision. */
 export function canWorkKeeperSite(pos: RoomPosition): boolean {
   if (!isSharedKeeperRoom(pos.roomName)) return true;
+  if (isRemoteMiningPaused(pos.roomName)) return false;
   const room = Game.rooms[pos.roomName];
   return (
     !!room &&

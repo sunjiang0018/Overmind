@@ -1,6 +1,8 @@
 import { Colony } from "../../Colony";
 import { OverlordPriority } from "../../priorities/priorities_overlords";
 import { profile } from "../../profiler/decorator";
+import { MEM } from "../../memory/MemoryKeys";
+import { isPausedKeeperGuard } from "../../strategy/remoteMining";
 import { getOverlord } from "../../zerg/AnyZerg";
 import { Zerg } from "../../zerg/Zerg";
 import { Overlord } from "../Overlord";
@@ -27,5 +29,16 @@ export class DefaultOverlord extends Overlord {
     }
   }
 
-  run() {}
+  run() {
+    // Paused flags stay on the map for resumption, but their escort orders are inactive.
+    for (const zerg of this.idleZerg) {
+      const flag = Game.flags[zerg.memory[MEM.OVERLORD]?.split(">")[0] ?? ""];
+      if (!flag || !isPausedKeeperGuard(flag) || zerg.spawning) continue;
+      if (zerg.hits < zerg.hitsMax && zerg.getActiveBodyparts(HEAL)) zerg.heal(zerg);
+      const spawn = this.colony.spawns[0];
+      if (!spawn) continue;
+      if (zerg.pos.isNearTo(spawn)) spawn.recycleCreep(zerg.creep);
+      else zerg.goTo(spawn, { range: 1, pathOpts: { avoidSK: true } });
+    }
+  }
 }

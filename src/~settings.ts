@@ -131,7 +131,7 @@ export function isSharedKeeperRoom(roomName: string): boolean {
 /** Set the selected room's remoteMiningPaused to false to resume on the next rebuild. */
 export function isRemoteMiningPaused(roomName: string): boolean {
   return (
-    (roomName === "E37N48" || roomName === "E37N49") &&
+    (roomName === "E37N48" || roomName === "E37N49" || roomName === "E36N45") &&
     Game.shard.name === "shard3" &&
     !Game.rooms[roomName]?.controller?.my &&
     Memory.rooms[roomName]?.remoteMiningPaused !== false

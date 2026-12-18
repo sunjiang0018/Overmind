@@ -52,6 +52,7 @@ function scenario(body: string) {
 
 test("the two staged SK flags get independent E38N46 patrols and E37N46 freight", () => {
   scenario(`
+    Memory.rooms[second]={remoteMiningPaused:false};
     guard.level = 6;
     Overmind.overseer.placeKeeperOutpost();
     check.equal(Object.keys(Game.flags).length,0);
@@ -99,7 +100,7 @@ test("E36N45 opens the near source first, then each farther mine after storage a
     mine.storage.store = {energy:30000};
     const patrol={memory:{C:defense,O:"sk>sourceReaper"},getActiveBodyparts:()=>20};
     const hostiles=[];
-    const room=Game.rooms[second]={name:second, memory:Memory.rooms[second]={},
+    const room=Game.rooms[second]={name:second, memory:Memory.rooms[second]={remoteMiningPaused:false},
       find:type=>type===FIND_MY_CREEPS?[patrol]:type===FIND_HOSTILE_CREEPS?hostiles:
         type===FIND_SOURCES?mine.sources:[]};
     pos(sk).createFlag("sk",COLOR_PURPLE,COLOR_YELLOW);
@@ -327,5 +328,38 @@ test("E37N48 and E37N49 recall miners independently and leave E37N47 active", ()
     check(canWorkKeeperSite(pos(sk)));
     Overmind.overseer.placeKeeperOutpost();
     check.equal(Object.keys(Game.flags).length,6);
+  `);
+});
+
+test("E36N45 keeps its flags but recalls crews and stops SK work without affecting E36N46", () => {
+  scenario(`
+    Overmind.overseer.placeKeeperOutpost();
+    check.deepEqual(Object.values(Game.flags).map(f=>f.memory.setPos.roomName),[sk]);
+    pos(second).createFlag("sk2",COLOR_PURPLE,COLOR_YELLOW);
+    pos(second,40,7).createFlag("mine2",COLOR_YELLOW,COLOR_YELLOW);
+    pos(defense).createFlag("escort",COLOR_BLUE,COLOR_RED);
+    Game.flags.escort.memory.setPos=pos(second);
+    const miner=Game.creeps.worker={memory:{C:mining,O:"mine2>mine",role:Roles.drone}};
+    const truck=Game.creeps.truck={memory:{C:mining,role:Roles.transport,task:{_target:{_pos:pos(second)}}}};
+    const m=Memory.rooms[second]={keeperSourcesUnlocked:3};
+    check(isRemoteMiningPaused(second));
+    check(!isRemoteMiningPaused(sk));
+    check(!keeperSiteUnlocked(Game.flags.mine2.pos));
+    check(!canWorkKeeperSite(Game.flags.mine2.pos));
+    recallPausedMiners();
+    check.equal(miner.memory.role,Roles.worker);
+    check.equal(miner.memory.colonyRetreatRoom,mining);
+    check.equal(truck.memory.task,null);
+    check.deepEqual(miningOutpostsByColony(new GameCache().outpostFlags),{[mining]:[sk]});
+    for(const name of ["sk2","mine2","escort"])check(!prepareMiningFlag(Game.flags[name]));
+    let recalled=false;
+    guard.spawns=[objects[defense]];
+    DefaultOverlord.prototype.run.call({colony:guard,idleZerg:[{memory:{O:"sk2>sourceReaper"},pos:pos(second),
+      goTo(s){recalled=s===guard.spawns[0]}}]});
+    check(recalled);
+    m.remoteMiningPaused=false;
+    check(keeperSiteUnlocked(Game.flags.mine2.pos));
+    for(const name of ["sk2","mine2","escort"])check(prepareMiningFlag(Game.flags[name]));
+    check.equal(m.keeperSourcesUnlocked,3);
   `);
 });
