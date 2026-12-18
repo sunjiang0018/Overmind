@@ -580,7 +580,7 @@ export abstract class Overlord {
         Abathur.isMoveBoost(<ResourceConstant>resource),
       );
 
-      for (const boost of [...moveBoosts, nonMoveBoosts]) {
+      for (const boost of [...moveBoosts, ...nonMoveBoosts]) {
         // try to get move boosts first if they're available
         const boostLab = evolutionChamber.boostLabFor(boost as ResourceConstant);
         if (boostLab) {

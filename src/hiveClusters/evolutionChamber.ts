@@ -358,7 +358,7 @@ export class EvolutionChamber extends HiveCluster {
       } else {
         this.transportRequests.requestInput(lab, Priority.High, {
           resourceType: <ResourceConstant>mineralType,
-          amount: amount - lab.store[lab.mineralType!],
+          amount: amount - (lab.mineralType ? lab.store[lab.mineralType] : 0),
         });
       }
     }

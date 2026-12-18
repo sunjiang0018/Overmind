@@ -122,6 +122,9 @@ declare global {
     colonyRetreatRoom?: string;
     colonyRetreatThreatKey?: string;
     keeperRedeploy?: boolean;
+    raidStep?: number;
+    raidDeparting?: boolean;
+    raidDeposit?: number;
     [MEM.OVERLORD]: string | null;
     [MEM.COLONY]: string | null;
     role: string;

@@ -51,6 +51,7 @@ import { LogisticsNetwork } from "./logistics/LogisticsNetwork";
 import { RoadLogistics } from "./logistics/RoadLogistics";
 import { SpawnGroup } from "./logistics/SpawnGroup";
 import { TransportRequestGroup } from "./logistics/TransportRequestGroup";
+import { Raid35Overlord, type RaidMemory } from "./overlords/offense/raid35";
 import { DefaultOverlord } from "./overlords/core/default";
 import { Rcl7SupportOverlord } from "./overlords/colonization/rcl7Support";
 import { TransportOverlord } from "./overlords/core/transporter";
@@ -99,6 +100,7 @@ export interface BunkerData {
 }
 
 export interface ColonyMemory {
+  raid35?: RaidMemory;
   colonyDefense?: ColonyDefenseSettings;
   defcon: {
     level: number;
@@ -776,6 +778,7 @@ export class Colony {
       work: new WorkerOverlord(this),
       logistics: new TransportOverlord(this),
     };
+    if (this.memory.raid35?.started) Raid35Overlord.register(this);
     if (isRcl7SupportTarget(this.name)) {
       this.overlords.rcl7Support = new Rcl7SupportOverlord(this);
     }
