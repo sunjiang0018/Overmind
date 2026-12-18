@@ -19,6 +19,7 @@ import { Task } from "../../tasks/Task";
 import { Tasks } from "../../tasks/Tasks";
 import { hasMinerals, mergeSum } from "../../utilities/utils";
 import { Zerg } from "../../zerg/Zerg";
+import { isRcl7SupportTarget, RCL7_SUPPORT } from "../../~settings";
 import { Overlord } from "../Overlord";
 import { minBy, sortBy } from "es-toolkit/compat";
 import { compact, sum } from "es-toolkit";
@@ -35,6 +36,9 @@ function isEnergyBuffer(structure: SupplySource): boolean {
 
 function computeQuadrant(colony: Colony, quadrant: Coord[]): SupplyStructure[] {
   const positions = quadrant.map((coord) => getPosFromBunkerCoord(coord, colony));
+  if (quadrant === quadrantFillOrder.upperLeft && isRcl7SupportTarget(colony.name)) {
+    positions.push(getPosFromBunkerCoord(RCL7_SUPPORT.rcl8Tower, colony));
+  }
   const structures: SupplyStructure[] = [];
   for (const pos of positions) {
     const structure = pos.lookFor(LOOK_STRUCTURES).find((s) => isSupplyStructure(s)) as

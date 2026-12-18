@@ -21,6 +21,7 @@ for (const room of ["E58S42", "E57S45", "W1N1"]) {
       WorkerOverlord: Role,
       TransportOverlord: Role,
       RandomWalkerScoutOverlord: Role,
+      isRcl7SupportTarget: (name: string) => name === "E37N46",
     });
     Object.assign(colony, { name: room, memory: {}, hiveClusters: [] });
     colony.spawnMoarOverlords();

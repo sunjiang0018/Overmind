@@ -9,7 +9,7 @@ function scenario(body: string) {
   context.check = assert;
   vm.runInContext(
     `(() => {
-    const mining = "E37N46", defense = "E38N46", sk = "E36N46", paused = "E37N49";
+    const mining = "E37N46", defense = "E38N46", sk = "E36N46", second = "E36N45", paused = "E37N49";
     const pos = (room, x=25, y=25) => new RoomPosition(x, y, room);
     const objects = {};
     Game.getObjectById = id => objects[id];
@@ -50,18 +50,20 @@ function scenario(body: string) {
   );
 }
 
-test("the staged SK flag sends the patrol from E38N46 while only E37N46 registers the outpost", () => {
+test("the two staged SK flags get independent E38N46 patrols and E37N46 freight", () => {
   scenario(`
     guard.level = 6;
     Overmind.overseer.placeKeeperOutpost();
     check.equal(Object.keys(Game.flags).length,0);
     guard.level = 7;
     Overmind.overseer.placeKeeperOutpost();
-    const flag = Object.values(Game.flags)[0];
+    const [flag, other] = Object.values(Game.flags);
     check.equal(flag.pos.roomName,defense);
     check.equal(flag.memory.setPos.roomName,sk);
     check.equal(flag.memory.C,defense);
-    check.deepEqual(miningOutpostsByColony([flag]),{[mining]:[sk]});
+    check.equal(other.memory.setPos.roomName,second);
+    check.equal(other.memory.C,defense);
+    check.deepEqual(miningOutpostsByColony([flag,other]),{[mining]:[second,sk]});
     const adjacent={pos:pos("E37N47"),memory:{C:mining}};
     check.deepEqual(miningOutpostsByColony([adjacent,flag]),{[mining]:[sk,"E37N47"]});
     Memory.rooms[sk]={spawnGroup:{colonies:[mining],distances:{[mining]:12},expiration:Game.time+800}};
@@ -75,13 +77,77 @@ test("the staged SK flag sends the patrol from E38N46 while only E37N46 register
     check.deepEqual(patrol.spawnGroup.colonyNames,[defense]);
     patrol.init();
     patrol.spawnGroup.init();
-    check.deepEqual(queue.map(q=>[q.name,q.request.setup.role]),[[defense,Roles.melee]]);
+    const otherPatrol = Overmind.directives[other.name].overlords.sourceReaper;
+    check.equal(otherPatrol.pos.roomName,second);
+    check.notEqual(otherPatrol.ref,patrol.ref);
+    check.deepEqual(otherPatrol.spawnGroup.colonyNames,[defense]);
+    otherPatrol.init();
+    otherPatrol.spawnGroup.init();
+    check.deepEqual(queue.map(q=>[q.name,q.request.setup.role]),[[defense,Roles.melee],[defense,Roles.melee]]);
     Overmind.overseer.placeKeeperOutpost();
-    check.equal(Object.keys(Game.flags).length,1);
+    check.equal(Object.keys(Game.flags).length,2);
     pos(sk).createFlag("defend",COLOR_BLUE,COLOR_RED);
     Game.flags.defend.memory.C=mining;
     Overmind.registerDirectives();
     check.equal(Overmind.directives.defend.colony,guard);
+  `);
+});
+
+test("E36N45 opens the near source first, then each farther mine after storage and staffing recover", () => {
+  scenario(`
+    mine.roomNames.push(second);
+    mine.storage.store = {energy:30000};
+    const patrol={memory:{C:defense,O:"sk>sourceReaper"},getActiveBodyparts:()=>20};
+    const hostiles=[];
+    const room=Game.rooms[second]={name:second, memory:Memory.rooms[second]={},
+      find:type=>type===FIND_MY_CREEPS?[patrol]:type===FIND_HOSTILE_CREEPS?hostiles:
+        type===FIND_SOURCES?mine.sources:[]};
+    pos(sk).createFlag("sk",COLOR_PURPLE,COLOR_YELLOW);
+    pos(second).createFlag("sk2",COLOR_PURPLE,COLOR_YELLOW);
+    mine.sources=[[3,35],[5,11],[40,7]].map(([x,y],i)=>objects[i]={id:String(i),pos:pos(second,x,y),room,look:LOOK_SOURCES});
+    mine.extractors=[{pos:pos(second,45,39)}];
+    const rebuild=()=>{
+      Game.time++;
+      Overmind.overseer.placeHarvestingDirectives(mine);
+      Overmind.registerDirectives(true);
+      return Object.values(mine.miningSites).map(s=>s.pos.x);
+    };
+    check.deepEqual(rebuild(),[]); // the other room's reaper is passing through
+    patrol.memory.O="sk2>sourceReaper";
+    check.deepEqual(rebuild(),[40]);
+    const site=Object.values(mine.miningSites)[0];
+    check.equal(site.colony,mine);
+    check(!prepareMiningFlag({pos:pos(second,5,11),memory:{},color:COLOR_YELLOW,secondaryColor:COLOR_YELLOW}));
+    check(!prepareMiningFlag({pos:pos(defense),memory:{setPos:pos(second,3,35)},color:COLOR_YELLOW,secondaryColor:COLOR_YELLOW}));
+    check.deepEqual(rebuild(),[40]);
+    const staff = site => {
+      site.overlords.mine.miners=[{pos:site.pos,getActiveBodyparts:()=>10}];
+      site.overlords.mine.container={pos:site.pos};
+    };
+    staff(site);
+    mine.storage.store.energy=19999;
+    check.deepEqual(rebuild(),[40]);
+    mine.storage.store.energy=20000;
+    hostiles.push({owner:{username:"Source Keeper"},pos:pos(second,5,11),body:[{type:ATTACK,hits:100}]});
+    check.deepEqual(rebuild(),[40]);
+    hostiles.pop();
+    check.deepEqual(rebuild(),[40,5]);
+    check.deepEqual(rebuild(),[40,5]);
+    staff(Object.values(mine.miningSites)[1]);
+    mine.storage.store.energy=10000;
+    check.deepEqual(rebuild(),[40,5]);
+    check(keeperSiteUnlocked(pos(second,5,11)));
+    mine.storage.store.energy=22000;
+    check.deepEqual(rebuild(),[40,5,3]);
+    mine.storage.store.energy=0;
+    Memory.rooms[second]=JSON.parse(JSON.stringify(Memory.rooms[second]));
+    check.deepEqual(rebuild(),[40,5,3]);
+    check(keeperSiteUnlocked(pos(second,3,35)));
+    check(!Object.values(Overmind.directives).some(d=>d.directiveName==="extract"));
+    delete Game.rooms[second];
+    check(!canWorkKeeperSite(site.pos));
+    Game.shard.name="shard2";
+    check(keeperSiteUnlocked(pos(second,45,39)));
   `);
 });
 
@@ -124,12 +190,13 @@ test("cleared sites create three energy mines and a mineral extractor with local
     objects.extractor={id:"extractor",pos:pos(sk,14,45),room,structureType:STRUCTURE_EXTRACTOR,look:LOOK_STRUCTURES};
     objects.mineral={id:"U",pos:objects.extractor.pos,mineralAmount:70000,look:LOOK_MINERALS};
     mine.extractors=[objects.extractor];
+    pos(sk).createFlag("sk",COLOR_PURPLE,COLOR_YELLOW);
     Overmind.overseer.placeHarvestingDirectives(mine);
-    check.equal(Object.keys(Game.flags).length,0);
+    check.equal(Object.keys(Game.flags).length,1);
     escorts.push(patrol);
     Game.time++;
     Overmind.overseer.placeHarvestingDirectives(mine);
-    check.equal(Object.keys(Game.flags).length,3);
+    check.equal(Object.keys(Game.flags).length,4);
     for(const f of Object.values(Game.flags)) f.memory.C=defense;
     Overmind.registerDirectives(true);
     hostiles.pop();

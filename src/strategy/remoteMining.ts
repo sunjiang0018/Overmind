@@ -8,7 +8,7 @@ import { DirectiveHarvest } from "../directives/resource/harvest";
 import { roomPositionGetMultiRoomRangeTo } from "../game/RoomPosition";
 import { MEM } from "../memory/MemoryKeys";
 import { isRemoteMiningPaused, isSharedKeeperRoom, KEEPER_OUTPOST } from "../~settings";
-import { canWorkKeeperSite } from "./keeperMining";
+import { canWorkKeeperSite, keeperSiteUnlocked } from "./keeperMining";
 
 /** Keep paused flags in GameCache to prevent automatic expansion from claiming the room again. */
 export function miningOutpostsByColony(flags: Flag[]): Record<string, string[]> {
@@ -47,7 +47,11 @@ export function prepareMiningFlag(flag: Flag): boolean {
       if (!Overmind.colonies[KEEPER_OUTPOST.defense]) return false;
       flag.memory[MEM.COLONY] = KEEPER_OUTPOST.defense;
     } else if (DirectiveHarvest.filter(flag) || DirectiveExtract.filter(flag)) {
-      if (!Overmind.colonies[KEEPER_OUTPOST.mining]) return false;
+      if (
+        !Overmind.colonies[KEEPER_OUTPOST.mining] ||
+        !keeperSiteUnlocked(flag.memory.setPos ?? flag.pos)
+      )
+        return false;
       flag.memory[MEM.COLONY] = KEEPER_OUTPOST.mining;
     }
   }
@@ -99,11 +103,12 @@ export function recallPausedMiners(): void {
       }
     }
   }
-  if (!recalled.length || !isSharedKeeperRoom(KEEPER_OUTPOST.room)) return;
+  if (!recalled.length || Game.shard.name !== KEEPER_OUTPOST.shard) return;
   for (const flag of Object.values(Game.flags)) {
     if (!isSharedKeeperRoom(flag.pos.roomName) || !DirectiveHarvest.filter(flag)) continue;
     const ref = flag.name + ">mine";
-    if (assigned.has(ref) || !canWorkKeeperSite(flag.pos)) continue;
+    if (assigned.has(ref) || !keeperSiteUnlocked(flag.pos) || !canWorkKeeperSite(flag.pos))
+      continue;
     const index = recalled.findIndex(
       (creep) =>
         creep.getActiveBodyparts(WORK) > 0 &&

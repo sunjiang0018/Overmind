@@ -20,6 +20,7 @@ declare global {
 
   interface RoomMemory {
     remoteMiningPaused?: boolean;
+    keeperSourcesUnlocked?: number;
     expansionDisabled?: boolean;
     expansionDisabledUntil?: number;
     spawnGroup?: any;

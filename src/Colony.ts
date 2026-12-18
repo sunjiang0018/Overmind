@@ -43,7 +43,7 @@ import { FactoryProduction } from "./hiveClusters/factory";
 import { Hatchery } from "./hiveClusters/hatchery";
 import { SporeCrawler } from "./hiveClusters/sporeCrawler";
 import { UpgradeSite } from "./hiveClusters/upgradeSite";
-import { CONTROLLER_FOCUS_ROOMS } from "./~settings";
+import { CONTROLLER_FOCUS_ROOMS, isRcl7SupportTarget } from "./~settings";
 import { CombatIntel } from "./intel/CombatIntel";
 import { Energetics } from "./logistics/Energetics";
 import { LinkNetwork } from "./logistics/LinkNetwork";
@@ -52,6 +52,7 @@ import { RoadLogistics } from "./logistics/RoadLogistics";
 import { SpawnGroup } from "./logistics/SpawnGroup";
 import { TransportRequestGroup } from "./logistics/TransportRequestGroup";
 import { DefaultOverlord } from "./overlords/core/default";
+import { Rcl7SupportOverlord } from "./overlords/colonization/rcl7Support";
 import { TransportOverlord } from "./overlords/core/transporter";
 import { WorkerOverlord } from "./overlords/core/worker";
 import { RandomWalkerScoutOverlord } from "./overlords/scouting/randomWalker";
@@ -237,6 +238,7 @@ export class Colony {
     default: DefaultOverlord;
     work: WorkerOverlord;
     logistics: TransportOverlord;
+    rcl7Support?: Rcl7SupportOverlord;
     scout?: RandomWalkerScoutOverlord;
   };
   // Road network
@@ -774,6 +776,9 @@ export class Colony {
       work: new WorkerOverlord(this),
       logistics: new TransportOverlord(this),
     };
+    if (isRcl7SupportTarget(this.name)) {
+      this.overlords.rcl7Support = new Rcl7SupportOverlord(this);
+    }
     if (!this.observer) {
       this.overlords.scout = new RandomWalkerScoutOverlord(this);
     }

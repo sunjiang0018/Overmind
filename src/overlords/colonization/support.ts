@@ -13,7 +13,7 @@ import { Movement } from "../../movement/Movement";
 import {
   colonyCriticalRamparts,
   colonyRampartTarget,
-  hasColonySupportCapacity,
+  canProvideColonySupport,
   colonyDefenseTarget,
   isBarrierDeferred,
   isColonyDefenseActive,
@@ -67,20 +67,7 @@ export class ColonySupportOverlord extends Overlord {
   }
 
   private canSupport(): boolean {
-    return hasColonySupportCapacity({
-      energy: (this.colony.storage?.store.energy || 0) + (this.colony.terminal?.store.energy || 0),
-      reserve: this.reserve,
-      bootstrapping: !!this.colony.state.bootstrapping,
-      threatened:
-        getRoomDangerousPlayerHostiles(this.colony.room).length > 0 || this.colony.defcon > 0,
-      hasQueen: this.colony.getCreepsByRole(Roles.queen).some((c) => !c.spawning),
-      hasMiners:
-        this.colony
-          .getCreepsByRole(Roles.drone)
-          .filter((c) => c.room.name == this.colony.name && !c.spawning).length >=
-        this.colony.room.find(FIND_SOURCES).length,
-      bucket: Game.cpu.bucket,
-    });
+    return canProvideColonySupport(this.colony, this.reserve);
   }
 
   init() {

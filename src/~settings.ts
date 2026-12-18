@@ -85,16 +85,47 @@ export const CONTROLLER_FOCUS_ROOMS: Record<string, readonly string[]> = {
   shard3: ["E38N46", "E37N46"],
 };
 
-/** The SK flag commands the patrol. Its outpost, workers and freight belong to the mining colony. */
+/** One-time construction support. The recipient supplies all energy after spawning. */
+export const RCL7_SUPPORT = {
+  shard: "shard3",
+  donor: "E38N46",
+  target: "E37N46",
+  workers: 2,
+  reserve: 20000,
+  // Bunker coordinates, translated from (25,25) to the room anchor at (24,23).
+  factory: { x: 25, y: 27 }, // (24,25), originally the southern RCL8 tower
+  rcl8Tower: { x: 21, y: 20 }, // (20,18), on the northwest side
+} as const;
+
+export function isRcl7SupportTarget(roomName: string): boolean {
+  return roomName === RCL7_SUPPORT.target && Game.shard.name === RCL7_SUPPORT.shard;
+}
+
+/** An empty plan uses the usual all-sources and mineral policy. */
+export const KEEPER_ROOMS: Record<
+  string,
+  { sourceOrder: readonly Coord[]; storageThreshold: number } | null
+> = {
+  E36N46: null,
+  E36N45: {
+    sourceOrder: [
+      { x: 40, y: 7 },
+      { x: 5, y: 11 },
+      { x: 3, y: 35 },
+    ],
+    storageThreshold: 20000,
+  },
+};
+
+/** Each SK flag commands its own patrol. Workers and freight belong to the mining colony. */
 export const KEEPER_OUTPOST = {
   shard: "shard3",
-  room: "E36N46",
   mining: "E37N46",
   defense: "E38N46",
 } as const;
 
 export function isSharedKeeperRoom(roomName: string): boolean {
-  return roomName === KEEPER_OUTPOST.room && Game.shard.name === KEEPER_OUTPOST.shard;
+  return Game.shard.name === KEEPER_OUTPOST.shard && Object.hasOwn(KEEPER_ROOMS, roomName);
 }
 
 /** Set the selected room's remoteMiningPaused to false to resume on the next rebuild. */

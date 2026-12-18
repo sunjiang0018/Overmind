@@ -32,7 +32,13 @@ import { BuildPriorities, DemolishStructurePriorities } from "../priorities/prio
 import { profile } from "../profiler/decorator";
 import { bullet } from "../utilities/stringConstants";
 import { hasMinerals, onPublicServer } from "../utilities/utils";
-import { getPlannedMiningLinks, MY_USERNAME, usesFinalRoadPlan } from "../~settings";
+import {
+  getPlannedMiningLinks,
+  isRcl7SupportTarget,
+  MY_USERNAME,
+  RCL7_SUPPORT,
+  usesFinalRoadPlan,
+} from "../~settings";
 import { BarrierPlanner } from "./BarrierPlanner";
 import { bunkerLayout } from "./layouts/bunker";
 import { commandCenterLayout } from "./layouts/commandCenter";
@@ -335,8 +341,10 @@ export class RoomPlanner {
     const map = {} as StructureMap;
     const layout = structureLayout[level];
     if (layout) {
-      for (const buildingName in layout.buildings) {
-        map[buildingName] = (layout.buildings[buildingName].pos || []).map(
+      const buildings =
+        structureLayout === bunkerLayout ? this.bunkerBuildings(level) : layout.buildings;
+      for (const buildingName in buildings) {
+        map[buildingName] = (buildings[buildingName].pos || []).map(
           (pos) => new RoomPosition(pos.x, pos.y, this.colony.name),
         );
       }
@@ -379,13 +387,25 @@ export class RoomPlanner {
     }
   }
 
-  /**
-   * Get bunker building placements as a StructureMap
-   */
+  /** Keep the factory through RCL8 and move only the future southern tower. */
+  private bunkerBuildings(level: number): BuildingPlannerOutput["buildings"] {
+    const buildings = bunkerLayout[level]!.buildings;
+    if (level < 7 || !isRcl7SupportTarget(this.colony.name)) return buildings;
+    const { factory, rcl8Tower } = RCL7_SUPPORT;
+    const towers = buildings[STRUCTURE_TOWER].pos.map((pos) =>
+      pos.x === factory.x && pos.y === factory.y ? rcl8Tower : pos,
+    );
+    return {
+      ...buildings,
+      [STRUCTURE_TOWER]: { pos: towers },
+      [STRUCTURE_FACTORY]: { pos: [factory] },
+    };
+  }
+
   getStructureMapForBunkerAt(anchor: { x: number; y: number }, level = 8): StructureMap {
     const dx = anchor.x - bunkerLayout.data.anchor.x;
     const dy = anchor.y - bunkerLayout.data.anchor.y;
-    return mapValues(bunkerLayout[level]!.buildings, (building) =>
+    return mapValues(this.bunkerBuildings(level), (building) =>
       building.pos.map((coord) => new RoomPosition(coord.x + dx, coord.y + dy, this.colony.name)),
     );
   }
@@ -400,7 +420,7 @@ export class RoomPlanner {
   ): RoomPosition[] {
     const dx = anchor.x - bunkerLayout.data.anchor.x;
     const dy = anchor.y - bunkerLayout.data.anchor.y;
-    return (bunkerLayout[level]!.buildings[structureType].pos || []).map(
+    return (this.bunkerBuildings(level)[structureType]?.pos ?? []).map(
       (coord) => new RoomPosition(coord.x + dx, coord.y + dy, this.colony.name),
     );
   }
@@ -798,8 +818,11 @@ export class RoomPlanner {
    * Create construction sites for any buildings that need to be built
    */
   private buildMissingStructures(): void {
-    let remainingSites =
-      RoomPlanner.settings.maxSitesPerColony - this.colony.constructionSites.length;
+    // A backlog of outpost roads must not block the second spawn at level seven.
+    const occupied = this.colony.overlords.rcl7Support?.building
+      ? this.colony.room.find(FIND_MY_CONSTRUCTION_SITES).length
+      : this.colony.constructionSites.length;
+    let remainingSites = RoomPlanner.settings.maxSitesPerColony - occupied;
     // Recall the appropriate map
     this.recallMap();
     if (!this.map || isEmpty(this.map)) {
@@ -1044,7 +1067,11 @@ export class RoomPlanner {
       // Build missing structures from the layout
       if (this.shouldRecheck()) {
         this.demolishMisplacedStructures();
-      } else if (this.shouldRecheck(1)) {
+      } else if (
+        this.shouldRecheck(1) ||
+        (this.colony.overlords.rcl7Support?.needsSites && Game.time % 5 === 0)
+      ) {
+        // A full batch can outlast its scheduled recheck. Refill without running demolition.
         this.buildMissingStructures();
       }
       // Build missing links as needed

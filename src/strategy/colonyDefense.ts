@@ -1,4 +1,5 @@
 import type { Colony } from "../Colony";
+import { Roles } from "../creepSetups/setups";
 import {
   getRoomClaimingPlayerHostiles,
   getRoomDangerousPlayerHostiles,
@@ -137,4 +138,18 @@ export function hasColonySupportCapacity(capacity: SupportCapacity): boolean {
     capacity.hasMiners &&
     capacity.bucket >= 500
   );
+}
+
+export function canProvideColonySupport(colony: Colony, reserve: number): boolean {
+  return hasColonySupportCapacity({
+    energy: (colony.storage?.store.energy || 0) + (colony.terminal?.store.energy || 0),
+    reserve,
+    bootstrapping: !!colony.state.bootstrapping,
+    threatened: getRoomDangerousPlayerHostiles(colony.room).length > 0 || colony.defcon > 0,
+    hasQueen: colony.getCreepsByRole(Roles.queen).some((c) => !c.spawning),
+    hasMiners:
+      colony.getCreepsByRole(Roles.drone).filter((c) => c.room.name == colony.name && !c.spawning)
+        .length >= colony.room.find(FIND_SOURCES).length,
+    bucket: Game.cpu.bucket,
+  });
 }

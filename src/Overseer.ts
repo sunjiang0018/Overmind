@@ -44,7 +44,11 @@ import { Overlord } from "./overlords/Overlord";
 import { profile } from "./profiler/decorator";
 import { CombatPlanner } from "./strategy/CombatPlanner";
 import { colonySafeModeReason } from "./strategy/colonyDefense";
-import { canWorkKeeperSite } from "./strategy/keeperMining";
+import {
+  advanceKeeperMining,
+  canWorkKeeperSite,
+  keeperSiteUnlocked,
+} from "./strategy/keeperMining";
 import { isRoomExpansionBlocked } from "./strategy/roomExpansionPolicy";
 import {
   Cartographer,
@@ -64,6 +68,7 @@ import {
   isRemoteMiningPaused,
   isSharedKeeperRoom,
   KEEPER_OUTPOST,
+  KEEPER_ROOMS,
   MUON,
   MY_USERNAME,
   USE_TRY_CATCH,
@@ -313,26 +318,30 @@ export class Overseer implements IOverseer {
   // Run phase methods ===============================================================================================
 
   private placeKeeperOutpost(): void {
-    const { room, mining, defense } = KEEPER_OUTPOST;
+    const { shard, mining, defense } = KEEPER_OUTPOST;
     if (
-      !isSharedKeeperRoom(room) ||
+      Game.shard.name !== shard ||
       !Overmind.colonies[mining] ||
-      !(Overmind.colonies[defense]?.level >= 7) ||
-      DirectiveSKOutpost.isPresent(room)
+      !(Overmind.colonies[defense]?.level >= 7)
     )
       return;
-    DirectiveSKOutpost.createIfNotPresent(Pathing.findPathablePosition(room), "room", {
-      memory: { [MEM.COLONY]: defense },
-    });
+    for (const room of Object.keys(KEEPER_ROOMS)) {
+      if (DirectiveSKOutpost.isPresent(room)) continue;
+      DirectiveSKOutpost.createIfNotPresent(Pathing.findPathablePosition(room), "room", {
+        memory: { [MEM.COLONY]: defense },
+      });
+    }
   }
 
   private placeHarvestingDirectives(colony: Colony) {
+    advanceKeeperMining(colony);
     for (const source of colony.sources) {
-      if (canWorkKeeperSite(source.pos)) DirectiveHarvest.createIfNotPresent(source.pos, "pos");
+      if (keeperSiteUnlocked(source.pos) && canWorkKeeperSite(source.pos))
+        DirectiveHarvest.createIfNotPresent(source.pos, "pos");
     }
     if (colony.controller.level >= 6 && colony.terminal) {
       for (const extractor of colony.extractors) {
-        if (canWorkKeeperSite(extractor.pos))
+        if (keeperSiteUnlocked(extractor.pos) && canWorkKeeperSite(extractor.pos))
           DirectiveExtract.createIfNotPresent(extractor.pos, "pos");
       }
     }
@@ -501,12 +510,9 @@ export class Overseer implements IOverseer {
 
   private handleNewOutposts(colony: Colony) {
     // Give the shared mines time to open before automatically adding more outposts.
-    if (
-      colony.name === KEEPER_OUTPOST.mining &&
-      isSharedKeeperRoom(KEEPER_OUTPOST.room) &&
-      colony.roomNames.includes(KEEPER_OUTPOST.room)
-    ) {
-      const room = Game.rooms[KEEPER_OUTPOST.room];
+    for (const roomName of colony.roomNames) {
+      if (!isSharedKeeperRoom(roomName)) continue;
+      const room = Game.rooms[roomName];
       if (!room) return;
       const staffed = Object.values(colony.miningSites).filter(
         (site) => site.pos.roomName === room.name && site.overlords.mine.miners.length > 0,
