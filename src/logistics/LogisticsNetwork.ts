@@ -501,6 +501,15 @@ export class LogisticsNetwork {
     return total;
   }
 
+  /** Recheck a queued withdrawal against the current tick's upgrade request. */
+  upgradeRefillCovered(transporter: Zerg, targetRef: string): boolean {
+    const request = this.requests[this.targetToRequest[targetRef]];
+    const battery = this.colony.upgradeSite.battery;
+    if (!battery || request?.target !== battery || request.bufferedEnergy === undefined)
+      return false;
+    return request.bufferedEnergy + this.incomingEnergy(battery, transporter) >= LINK_CAPACITY;
+  }
+
   /**
    * Returns the effective amount that a transporter will see upon arrival, accounting for other targeting creeps
    */

@@ -510,11 +510,9 @@ export class TransportOverlord extends Overlord {
     const task = transporter.memory.task;
     const target = task?._target._pos;
     const life = transporter.ticksToLive ?? CREEP_LIFE_TIME;
-    // A delayed battery refill may no longer fit even at one tile per tick.
-    // At most 49 tiles separate two local positions, plus the withdrawal tick.
     if (
-      life < 50 &&
       task?.name === "withdraw" &&
+      (life < 50 || (task.data.amount ?? Infinity) < LINK_CAPACITY) &&
       task.data.resourceType === RESOURCE_ENERGY &&
       task._parent?.name === "transfer" &&
       target?.roomName === this.colony.name &&
@@ -523,17 +521,32 @@ export class TransportOverlord extends Overlord {
         task._target.ref === this.colony.terminal?.id)
     ) {
       const { ref, _pos: dest } = task._parent._target;
-      const range = Math.max(
-        Math.abs(dest.x - transporter.pos.x),
-        Math.abs(dest.y - transporter.pos.y),
-      );
+      // Another truck may have secured a full load while this truck walked back
+      // to the warehouse. Reconsider only empty trucks about to take a small top-up.
       if (
-        dest.roomName === this.colony.name &&
-        life < Math.max(2, range + 1) &&
-        (this.colony.upgradeSite.battery?.id === ref ||
-          this.colony.hatchery?.batteries.some((battery) => battery.id === ref))
+        (task.data.amount ?? Infinity) < Math.min(LINK_CAPACITY, transporter.store.getCapacity()) &&
+        task._parent.data.resourceType === RESOURCE_ENERGY &&
+        ref === this.colony.upgradeSite.battery?.id &&
+        !transporter.store.getUsedCapacity() &&
+        Math.abs(transporter.pos.x - target.x) <= 1 &&
+        Math.abs(transporter.pos.y - target.y) <= 1 &&
+        this.colony.logisticsNetwork.upgradeRefillCovered(transporter, ref)
       ) {
         transporter.task = null;
+      } else if (life < 50) {
+        // At most 49 tiles separate two local positions, plus the withdrawal tick.
+        const range = Math.max(
+          Math.abs(dest.x - transporter.pos.x),
+          Math.abs(dest.y - transporter.pos.y),
+        );
+        if (
+          dest.roomName === this.colony.name &&
+          life < Math.max(2, range + 1) &&
+          (this.colony.upgradeSite.battery?.id === ref ||
+            this.colony.hatchery?.batteries.some((battery) => battery.id === ref))
+        ) {
+          transporter.task = null;
+        }
       }
     }
     // A pickup can outlive the patrol that made it safe. Keep any cargo already aboard.

@@ -652,3 +652,40 @@ test("path defaults preserve explicit zeros, disabled options and independent te
   assert.equal(searches[2].maxOps, 20000);
   assert.equal(searches[2].maxRooms, 20);
 });
+
+test("recheck a queued upgrade top-up at the warehouse before withdrawing", () => {
+  const { first, next, storage, battery, logistics, Tasks, plan, link, pos, site } =
+    upgradeScenario();
+  battery.store.energy = 0;
+  link.store.energy = 776;
+  const assign = (amount: number) => {
+    first.task = Tasks.transfer(battery).fork(Tasks.withdraw(storage, "energy", amount));
+  };
+  const check = () => {
+    logistics.checkRemoteTrip(first);
+    return first.task?.name;
+  };
+  // At tick 85027599 the second truck had secured 1508 while the first returned for 94.
+  assign(94);
+  plan(186);
+  assert.equal(check(), "withdraw");
+  next.store.energy = 1508;
+  next.task = Tasks.transfer(battery);
+  first.pos = pos(31, 17);
+  assert.equal(check(), "withdraw");
+  first.pos = pos(32, 17);
+  assert.equal(check(), undefined);
+  assign(94);
+  next.task = null;
+  assert.equal(check(), "withdraw");
+  next.task = Tasks.transfer(battery);
+  first.store.energy = 1;
+  assert.equal(check(), "withdraw");
+  first.store.energy = 0;
+  assign(800);
+  assert.equal(check(), "withdraw");
+  assign(94);
+  site.controller.ticksToDowngrade = 499;
+  plan(186);
+  assert.equal(check(), "withdraw");
+});
