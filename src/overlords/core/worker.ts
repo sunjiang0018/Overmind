@@ -25,7 +25,7 @@ import { canWorkKeeperSite } from "../../strategy/keeperMining";
 import { runColonyRetreat } from "../../utilities/colonyRetreat";
 import { isSharedKeeperRoom } from "../../~settings";
 import { max, min, minBy, sortBy } from "es-toolkit/compat";
-import { groupBy, remove, sum, sumBy } from "es-toolkit";
+import { remove, sum, sumBy } from "es-toolkit";
 
 /**
  * Spawns general-purpose workers, which maintain a colony, performing actions such as building, repairing, fortifying,
@@ -240,10 +240,11 @@ export class WorkerOverlord extends Overlord {
           1,
         );
         // Average energy per tick when working
-        const energySpentPerTickPerWorkPart =
-          this.colony.constructionSites.filter((s) => s.structureType != STRUCTURE_ROAD).length > 0
-            ? BUILD_POWER
-            : 1;
+        const energySpentPerTickPerWorkPart = this.colony.constructionSites.some(
+          (s) => s.structureType != STRUCTURE_ROAD,
+        )
+          ? BUILD_POWER
+          : 1;
         const energyPerTickPerWorker = workPartsPerWorker * energySpentPerTickPerWorkPart;
         const workerUptime = 1.0;
 
@@ -393,13 +394,11 @@ export class WorkerOverlord extends Overlord {
       );
       return true;
     }
-    const groupedSites = groupBy(safeSites, (site) => site.structureType);
+    const groupedSites = Map.groupBy(safeSites, (site) => site.structureType);
     for (const structureType of BuildPriorities) {
-      if (groupedSites[structureType]) {
-        const target = roomPositionFindClosestByMultiRoomRange(
-          worker.pos,
-          groupedSites[structureType],
-        );
+      const sites = groupedSites.get(structureType);
+      if (sites) {
+        const target = roomPositionFindClosestByMultiRoomRange(worker.pos, sites);
         if (target) {
           worker.task = Tasks.build(target);
           return true;

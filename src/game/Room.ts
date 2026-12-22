@@ -2,8 +2,8 @@ import { getRoomKeeperLairs } from "./RoomStructures";
 import { isPlayerCreep } from "./Creep";
 import { isControllerReservedByMe, isControllerSignedByMe } from "./Structures";
 import { createTickCache } from "./cache";
+import { groupDrops } from "./drops";
 import { isAlly } from "../utilities/utils";
-import { groupBy } from "es-toolkit";
 
 class RoomCache {
   creeps: Creep[] | undefined = undefined;
@@ -255,10 +255,7 @@ export function getRoomRuins(room: Room): Ruin[] {
 
 export function getRoomDrops(room: Room): { [resourceType: string]: Resource[] } {
   const cache = getRoomCache(room);
-  if (!cache.drops) {
-    cache.drops = groupBy(room.find(FIND_DROPPED_RESOURCES), (r: Resource) => r.resourceType);
-  }
-  return cache.drops;
+  return (cache.drops ??= groupDrops(room.find(FIND_DROPPED_RESOURCES)));
 }
 
 export function getRoomDroppedEnergy(room: Room): Resource[] {

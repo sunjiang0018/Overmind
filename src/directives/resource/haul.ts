@@ -1,3 +1,4 @@
+import { getPositionDrops, storeWithDrops } from "../../game/drops";
 import { isPositionVisible, roomPositionLookForStructure } from "../../game/RoomPosition";
 import { getRoomDangerousHostiles, getRoomRuins } from "../../game/Room";
 import type { Colony } from "../../Colony";
@@ -8,7 +9,7 @@ import type { Zerg } from "../../zerg/Zerg";
 import { HaulingOverlord } from "../../overlords/situational/hauler";
 import { profile } from "../../profiler/decorator";
 import { Directive } from "../Directive";
-import { groupBy, sum, sumBy } from "es-toolkit";
+import { sum } from "es-toolkit";
 
 interface DirectiveHaulMemory extends FlagMemory {
   /** Minimum size of the shared colony transport pool while these ruins have cargo. */
@@ -41,7 +42,6 @@ export class DirectiveHaul extends Directive {
   static secondaryColor = COLOR_BLUE;
 
   private _store: ResourceAmounts | undefined;
-  private _drops: { [resourceType: string]: Resource[] };
   private _finishAtTime: number;
 
   memory: DirectiveHaulMemory;
@@ -155,19 +155,12 @@ export class DirectiveHaul extends Directive {
     return true;
   }
 
-  get drops(): { [resourceType: string]: Resource[] } {
-    if (!isPositionVisible(this.pos)) {
-      return {};
-    }
-    if (!this._drops) {
-      const drops = (this.pos.lookFor(LOOK_RESOURCES) || []) as Resource[];
-      this._drops = groupBy(drops, (drop) => drop.resourceType);
-    }
-    return this._drops;
+  get drops(): Record<string, Resource[]> {
+    return getPositionDrops(this.pos);
   }
 
   get hasDrops(): boolean {
-    return Object.keys(this.drops ?? {}).length > 0;
+    return Object.keys(this.drops).length > 0;
   }
 
   get storeStructure():
@@ -185,34 +178,14 @@ export class DirectiveHaul extends Directive {
         <StructureTerminal>roomPositionLookForStructure(this.pos, STRUCTURE_TERMINAL) ||
         <StructureNuker>roomPositionLookForStructure(this.pos, STRUCTURE_NUKER) ||
         <StructureContainer>roomPositionLookForStructure(this.pos, STRUCTURE_CONTAINER) ||
-        <Ruin>this.pos.lookFor(LOOK_RUINS).filter((ruin) => sum(Object.values(ruin.store)) > 0)[0]
+        this.pos.lookFor(LOOK_RUINS).find((ruin) => sum(Object.values(ruin.store)) > 0)
       );
     }
     return undefined;
   }
 
   get store(): ResourceAmounts {
-    if (!this._store) {
-      // Merge the "storage" of drops with the store of structure
-      let store: ResourceAmounts = {};
-      if (this.storeStructure) {
-        store = this.storeStructure.store;
-      } else {
-        store = { energy: 0 };
-      }
-      // Merge with drops
-      for (const resourceType of Object.keys(this.drops ?? {}) as ResourceConstant[]) {
-        const totalResourceAmount = sumBy(this.drops[resourceType], (drop) => drop.amount);
-        if (store[resourceType]) {
-          store[resourceType]! += totalResourceAmount;
-        } else {
-          store[resourceType] = totalResourceAmount;
-        }
-      }
-      this._store = store;
-    }
-    // log.alert(`Haul directive ${this.print} has store of ${JSON.stringify(this._store)}`);
-    return this._store;
+    return (this._store ??= storeWithDrops(this.drops, this.storeStructure?.store));
   }
 
   /**

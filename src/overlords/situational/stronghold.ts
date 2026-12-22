@@ -109,24 +109,18 @@ export class StrongholdOverlord extends CombatOverlord {
       for (const spot of range1Spots) {
         for (const rampart of ramparts) {
           if (rampart.pos.isNearTo(spot)) {
-            const temp: StructureRampart[] | undefined = posToRampartMap.get(spot);
-            posToRampartMap.set(spot, temp ? temp.concat([rampart]) : [rampart]);
+            posToRampartMap.getOrInsertComputed(spot, () => []).push(rampart);
           }
         }
       }
 
       // Now select closest
       if (myCreep) {
-        // TODO currently extra filtering, don't need from above
-        const orderedByBest = Array.from(posToRampartMap.keys())
-          .filter((p) => posToRampartMap.get(p) && posToRampartMap.get(p)!.length == 1)
-          .sort((a, b) => this.bestRampartToAttackSortFunction(a, b, myCreep.pos));
-        for (const pos of orderedByBest) {
-          const res = this.findAttackingPositionAndTarget(
-            posToRampartMap.get(pos)![0],
-            range - 1,
-            myCreep,
-          );
+        const orderedByBest = Array.from(posToRampartMap)
+          .filter(([, nearby]) => nearby.length === 1)
+          .sort(([a], [b]) => this.bestRampartToAttackSortFunction(a, b, myCreep.pos));
+        for (const [, nearby] of orderedByBest) {
+          const res = this.findAttackingPositionAndTarget(nearby[0], range - 1, myCreep);
           if (res) {
             return res;
           }

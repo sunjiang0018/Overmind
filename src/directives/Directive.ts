@@ -378,7 +378,7 @@ export abstract class Directive {
     if (typeof posOrRoomName === "string") {
       const roomName = posOrRoomName as string;
       const directivesInRoom = Overmind.overseer.getDirectivesInRoom(roomName) as Directive[];
-      return directivesInRoom.filter((directive) => this.filter(directive.flag)).length > 0;
+      return directivesInRoom.some((directive) => this.filter(directive.flag));
     } else {
       const pos = posOrRoomName as RoomPosition;
       const directivesInRoom = Overmind.overseer.getDirectivesInRoom(pos.roomName) as Directive[];

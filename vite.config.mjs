@@ -1,18 +1,25 @@
 import { defineConfig } from "vite-plus";
 
 const entry = "src/main.ts";
-const output = { entryFileNames: "main.js", codeSplitting: false, topLevelVar: false };
+const target = "es2026";
+const output = {
+  entryFileNames: "main.js",
+  codeSplitting: false,
+  topLevelVar: false,
+  // The console, profiler and VM fixtures use the original top-level bindings.
+  minify: { mangle: { toplevel: false } },
+};
 
 export default defineConfig(({ command }) => ({
   publicDir: false,
   resolve: { tsconfigPaths: true },
-  // Let Rolldown inline const enums across modules in the production bundle.
+  // Skip the separate TS transform so Rolldown can inline const enums before Oxc minifies.
   oxc: command === "build" ? false : undefined,
   build: {
-    target: "node26",
-    // Screeps loads a single CommonJS module. VM tests also use the original class names.
+    target,
+    // Screeps loads a single CommonJS module.
     lib: { entry, formats: ["cjs"] },
-    minify: false,
+    minify: "oxc",
     rolldownOptions: { output },
   },
   fmt: {
@@ -48,6 +55,7 @@ export default defineConfig(({ command }) => ({
   },
   pack: {
     entry,
+    target,
     format: "cjs",
     deps: { alwaysBundle: [/.*/] },
     outputOptions: output,

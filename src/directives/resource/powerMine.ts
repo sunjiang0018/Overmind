@@ -1,3 +1,4 @@
+import { getPositionDrops } from "../../game/drops";
 import { MEM } from "../../memory/MemoryKeys";
 import { getRoomHostiles, getRoomPrint, getRoomRuins } from "../../game/Room";
 import {
@@ -12,7 +13,6 @@ import { PowerHaulingOverlord } from "../../overlords/powerMining/PowerHauler";
 import { profile } from "../../profiler/decorator";
 import { calculateFormationStrength } from "../../utilities/creepUtils";
 import { Directive } from "../Directive";
-import { groupBy } from "es-toolkit";
 
 export enum PowerMineState {
   init = 0,
@@ -47,7 +47,6 @@ export class DirectivePowerMine extends Directive {
   static requiredRCL = 7;
 
   private _powerBank: StructurePowerBank | undefined;
-  private _drops: { [resourceType: string]: Resource[] };
 
   memory: DirectivePowerMineMemory;
 
@@ -70,19 +69,12 @@ export class DirectivePowerMine extends Directive {
     }
   }
 
-  get drops(): { [resourceType: string]: Resource[] } {
-    if (!isPositionVisible(this.pos)) {
-      return {};
-    }
-    if (!this._drops || Object.keys(this._drops ?? {}).length == 0) {
-      const drops = (this.pos.lookFor(LOOK_RESOURCES) || []) as Resource[];
-      this._drops = groupBy(drops, (drop) => drop.resourceType);
-    }
-    return this._drops;
+  get drops(): Record<string, Resource[]> {
+    return getPositionDrops(this.pos);
   }
 
   get hasDrops(): boolean {
-    return Object.keys(this.drops ?? {}).length > 0;
+    return Object.keys(this.drops).length > 0;
   }
 
   get powerBank(): StructurePowerBank | undefined {
@@ -203,7 +195,7 @@ export class DirectivePowerMine extends Directive {
       this.room &&
       isPositionVisible(this.pos) &&
       !this.hasDrops &&
-      getRoomRuins(this.room).filter((ruin) => getStoredPower(ruin) > 0).length == 0
+      !getRoomRuins(this.room).some((ruin) => getStoredPower(ruin) > 0)
     ) {
       Game.notify(
         `Hauler pickup is complete for ${this.print} in ${getRoomPrint(this.room)} at time ${Game.time}`,

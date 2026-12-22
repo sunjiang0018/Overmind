@@ -1,8 +1,8 @@
+import { transpile } from "./helpers/source";
 import type { TestScope } from "./helpers/types";
 import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import ts from "typescript";
 import { constants } from "./helpers/constants";
 import { createGameRuntime } from "./helpers/game-runtime";
 test("claim threat recognizes active enemy CLAIM while excluding allies, NPCs and carriers", () => {
@@ -35,17 +35,7 @@ function defender(
     ownAttack?: number;
   } = {},
 ) {
-  const code = ts.transpileModule(
-    fs.readFileSync("src/overlords/defense/outpostDefense.ts", "utf8"),
-    {
-      compilerOptions: {
-        module: ts.ModuleKind.CommonJS,
-        target: ts.ScriptTarget.ES2024,
-        useDefineForClassFields: false,
-        experimentalDecorators: true,
-      },
-    },
-  ).outputText;
+  const code = transpile(fs.readFileSync("src/overlords/defense/outpostDefense.ts", "utf8"));
   const out: TestScope = {},
     setups = {
       hydralisks: { noHeal: "ranged", default: "ranged" },
@@ -497,17 +487,7 @@ test("a ranged shortfall adopts only a ranged idle creep before requesting a spa
 });
 
 test("persistent defense keeps its monitoring flag through quiet periods", () => {
-  const code = ts.transpileModule(
-    fs.readFileSync("src/directives/defense/outpostDefense.ts", "utf8"),
-    {
-      compilerOptions: {
-        module: ts.ModuleKind.CommonJS,
-        target: ts.ScriptTarget.ES2024,
-        useDefineForClassFields: false,
-        experimentalDecorators: true,
-      },
-    },
-  ).outputText;
+  const code = transpile(fs.readFileSync("src/directives/defense/outpostDefense.ts", "utf8"));
   const out: TestScope = {},
     scope: TestScope = { ...constants, Game: { time: 200 } },
     deps: TestScope = {

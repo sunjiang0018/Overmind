@@ -45,21 +45,30 @@ export function refreshRoomStructureCache(room: Room): void {
     Game.time > roomStructuresExpiration[room.name]
   ) {
     roomStructuresExpiration[room.name] = getCacheExpiration(STRUCTURE_TIMEOUT);
-    const ids: { [structureType: string]: Id<Structure>[] } = {};
-    for (const structure of room.find(FIND_STRUCTURES)) {
+    const ids: { [structureType: string]: Id<Structure>[] } = Object.create(null);
+    for (const structure of getRoomStructures(room)) {
       const type = structure.structureType;
-      if (Object.hasOwn(ids, type)) ids[type].push(structure.id);
-      else ids[type] = [structure.id];
+      (ids[type] ??= []).push(structure.id);
     }
     roomStructureIDs[room.name] = ids;
   }
+}
+
+// Structures can disappear while their IDs are still cached.
+function resolveStructures<T extends Structure>(ids: Id<Structure>[]): T[] {
+  const structures: T[] = [];
+  for (const id of ids) {
+    const structure = Game.getObjectById(id);
+    if (structure) structures.push(structure as T);
+  }
+  return structures;
 }
 
 function multiple<T extends Structure>(type: StructureConstant): (room: Room) => T[] {
   return createTickCache((room: Room): T[] => {
     refreshRoomStructureCache(room);
     const ids = roomStructureIDs[room.name][type];
-    return ids ? (compact(ids.map((id) => Game.getObjectById(id))) as T[]) : [];
+    return ids ? resolveStructures<T>(ids) : [];
   });
 }
 
@@ -126,8 +135,8 @@ export const getRoomMineral = createTickCache(
 export const getRoomRepairables = createTickCache((room: Room): Structure[] => {
   refreshRoomStructureCache(room);
   const cached = roomStructureIDs[room.name].repairables;
-  if (cached) return compact(cached.map((id) => Game.getObjectById(id))) as Structure[];
-  let repairables: Structure[] = [];
+  if (cached) return resolveStructures(cached);
+  const repairables: Structure[] = [];
   for (const type of singleList) {
     if (!notRepairable.includes(type)) {
       const structure = singleGetters[type](room);
@@ -141,7 +150,7 @@ export const getRoomRepairables = createTickCache((room: Room): Structure[] => {
       type !== STRUCTURE_ROAD &&
       !notRepairable.includes(type)
     )
-      repairables = repairables.concat(multipleGetters[type](room));
+      repairables.push(...multipleGetters[type](room));
   }
   roomStructureIDs[room.name].repairables = repairables.map((s) => s.id);
   return repairables;
@@ -150,7 +159,7 @@ export const getRoomRepairables = createTickCache((room: Room): Structure[] => {
 export const getRoomWalkableRamparts = createTickCache((room: Room): StructureRampart[] => {
   refreshRoomStructureCache(room);
   const cached = roomStructureIDs[room.name].walkableRamparts;
-  if (cached) return compact(cached.map((id) => Game.getObjectById(id))) as StructureRampart[];
+  if (cached) return resolveStructures<StructureRampart>(cached);
   const terrain = Game.map.getRoomTerrain(room.name);
   const blocked = new Set<number>();
   for (const structure of getRoomStructures(room)) {

@@ -23,8 +23,7 @@ import { Priority } from "../priorities/priorities";
 import { profile } from "../profiler/decorator";
 import { Cartographer } from "../utilities/Cartographer";
 import { HiveCluster } from "./_HiveCluster";
-import { sortBy } from "es-toolkit/compat";
-import { compact, last } from "es-toolkit";
+import { compact } from "es-toolkit";
 
 export const MAX_OBSERVE_DISTANCE = 4;
 
@@ -117,9 +116,20 @@ export class CommandCenter extends HiveCluster {
       this.nuker!,
       ...this.towers,
     ]);
-    const numNearbyStructures = (pos: RoomPosition) =>
-      proximateStructures.filter((s) => s.pos.isNearTo(pos) && !s.pos.isEqualTo(pos)).length;
-    return last(sortBy(getRoomPositionNeighbors(this.storage.pos), numNearbyStructures))!;
+    const neighbors = getRoomPositionNeighbors(this.storage.pos);
+    let best = neighbors[0];
+    let mostNearby = -1;
+    for (const pos of neighbors) {
+      let nearby = 0;
+      for (const structure of proximateStructures) {
+        if (structure.pos.isNearTo(pos) && !structure.pos.isEqualTo(pos)) nearby++;
+      }
+      if (nearby >= mostNearby) {
+        best = pos;
+        mostNearby = nearby;
+      }
+    }
+    return best;
   }
 
   /* Register a link transfer store if the link is sufficiently full */

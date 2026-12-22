@@ -1,15 +1,10 @@
-import { classMembers } from "./helpers/source";
+import { classMembers, transpile } from "./helpers/source";
 import type { TestScope } from "./helpers/types";
 import { test } from "vite-plus/test";
 import { createGameRuntime } from "./helpers/game-runtime";
 
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import ts from "typescript";
-const compile = (source: string) =>
-  ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2017 },
-  }).outputText;
 function method(file: string, className: string, name: string) {
   return classMembers(file, className, [name]);
 }
@@ -20,7 +15,7 @@ test("signature accepts unbranded text, retaining the length check", () => {
     DEFAULT_OVERMIND_SIGNATURE: "星海为途，长路有光",
   };
   vm.runInNewContext(
-    compile(
+    transpile(
       "class Console {" +
         method("src/console/Console.ts", "OvermindConsole", "setSignature") +
         "};exports.Console=Console;",

@@ -4,7 +4,7 @@ import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
 import ts from "typescript";
 import { remove } from "es-toolkit";
-import { classMembers } from "./helpers/source";
+import { classMembers, transpile } from "./helpers/source";
 import { createGameRuntime } from "./helpers/game-runtime";
 import { constants } from "./helpers/constants";
 
@@ -221,6 +221,30 @@ test("room and creep caches preserve object shape, cache empty results, and expi
   assert.deepEqual(Reflect.ownKeys(creep), ["body"]);
 });
 
+test("a room scan also seeds the ID cache and missing structures leave the survivor order intact", () => {
+  const scope = roomStructuresScope();
+  const game = createGameRuntime(scope);
+  const rooms = game.load("Room");
+  const structures = game.load("RoomStructures");
+  const roads = ["a", "b", "c"].map((id) => ({ id, structureType: constants.STRUCTURE_ROAD }));
+  for (const road of roads) scope.Game.objects[road.id] = road;
+  let scans = 0;
+  const room = {
+    name: "W1N1",
+    find(type: number) {
+      assert.equal(type, constants.FIND_STRUCTURES);
+      scans++;
+      return roads;
+    },
+  };
+  assert.equal(rooms.getRoomStructures(room), roads);
+  assert.deepEqual(structures.getRoomRoads(room), roads);
+  scope.Game.time++;
+  delete scope.Game.objects.b;
+  assert.deepEqual(structures.getRoomRoads(room), [roads[0], roads[2]]);
+  assert.equal(scans, 1);
+});
+
 test("cached undefined singletons resolve once per tick, separate room objects, and refresh expired IDs", () => {
   const scope: TestScope = roomStructuresScope(),
     api = scope.helpers;
@@ -402,7 +426,7 @@ test("task serialization and Zerg task assignment keep real target IDs without a
     "getRoomObjectRef",
     "remove",
     "deref",
-    ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2024 } }).outputText,
+    transpile(source),
   )(output, runtime.scope.Game, runtime.scope.Overmind, getRoomObjectRef, remove, (ref: string) =>
     ref === "new" ? target : null,
   );
@@ -416,4 +440,38 @@ test("task serialization and Zerg task assignment keep real target IDs without a
   worker.task = { target, proto: { _target: { ref: "new" } } };
   assert.deepEqual(runtime.scope.Overmind.cache.targets, { old: ["other"], new: ["worker"] });
   assert.deepEqual(worker.memory.task._target, { ref: "new" });
+});
+
+test("drop lookups expire each tick and combined totals leave live stores untouched", () => {
+  const { load, scope } = createGameRuntime({ Game: { time: 1, rooms: { W1N1: {} } } });
+  const { getPositionDrops, storeWithDrops } = load("drops");
+  let resources = [
+    { resourceType: "energy", amount: 10 },
+    { resourceType: "H", amount: 3 },
+    { resourceType: "energy", amount: 5 },
+  ];
+  let lookups = 0;
+  const pos = Object.freeze({
+    roomName: "W1N1",
+    lookFor(type: string) {
+      assert.equal(type, constants.LOOK_RESOURCES);
+      lookups++;
+      return resources;
+    },
+  });
+  const live = Object.freeze({ energy: 40, O: 20 });
+  const drops = getPositionDrops(pos);
+  assert.deepEqual(storeWithDrops(drops, live), { energy: 55, H: 3, O: 20 });
+  assert.deepEqual(storeWithDrops(drops), { energy: 15, H: 3 });
+  assert.equal(getPositionDrops(pos), drops);
+  assert.equal(lookups, 1);
+  scope.Game.time++;
+  resources = [];
+  assert.deepEqual(storeWithDrops(getPositionDrops(pos)), { energy: 0 });
+  assert.equal(getPositionDrops(pos), getPositionDrops(pos));
+  assert.equal(lookups, 2);
+  scope.Game.time++;
+  delete scope.Game.rooms.W1N1;
+  assert.deepEqual(storeWithDrops(getPositionDrops(pos), live), live);
+  assert.equal(lookups, 2);
 });

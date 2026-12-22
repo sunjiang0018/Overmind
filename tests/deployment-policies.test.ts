@@ -1,15 +1,13 @@
 import assert from "node:assert/strict";
-import ts from "typescript";
 import { test } from "vite-plus/test";
-import { classMembers } from "./helpers/source";
+import { classMembers, transpile } from "./helpers/source";
 import { constants } from "./helpers/constants";
 import type { TestScope } from "./helpers/types";
 
 function subject(file: string, name: string, members: string[], scope: TestScope = {}): TestScope {
-  const code = ts.transpileModule(
+  const code = transpile(
     `class Subject { ${classMembers(file, name, members)} } return new Subject();`,
-    { compilerOptions: { target: ts.ScriptTarget.ES2024 } },
-  ).outputText;
+  );
   return new Function("scope", `with (scope) { ${code} }`)({ ...constants, ...scope });
 }
 

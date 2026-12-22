@@ -266,3 +266,44 @@ test("market listings and extensions pay only the 5% fee in whole resource units
   assert.equal(maintain(), 0);
   assert.deepEqual(calls, [1000, 1000]);
 });
+
+test("market cache retains price extrema per side and resource and excludes small or own active orders", () => {
+  const { context, trader } = scenario();
+  const { market } = context.Game;
+  market.orders = { own: { id: "own", active: true }, inactive: { id: "inactive", active: false } };
+  const book = [
+    { id: "own", type: "buy", resourceType: "H", amount: 10000, price: 100 },
+    { id: "small", type: "sell", resourceType: "H", amount: 999, price: 1 },
+    { id: "a", type: "buy", resourceType: "H", amount: 1000, price: 4 },
+    { id: "b", type: "sell", resourceType: "H", amount: 1000, price: 10 },
+    { id: "c", type: "buy", resourceType: "H", amount: 2000, price: 3 },
+    { id: "d", type: "buy", resourceType: "H", amount: 2000, price: 5 },
+    { id: "e", type: "sell", resourceType: "O", amount: 2000, price: 7 },
+    { id: "inactive", type: "sell", resourceType: "H", amount: 1000, price: 8 },
+  ];
+  market.getAllOrders = (filter: (order: (typeof book)[number]) => boolean) => book.filter(filter);
+  trader.buildMarketCache();
+  const cache = trader.memory.cache;
+  assert.deepEqual({ ...cache.buy.H }, { high: 5, low: 3 });
+  assert.deepEqual({ ...cache.sell.H }, { high: 10, low: 8 });
+  assert.deepEqual({ ...cache.sell.O }, { high: 7, low: 7 });
+  assert.equal(cache.buy.O, undefined);
+  assert.equal(cache.tick, context.Game.time);
+  book.length = 0;
+  trader.buildMarketCache();
+  assert.deepEqual(Object.keys(trader.memory.cache.buy), []);
+  assert.deepEqual(Object.keys(trader.memory.cache.sell), []);
+});
+
+test("market history uses the newest quote and volume-weighted prices within each resource", () => {
+  const { context, trader } = scenario();
+  context.Game.market.getHistory = () => [
+    { resourceType: "H", date: "2026-12-02", volume: 3, avgPrice: 6, stddevPrice: 2 },
+    { resourceType: "O", date: "2026-12-01", volume: 1, avgPrice: 10, stddevPrice: 1 },
+    { resourceType: "H", date: "2026-12-01", volume: 1, avgPrice: 2, stddevPrice: 0 },
+  ];
+  trader.buildMarketHistoryCache();
+  const { H, O } = trader.memory.cache.history;
+  assert.deepEqual({ ...H }, { avg: 6, std: 2, avg14: 5, std14: 2 });
+  assert.equal(O.avg14, 10);
+});

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import vm from "node:vm";
 import { spawnSync } from "node:child_process";
 import { loadBundle } from "../helpers/screeps-runtime";
 
@@ -36,6 +37,7 @@ test.each([
       assert.equal(fs.existsSync(sentinel), false);
       assert.deepEqual(fs.readdirSync(directory), ["main.js"]);
       const runtime = loadBundle(output);
+      assert.equal(vm.runInContext("GameCache.name", runtime.context), "GameCache");
       assert.deepEqual(Object.keys(runtime.context.module.exports), ["loop"]);
       runtime.tick();
       assert.equal(runtime.context.Overmind.exceptions.length, 0);

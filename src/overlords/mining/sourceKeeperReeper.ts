@@ -126,7 +126,7 @@ export class SourceReaperOverlord extends CombatOverlord {
       // Kite around ranged invaders until a defender arrives
       if (
         getRoomInvaders(this.room).length > 2 &&
-        this.defenders.filter((def) => def.room == this.room).length == 0
+        !this.defenders.some((def) => def.room == this.room)
       ) {
         reaper.kite(
           getRoomHostiles(this.room).filter((h) => h.getActiveBodyparts(RANGED_ATTACK) > 0),

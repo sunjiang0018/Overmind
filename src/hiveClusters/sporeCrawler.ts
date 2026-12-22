@@ -204,7 +204,7 @@ export class SporeCrawler extends HiveCluster {
       });
       if (
         Game.time % 21 == 0 &&
-        possibleTargets.filter((target) => target.hits < target.hitsMax / 2).length == 0
+        !possibleTargets.some((target) => target.hits < target.hitsMax / 2)
       ) {
         // console.log('Scattershotting!');
         return this.scatterShot(possibleTargets);

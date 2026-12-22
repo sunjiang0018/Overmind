@@ -110,7 +110,7 @@ export class ExtractorOverlord extends Overlord {
     if (!this.container && this.shouldHaveContainer()) {
       const containerSite = this.pos
         .findInRange(FIND_MY_CONSTRUCTION_SITES, 2)
-        .filter((site) => site.structureType == STRUCTURE_CONTAINER)[0];
+        .find((site) => site.structureType == STRUCTURE_CONTAINER);
       if (!containerSite) {
         const containerPos = this.calculateContainerPos();
         log.info(`${this.print}: building container at ${getRoomPositionPrint(containerPos)}`);

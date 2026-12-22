@@ -1,12 +1,10 @@
+import { transpile } from "./helpers/source";
 import type { TestScope } from "./helpers/types";
 import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
-import ts from "typescript";
-const code = ts.transpileModule(fs.readFileSync("src/utilities/pixels.ts", "utf8"), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS },
-}).outputText;
+const code = transpile(fs.readFileSync("src/utilities/pixels.ts", "utf8"));
 function setup(bucket: number, codeResult = 0) {
   let calls = 0;
   const ctx: TestScope = {

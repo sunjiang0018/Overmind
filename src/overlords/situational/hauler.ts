@@ -181,7 +181,7 @@ export class HaulingOverlord extends Overlord {
     // TODO: fix the way this is done
     if (
       this.directive.memory.totalResources == 0 &&
-      this.haulers.filter((hauler) => sum(Object.values(hauler.store)) > 0).length == 0
+      !this.haulers.some((hauler) => sum(Object.values(hauler.store)) > 0)
     ) {
       this.directive.remove();
     }

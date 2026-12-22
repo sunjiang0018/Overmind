@@ -79,7 +79,7 @@ export class DirectiveStronghold extends Directive {
         <StructureInvaderCore>this._core ||
         this.room
           .find(FIND_HOSTILE_STRUCTURES)
-          .filter((struct) => struct.structureType == STRUCTURE_INVADER_CORE)[0]
+          .find((struct) => struct.structureType == STRUCTURE_INVADER_CORE)
       );
     }
   }
@@ -146,10 +146,9 @@ export class DirectiveStronghold extends Directive {
     const lootSpots = this.getResourcePickupLocations();
     if (lootSpots && lootSpots.length > 0) {
       lootSpots.forEach((spot) => {
-        const isRamparted =
-          spot.pos
-            .lookFor(LOOK_STRUCTURES)
-            .filter((struct) => struct.structureType == STRUCTURE_RAMPART).length > 0;
+        const isRamparted = spot.pos
+          .lookFor(LOOK_STRUCTURES)
+          .some((struct) => struct.structureType == STRUCTURE_RAMPART);
         if (isRamparted) {
           DirectiveModularDismantle.createIfNotPresent(spot.pos, "pos");
         } else {
@@ -158,10 +157,9 @@ export class DirectiveStronghold extends Directive {
       });
 
       const openingToCore = roomPositionGetPositionAtDirection(this.pos, TOP);
-      const isRamparted =
-        openingToCore
-          .lookFor(LOOK_STRUCTURES)
-          .filter((struct) => struct.structureType == STRUCTURE_RAMPART).length > 0;
+      const isRamparted = openingToCore
+        .lookFor(LOOK_STRUCTURES)
+        .some((struct) => struct.structureType == STRUCTURE_RAMPART);
       if (isRamparted) {
         DirectiveModularDismantle.createIfNotPresent(openingToCore, "pos");
       }

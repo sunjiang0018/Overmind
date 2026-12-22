@@ -1,15 +1,11 @@
-import { classMembers } from "./helpers/source";
+import { classMembers, transpile } from "./helpers/source";
 import type { TestScope } from "./helpers/types";
 import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import ts from "typescript";
 function load(file: string, name: string, methods: string[], context: TestScope) {
   const src = `class ${name}{${classMembers(file, name, methods)}};globalThis.Subject=${name};`;
-  vm.runInNewContext(
-    ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2024 } }).outputText,
-    context,
-  );
+  vm.runInNewContext(transpile(src), context);
   return context.Subject;
 }
 function network() {

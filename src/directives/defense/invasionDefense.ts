@@ -134,7 +134,7 @@ export class DirectiveInvasionDefense extends Directive {
       getRoomHostiles(this.room).length == 0 &&
       Game.time - this.memory.safeSince > this.safeEndTime
     ) {
-      if (getRoomCreeps(this.room).filter((creep) => creep.hits < creep.hitsMax).length == 0) {
+      if (!getRoomCreeps(this.room).some((creep) => creep.hits < creep.hitsMax)) {
         this.remove();
       }
     } else if (Game.time - this.memory.safeSince > 3000) {

@@ -21,7 +21,7 @@ import { getCacheExpiration, onPublicServer, posFromReadableName } from "../util
 import { RoomPlanner } from "./RoomPlanner";
 import { shortestMineRoad } from "./mineRoad";
 import { getPlannedMiningLinks, usesFinalRoadPlan } from "../~settings";
-import { compact, groupBy, memoize, remove, uniq } from "es-toolkit";
+import { compact, memoize, remove, uniq } from "es-toolkit";
 import { range, sortBy } from "es-toolkit/compat";
 
 export interface RoadPlannerMemory {
@@ -386,10 +386,10 @@ export class RoadPlanner {
       }
     }
     const allRoadPos: RoomPosition[] = compact(this.roadPositions.concat(roomPlannerRoads));
-    const allRoadPosByRoomName = groupBy(allRoadPos, (pos) => pos.roomName);
+    const allRoadPosByRoomName = Map.groupBy(allRoadPos, (pos) => pos.roomName);
     this.memory.roadCoordsPacked = {};
-    for (const roomName in allRoadPosByRoomName) {
-      this.memory.roadCoordsPacked[roomName] = packCoordList(allRoadPosByRoomName[roomName]);
+    for (const [roomName, positions] of allRoadPosByRoomName) {
+      this.memory.roadCoordsPacked[roomName] = packCoordList(positions);
     }
     // Keep the whole authorized lane through temporary loss of vision or an incomplete search.
     for (const [roomName, roads] of Object.entries(this.memory.fixedOutpostRoads ?? {})) {

@@ -31,3 +31,15 @@ export function classMembers(
     })
     .join("\n");
 }
+
+// The TypeScript 6 compiler API uses ESNext for native syntax and the bot's legacy decorators.
+export function transpile(source: string): string {
+  return ts.transpileModule(source, {
+    compilerOptions: {
+      target: ts.ScriptTarget.ESNext,
+      module: ts.ModuleKind.CommonJS,
+      experimentalDecorators: true,
+      useDefineForClassFields: false,
+    },
+  }).outputText;
+}

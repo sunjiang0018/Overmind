@@ -1,11 +1,10 @@
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
-const root = fileURLToPath(new URL("../", import.meta.url));
-const config = ts.readConfigFile(path.join(root, "tests/tsconfig.json"), ts.sys.readFile);
+const root = path.resolve(import.meta.dirname, "..");
+const config = ts.readConfigFile(path.join(root, "tsconfig.ts6.json"), ts.sys.readFile);
 if (config.error) throw new Error(ts.flattenDiagnosticMessageText(config.error.messageText, "\n"));
-const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, path.join(root, "tests"));
+const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, root);
 if (parsed.errors.length) {
   throw new Error(
     parsed.errors

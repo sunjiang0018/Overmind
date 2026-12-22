@@ -101,15 +101,13 @@ export function colonyDefenseTarget(
   colony: Colony,
   candidates = getRoomPlayerHostiles(colony.room),
 ): Creep | undefined {
-  return candidates
-    .slice()
-    .sort(
-      (a, b) =>
-        Number(b.getActiveBodyparts(CLAIM) > 0 && b.pos.getRangeTo(colony.controller) <= 5) -
-          Number(a.getActiveBodyparts(CLAIM) > 0 && a.pos.getRangeTo(colony.controller) <= 5) ||
-        a.hits - b.hits ||
-        a.id.localeCompare(b.id),
-    )[0];
+  return candidates.toSorted(
+    (a, b) =>
+      Number(b.getActiveBodyparts(CLAIM) > 0 && b.pos.getRangeTo(colony.controller) <= 5) -
+        Number(a.getActiveBodyparts(CLAIM) > 0 && a.pos.getRangeTo(colony.controller) <= 5) ||
+      a.hits - b.hits ||
+      a.id.localeCompare(b.id),
+  )[0];
 }
 
 export function colonyRampartTarget(colony: Colony): number {

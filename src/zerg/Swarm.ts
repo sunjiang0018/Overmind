@@ -884,7 +884,7 @@ export class Swarm implements ProtoSwarm {
         getRoomOwner(room) && !isRoomMine(room) ? getRoomTowers(room) : [],
       ),
     );
-    if (allHostiles.filter((h) => this.minRangeTo(h)).length > 0 || allTowers.length > 0) {
+    if (allHostiles.some((h) => this.minRangeTo(h)) || allTowers.length > 0) {
       this.memory.lastInDanger = Game.time;
     }
     const allAvoidGoals = flatten(
@@ -893,7 +893,7 @@ export class Swarm implements ProtoSwarm {
     const result = Movement.swarmCombatMove(this, [], allAvoidGoals);
 
     if (result == NO_ACTION) {
-      const safeRoom = this.rooms.filter((room) => !getRoomOwner(room) || isRoomMine(room))[0];
+      const safeRoom = this.rooms.find((room) => !getRoomOwner(room) || isRoomMine(room));
       if (safeRoom && !this.safelyInRoom(safeRoom.name)) {
         if (Game.time < (this.memory.lastInDanger || 0) + 3) {
           return this.goToRoom(safeRoom.name);

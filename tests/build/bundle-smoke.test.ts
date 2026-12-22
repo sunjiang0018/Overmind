@@ -224,3 +224,40 @@ test("cache refresh groups creep assignments with missing and reserved memory ke
   assert.equal(overlords.mine.__proto__[0], "assigned");
   assert.equal(overlords.undefined.worker[0], "unassigned");
 });
+
+test("the creep index preserves parent targets and drops stale assignments on refresh", () => {
+  const { context } = loadBundle(bundle);
+  const cache = context.Overmind.cache;
+  const task = { _target: { ref: "container" }, _parent: { _target: { ref: "constructor" } } };
+  const memory = { C: "W1N1", O: "__proto__", role: "hauler", task };
+  const first = { name: "first", memory };
+  const second = { name: "second", memory: { ...memory, task: task._parent } };
+  context.Game.creeps = { first, second };
+  cache.build();
+  assert.deepEqual(Array.from(cache.overlords.__proto__.hauler), ["first", "second"]);
+  assert.deepEqual(Array.from(cache.targets.container), ["first"]);
+  assert.deepEqual(Array.from(cache.targets.constructor), ["first", "second"]);
+  context.Game.creeps = { second };
+  second.memory.O = "new";
+  cache.refresh();
+  assert.deepEqual(Array.from(cache.creepsByColony.W1N1), [second]);
+  assert.equal(cache.overlords.__proto__, undefined);
+  assert.deepEqual(Array.from(cache.overlords.new.hauler), ["second"]);
+  assert.equal(cache.targets.container, undefined);
+  assert.deepEqual(Array.from(cache.targets.constructor), ["second"]);
+});
+
+test("grouped overlords retain the global priority order and stable ties after registration", () => {
+  const { context } = loadBundle(bundle);
+  const overseer = context.Overmind.overseer;
+  const home = { name: "W1N1" };
+  const other = { name: "W2N2" };
+  const slow = { colony: home, priority: 5 };
+  const first = { colony: home, priority: 2 };
+  const second = { colony: home, priority: 2 };
+  for (const overlord of [slow, first, { colony: other, priority: 1 }, second]) {
+    overseer.registerOverlord(overlord);
+  }
+  overseer.ensureOverlordsCached();
+  assert.deepEqual(Array.from(overseer.getOverlordsForColony(home)), [first, second, slow]);
+});

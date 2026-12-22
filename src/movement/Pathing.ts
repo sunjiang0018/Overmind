@@ -18,7 +18,7 @@ import { isAlly } from "../utilities/utils";
 import { AnyZerg } from "../zerg/AnyZerg";
 import { normalizePos } from "./helpers";
 import { SwarmMoveOptions } from "./Movement";
-import { last, pick, uniq } from "es-toolkit";
+import { pick, uniq } from "es-toolkit";
 import { defaults, minBy, range } from "es-toolkit/compat";
 
 export type FIND_EXIT_PORTAL = 42;
@@ -207,7 +207,7 @@ export class Pathing {
       });
       // if the path is incomplete then we'll let it get handled at the end of this method
       if (!path1ret.incomplete) {
-        const lastPosInPath = last(path1ret.path);
+        const lastPosInPath = path1ret.path.at(-1);
         const usedPortal =
           lastPosInPath && portals.find((portal) => portal.pos.isEqualTo(lastPosInPath));
         if (usedPortal) {

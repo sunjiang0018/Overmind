@@ -1,8 +1,8 @@
-import { isPositionVisible } from "../../game/RoomPosition";
+import { getPositionDrops, storeWithDrops } from "../../game/drops";
 import { log } from "../../console/log";
 import { profile } from "../../profiler/decorator";
 import { Directive } from "../Directive";
-import { groupBy, sum, sumBy } from "es-toolkit";
+import { sum } from "es-toolkit";
 
 interface DirectiveDropMemory extends FlagMemory {
   amount: number;
@@ -19,7 +19,6 @@ export class DirectiveDrop extends Directive {
   static secondaryColor = COLOR_GREEN;
 
   private _store: ResourceAmounts | undefined;
-  private _drops: { [resourceType: string]: Resource[] };
 
   memory: DirectiveDropMemory;
 
@@ -36,33 +35,8 @@ export class DirectiveDrop extends Directive {
     return Overmind.cache.targets[this.ref];
   }
 
-  private get drops(): { [resourceType: string]: Resource[] } {
-    if (!isPositionVisible(this.pos)) {
-      return {};
-    }
-    if (!this._drops) {
-      const drops = (this.pos.lookFor(LOOK_RESOURCES) || []) as Resource[];
-      this._drops = groupBy(drops, (drop) => drop.resourceType);
-    }
-    return this._drops;
-  }
-
   get store(): ResourceAmounts {
-    if (!this._store) {
-      // Merge the "storage" of drops with the store of structure
-      const store: { [resourceType: string]: number } = { energy: 0 };
-      // Merge with drops
-      for (const resourceType of Object.keys(this.drops ?? {}) as ResourceConstant[]) {
-        const totalResourceAmount = sumBy(this.drops[resourceType], (drop) => drop.amount);
-        if (store[resourceType]) {
-          store[resourceType]! += totalResourceAmount;
-        } else {
-          store[resourceType] = totalResourceAmount;
-        }
-      }
-      this._store = store;
-    }
-    return this._store;
+    return (this._store ??= storeWithDrops(getPositionDrops(this.pos)));
   }
 
   refresh(): void {

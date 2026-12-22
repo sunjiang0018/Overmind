@@ -10,11 +10,7 @@ export function createTickCache<K extends object, V>(create: (key: K) => V): (ke
       tick = Game.time;
       values = new WeakMap<K, V>();
     }
-    const cached = values.get(key);
-    // An absent singleton is a valid cached result too.
-    if (cached !== undefined || values.has(key)) return cached as V;
-    const value = create(key);
-    values.set(key, value);
-    return value;
+    // Fast path for populated caches. The native lookup also handles cached undefined.
+    return values.get(key) ?? values.getOrInsertComputed(key, create);
   };
 }

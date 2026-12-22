@@ -1,20 +1,10 @@
+import { transpile } from "./helpers/source";
 import type { TestScope } from "./helpers/types";
 import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import ts from "typescript";
 function requested(owner: string | undefined, remaining: number) {
-  const code = ts.transpileModule(
-    fs.readFileSync("src/overlords/colonization/reserver.ts", "utf8"),
-    {
-      compilerOptions: {
-        module: ts.ModuleKind.CommonJS,
-        target: ts.ScriptTarget.ES2024,
-        useDefineForClassFields: false,
-        experimentalDecorators: true,
-      },
-    },
-  ).outputText;
+  const code = transpile(fs.readFileSync("src/overlords/colonization/reserver.ts", "utf8"));
   const deps: TestScope = {
     "../Overlord": { Overlord: class {} },
     "../../profiler/decorator": { profile: <T>(x: T) => x },

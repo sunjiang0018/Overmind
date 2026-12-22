@@ -10,8 +10,8 @@ import { Abathur } from "../resources/Abathur";
 import { alignedNewline, bullet, leftArrow, rightArrow } from "../utilities/stringConstants";
 import { printRoomName } from "../utilities/utils";
 import { RESERVE_CREDITS } from "../~settings";
-import { defaults, max, maxBy, min, minBy, sortBy } from "es-toolkit/compat";
-import { groupBy, last, sumBy } from "es-toolkit";
+import { defaults, maxBy, minBy, sortBy } from "es-toolkit/compat";
+import { sumBy } from "es-toolkit";
 
 interface DirectDeal {
   order: Order;
@@ -201,37 +201,30 @@ export class TraderJoe implements ITradeNetwork {
   private buildMarketCache(verbose = false, orderThreshold = 1000): void {
     this.debug("Building market cache");
     this.invalidateMarketCache();
-    const myActiveOrderIDs = Object.values(Game.market.orders ?? {})
-      .filter((order) => order.active)
-      .map((order) => order.id);
-    const allOrders = Game.market.getAllOrders(
-      (order) => !myActiveOrderIDs.includes(order.id) && order.amount >= orderThreshold,
-    ); // don't include tiny orders
-    const groupedBuyOrders = groupBy(
-      allOrders.filter((o) => o.type == ORDER_BUY),
-      (o) => o.resourceType,
-    );
-    const groupedSellOrders = groupBy(
-      allOrders.filter((o) => o.type == ORDER_SELL),
-      (o) => o.resourceType,
-    );
-    for (const [resourceType, orders] of Object.entries(groupedBuyOrders)) {
-      // Store buy order with maximum price in cache
-      const prices = orders.map((o) => o.price);
-      const high = max(prices) ?? -Infinity;
-      const low = min(prices) ?? Infinity;
-      if (verbose) console.log(`${resourceType} BUY: high: ${high}  low: ${low}`);
-      // this.memory.cache.buy[resourceType] = minBy(groupedBuyOrders[resourceType], (o:Order) => -1 * o.price);
-      this.memory.cache.buy[resourceType] = { high: high, low: low };
+    const myActiveOrderIDs = new Set<string>();
+    for (const order of Object.values(Game.market.orders ?? {})) {
+      if (order.active) myActiveOrderIDs.add(order.id);
     }
-    for (const [resourceType, orders] of Object.entries(groupedSellOrders)) {
-      // Store sell order with minimum price in cache
-      const prices = orders.map((o) => o.price);
-      const high = max(prices) ?? -Infinity;
-      const low = min(prices) ?? Infinity;
-      if (verbose) console.log(`${resourceType} SELL: high: ${high}  low: ${low}`);
-      // this.memory.cache.sell[resourceType] = minBy(groupedSellOrders[resourceType], (o:Order) => o.price);
-      this.memory.cache.sell[resourceType] = { high: high, low: low };
+    const allOrders = Game.market.getAllOrders(
+      (order) => order.amount >= orderThreshold && !myActiveOrderIDs.has(order.id),
+    );
+    const { buy, sell } = this.memory.cache;
+    const sides = { [ORDER_BUY]: buy, [ORDER_SELL]: sell };
+    for (const { type, resourceType, price } of allOrders) {
+      const quotes = sides[type];
+      if (!quotes) continue;
+      const range = quotes[resourceType];
+      if (!range) quotes[resourceType] = { high: price, low: price };
+      else if (price > range.high) range.high = price;
+      else if (price < range.low) range.low = price;
+    }
+    if (verbose) {
+      for (const [resource, { high, low }] of Object.entries(buy)) {
+        console.log(`${resource} BUY: high: ${high}  low: ${low}`);
+      }
+      for (const [resource, { high, low }] of Object.entries(sell)) {
+        console.log(`${resource} SELL: high: ${high}  low: ${low}`);
+      }
     }
     this.memory.cache.tick = Game.time;
   }
@@ -241,23 +234,21 @@ export class TraderJoe implements ITradeNetwork {
    */
   private buildMarketHistoryCache(): void {
     this.debug("Building market history cache");
-    const history = Game.market.getHistory();
-    const historyByResource = groupBy(history, (hist) => hist.resourceType);
+    const historyByResource = Map.groupBy(Game.market.getHistory(), (hist) => hist.resourceType);
     // Compute stats for each resource
-    for (const [resource, history] of Object.entries(historyByResource)) {
+    for (const [resource, history] of historyByResource) {
       const resourceHistory = sortBy(history, (hist) => hist.date); // oldest to newest
 
       // Get average price and standard deviation for today
-      const { avgPrice: avg, stddevPrice: std } = last(resourceHistory)!;
+      const { avgPrice: avg, stddevPrice: std } = resourceHistory.at(-1)!;
 
       // Compute average price over last 14 days
-      const avg14 =
-        sumBy(resourceHistory, (hist) => hist.avgPrice * hist.volume) /
-        sumBy(resourceHistory, (hist) => hist.volume); // this could be Infinity
+      const volume = sumBy(resourceHistory, (hist) => hist.volume);
+      const avg14 = sumBy(resourceHistory, (hist) => hist.avgPrice * hist.volume) / volume; // this could be Infinity
       // Compute average standard deviation over last 14 days using Bessel-corrected variance summation
       const std14 = Math.sqrt(
         sumBy(resourceHistory, (h) => h.volume * (h.avgPrice - avg14) ** 2 + h.stddevPrice ** 2) /
-          sumBy(resourceHistory, (h) => h.volume),
+          volume,
       ); // this could be Infinity
       this.memory.cache.history[resource] = {
         avg,
@@ -409,7 +400,7 @@ export class TraderJoe implements ITradeNetwork {
       return Infinity;
     }
 
-    const orders = groupBy(
+    const orders = Map.groupBy(
       this.roomOrders(room, { resourceType: resource }, 100),
       (order) => order.type,
     );
@@ -419,8 +410,8 @@ export class TraderJoe implements ITradeNetwork {
       const price = this.adjustedOrderPrice(order, amount, cost);
       return Number.isFinite(price) ? price : undefined;
     };
-    const highestBuyOrder = maxBy(orders[ORDER_BUY], quote);
-    const lowestSellOrder = minBy(orders[ORDER_SELL], quote);
+    const highestBuyOrder = maxBy(orders.get(ORDER_BUY), quote);
+    const lowestSellOrder = minBy(orders.get(ORDER_SELL), quote);
     if (!highestBuyOrder || !lowestSellOrder) {
       log.error(`No buy orders or no sell orders for ${resource}!`);
       return Infinity;

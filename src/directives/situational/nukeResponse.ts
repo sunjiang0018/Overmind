@@ -59,10 +59,7 @@ export class DirectiveNukeResponse extends Directive {
     if (colony && colony.assets.energy < 200000) {
       dontReinforce.push(STRUCTURE_EXTENSION);
     }
-    return (
-      pos.lookFor(LOOK_STRUCTURES).filter((s) => !dontReinforce.includes(s.structureType)).length >
-      0
-    );
+    return pos.lookFor(LOOK_STRUCTURES).some((s) => !dontReinforce.includes(s.structureType));
   }
 
   run(): void {

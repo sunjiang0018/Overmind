@@ -1,21 +1,14 @@
+import { transpile } from "./helpers/source";
 import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import ts from "typescript";
 import type { TestScope } from "./helpers/types";
 import { constants } from "./helpers/constants";
 import * as toolkit from "es-toolkit";
 import * as compat from "es-toolkit/compat";
 
 function load(file: string, deps: TestScope, scope: TestScope = {}) {
-  const code = ts.transpileModule(fs.readFileSync(file, "utf8"), {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2024,
-      useDefineForClassFields: false,
-      experimentalDecorators: true,
-    },
-  }).outputText;
+  const code = transpile(fs.readFileSync(file, "utf8"));
   const out: TestScope = {};
   const globals = { ...constants, ...scope };
   new Function("scope", `with(scope){return function(exports,require){${code}}}`)(globals)(

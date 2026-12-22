@@ -24,7 +24,7 @@ import { Swarm } from "../zerg/Swarm";
 import { Zerg } from "../zerg/Zerg";
 import { getTerrainCosts, isExit, normalizePos, sameCoord } from "./helpers";
 import { Pathing, PathOptions } from "./Pathing";
-import { compact, flatten, last, uniq } from "es-toolkit";
+import { compact, flatten, uniq } from "es-toolkit";
 import { defaults, minBy, sortBy } from "es-toolkit/compat";
 
 export const CROSSING_PORTAL = 21;
@@ -495,11 +495,9 @@ export class Movement {
             // If creep is doing a task, only push out of way if it can go somewhere else in range
             const targetPos = pushee.task.targetPos;
             const targetRange = pushee.task.settings.targetRange;
-            return (
-              roomPositionAvailableNeighbors(pushee.pos)
-                .concat(pusher.pos)
-                .filter((pos) => pos.getRangeTo(targetPos) <= targetRange).length > 0
-            );
+            return roomPositionAvailableNeighbors(pushee.pos)
+              .concat(pusher.pos)
+              .some((pos) => pos.getRangeTo(targetPos) <= targetRange);
           } else if (!pushee.isMoving) {
             // push creeps out of the way if they're idling
             return true;
@@ -1392,7 +1390,7 @@ export class Movement {
         if (ret.path.length == 0) {
           return NO_ACTION;
         }
-        moveData.destination = last(ret.path)!;
+        moveData.destination = ret.path.at(-1)!;
         moveData.path = Pathing.serializePath(creep.pos, ret.path);
       }
 

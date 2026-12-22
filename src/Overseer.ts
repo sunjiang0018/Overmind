@@ -73,7 +73,7 @@ import {
   MY_USERNAME,
   USE_TRY_CATCH,
 } from "./~settings";
-import { compact, groupBy, remove, sumBy } from "es-toolkit";
+import { compact, remove, sumBy } from "es-toolkit";
 
 // export const DIRECTIVE_CHECK_FREQUENCY = 2;
 
@@ -93,7 +93,7 @@ export class Overseer implements IOverseer {
   private directivesByColony: { [colonyName: string]: Directive[] };
 
   private overlords: Overlord[];
-  private overlordsByColony: { [col: string]: Overlord[] };
+  private overlordsByColony: Map<string, Overlord[]>;
 
   private _directiveCached: boolean;
   private _overlordsCached: boolean;
@@ -113,7 +113,7 @@ export class Overseer implements IOverseer {
     Mem.wrap(Memory, "overseer", getDefaultOverseerMemory);
     this.directives = [];
     this.overlords = [];
-    this.overlordsByColony = {};
+    this.overlordsByColony = new Map();
     this._overlordsCached = false;
     this.notifier = new Notifier();
     this.combatPlanner = new CombatPlanner();
@@ -160,12 +160,14 @@ export class Overseer implements IOverseer {
 
   private ensureDirectivesCached(): void {
     if (!this._directiveCached) {
-      this.directivesByType = groupBy(this.directives, (directive) => directive.directiveName);
-      this.directivesByRoom = groupBy(this.directives, (directive) => directive.pos.roomName);
-      this.directivesByColony = groupBy(
-        this.directives,
-        (directive) => directive.colony.name || "none",
-      );
+      this.directivesByType = Object.create(null);
+      this.directivesByRoom = Object.create(null);
+      this.directivesByColony = Object.create(null);
+      for (const directive of this.directives) {
+        (this.directivesByType[directive.directiveName] ??= []).push(directive);
+        (this.directivesByRoom[directive.pos.roomName] ??= []).push(directive);
+        (this.directivesByColony[directive.colony.name || "none"] ??= []).push(directive);
+      }
       this._directiveCached = true;
     }
   }
@@ -198,16 +200,14 @@ export class Overseer implements IOverseer {
   private ensureOverlordsCached(): void {
     if (!this._overlordsCached) {
       this.overlords.sort((o1, o2) => o1.priority - o2.priority);
-      this.overlordsByColony = groupBy(this.overlords, (overlord) => overlord.colony.name);
-      for (const colName in this.overlordsByColony) {
-        this.overlordsByColony[colName].sort((o1, o2) => o1.priority - o2.priority);
-      }
+      // Map.groupBy preserves the priority order within each colony.
+      this.overlordsByColony = Map.groupBy(this.overlords, (overlord) => overlord.colony.name);
       this._overlordsCached = true;
     }
   }
 
   getOverlordsForColony(colony: Colony): Overlord[] {
-    return this.overlordsByColony[colony.name] || [];
+    return this.overlordsByColony.get(colony.name) || [];
   }
 
   // Initialization ==================================================================================================

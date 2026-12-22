@@ -141,10 +141,9 @@ export abstract class AnyZerg {
     if (isPowerCreep(creep)) {
       this.lifetime = POWER_CREEP_LIFE_TIME;
     } else {
-      this.lifetime =
-        creep.body.filter((part) => part.type == CLAIM).length > 0
-          ? CREEP_CLAIM_LIFE_TIME
-          : CREEP_LIFE_TIME;
+      this.lifetime = creep.body.some((part) => part.type == CLAIM)
+        ? CREEP_CLAIM_LIFE_TIME
+        : CREEP_LIFE_TIME;
     }
     this.actionLog = {};
     this.blockMovement = false;

@@ -25,14 +25,14 @@ export class PioneerOverlord extends Overlord {
     this.directive = directive;
     this.pioneers = this.zerg(Roles.pioneer);
     this.spawnSite = this.room
-      ? getRoomConstructionSites(this.room).filter((s) => s.structureType == STRUCTURE_SPAWN)[0]
+      ? getRoomConstructionSites(this.room).find((s) => s.structureType == STRUCTURE_SPAWN)
       : undefined;
   }
 
   refresh() {
     super.refresh();
     this.spawnSite = this.room
-      ? getRoomConstructionSites(this.room).filter((s) => s.structureType == STRUCTURE_SPAWN)[0]
+      ? getRoomConstructionSites(this.room).find((s) => s.structureType == STRUCTURE_SPAWN)
       : undefined;
   }
 

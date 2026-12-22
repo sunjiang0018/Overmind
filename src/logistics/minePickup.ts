@@ -54,7 +54,7 @@ export function planMinePickup(
     return ground + box;
   }
 
-  const arrivals = bookings.slice().sort((a, b) => a.eta - b.eta);
+  const arrivals = bookings.toSorted((a, b) => a.eta - b.eta);
   const inventory = { stored: stock.stored, dropped: stock.dropped };
   let last = 0;
   let index = 0;

@@ -201,9 +201,7 @@ export function roomPositionIsWalkable(position: RoomPosition, ignoreCreeps = fa
     // Are there creeps?
     if (ignoreCreeps == false && position.lookFor(LOOK_CREEPS).length > 0) return false;
     // Are there structures?
-    if (
-      position.lookFor(LOOK_STRUCTURES).filter((s: Structure) => !isStructureWalkable(s)).length > 0
-    )
+    if (position.lookFor(LOOK_STRUCTURES).some((s: Structure) => !isStructureWalkable(s)))
       return false;
   }
   return true;

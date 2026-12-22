@@ -92,9 +92,7 @@ export class PowerDrillOverlord extends CombatOverlord {
 
     //  Handle killing bank
     if (drill.pos.isNearTo(this.directive.powerBank)) {
-      if (!this.partnerMap.get(drill.name)) {
-        this.partnerMap.set(drill.name, []);
-      }
+      this.partnerMap.getOrInsertComputed(drill.name, () => []);
       PowerDrillOverlord.periodicSay(drill, "Drilling⚒️");
       drill.attack(this.directive.powerBank);
     } else {

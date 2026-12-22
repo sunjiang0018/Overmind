@@ -137,7 +137,7 @@ export class OutpostDefenseOverlord extends CombatOverlord {
       return new Set();
     }
     // Keep one capable sentry at a persistent outpost after the threat has passed.
-    const ranked = [...this.hydralisks].sort(
+    const ranked = this.hydralisks.toSorted(
       (a, b) =>
         b.getActiveBodyparts(RANGED_ATTACK) - a.getActiveBodyparts(RANGED_ATTACK) ||
         (b.ticksToLive ?? CREEP_LIFE_TIME) - (a.ticksToLive ?? CREEP_LIFE_TIME),

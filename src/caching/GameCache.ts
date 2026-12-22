@@ -22,55 +22,28 @@ export class GameCache implements ICache {
     );
   }
 
-  private cacheCreepsByColony() {
-    this.creepsByColony = Object.groupBy(Object.values(Game.creeps ?? {}), (creep) =>
-      String(creep.memory[MEM.COLONY]),
-    );
-  }
-
-  /**
-   * Generates a hash table for creeps assigned to each object: key: OLref, val: (key: role, val: names[])
-   */
-  private cacheOverlords() {
-    this.overlords = {};
-    // keys: overlordRef, value: creepNames[]
-    const creepNamesByOverlord = Object.groupBy(Object.keys(Game.creeps ?? {}), (name) =>
-      String(Game.creeps[name].memory[MEM.OVERLORD]),
-    );
-    for (const [ref, names] of Object.entries(creepNamesByOverlord)) {
-      // keys: roleName, value: creepNames[]
-      this.overlords[ref] = Object.groupBy(
-        names!,
-        (name) => (Game.creeps[name] || Game.powerCreeps[name]).memory.role,
-      ) as Record<string, string[]>;
-    }
-  }
-
-  /**
-   * Generates a hash table for targets: key: TargetRef, val: targeting creep names
-   */
-  private cacheTargets() {
-    this.targets = {};
-    for (const i in Game.creeps) {
-      const creep = Game.creeps[i];
-      let task = creep.memory.task;
-      while (task) {
-        if (!this.targets[task._target.ref]) this.targets[task._target.ref] = [];
-        this.targets[task._target.ref].push(creep.name);
-        task = task._parent;
-      }
-    }
-  }
-
   build() {
-    this.cacheCreepsByColony();
-    this.cacheOverlords();
-    this.cacheTargets();
+    this.refresh();
   }
 
   refresh() {
-    this.cacheCreepsByColony();
-    this.cacheOverlords();
-    this.cacheTargets();
+    // Index all three views in one pass. Names and task references may be arbitrary strings.
+    this.creepsByColony = Object.create(null);
+    this.overlords = Object.create(null);
+    this.targets = Object.create(null);
+    for (const name in Game.creeps) {
+      const creep = Game.creeps[name];
+      const memory = creep.memory;
+      const colony = String(memory[MEM.COLONY]);
+      (this.creepsByColony[colony] ??= []).push(creep);
+
+      const ref = String(memory[MEM.OVERLORD]);
+      const roles: Record<string, string[]> = (this.overlords[ref] ??= Object.create(null));
+      (roles[memory.role] ??= []).push(name);
+
+      for (let task = memory.task; task; task = task._parent) {
+        (this.targets[task._target.ref] ??= []).push(creep.name);
+      }
+    }
   }
 }

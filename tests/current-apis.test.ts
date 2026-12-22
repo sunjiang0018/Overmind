@@ -3,15 +3,13 @@ import fs from "node:fs";
 import ts from "typescript";
 import { test } from "vite-plus/test";
 import { constants } from "./helpers/constants";
-import { classMembers } from "./helpers/source";
+import { classMembers, transpile } from "./helpers/source";
 import { createStore } from "./helpers/store";
 import { createGameRuntime } from "./helpers/game-runtime";
 import type { TestScope } from "./helpers/types";
 
 function evaluate(source: string, scope: TestScope) {
-  const code = ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2024, module: ts.ModuleKind.CommonJS },
-  }).outputText;
+  const code = transpile(source);
   return new Function("scope", `with (scope) { ${code} }`)(scope);
 }
 
@@ -138,9 +136,7 @@ test("packed IDs and position lists preserve persisted encodings after moving to
       public roomName: string,
     ) {}
   }
-  const code = ts.transpileModule(fs.readFileSync("src/utilities/packrat.ts", "utf8"), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS },
-  }).outputText;
+  const code = transpile(fs.readFileSync("src/utilities/packrat.ts", "utf8"));
   const exports: TestScope = {};
   new Function("exports", "RoomPosition", "PERMACACHE", code)(exports, Position, {});
   const { packId, unpackId, packIdList, unpackIdList } = exports;

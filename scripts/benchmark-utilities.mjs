@@ -9,7 +9,7 @@ const baselineSource = execFileSync("git", ["show", `${revision}:src/utilities/n
   encoding: "utf8",
 });
 const { outputText } = ts.transpileModule(baselineSource, {
-  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2024 },
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext },
 });
 const before = await import(
   `data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`

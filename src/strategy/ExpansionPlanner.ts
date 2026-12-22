@@ -72,7 +72,7 @@ export class ExpansionPlanner implements IExpansionPlanner {
       // }
       if (
         colony.level >= DirectiveColonize.requiredRCL &&
-        colony.flags.filter((flag) => DirectiveColonize.filter(flag)).length == 0
+        !colony.flags.some((flag) => DirectiveColonize.filter(flag))
       ) {
         possibleColonizers.push(colony);
       }

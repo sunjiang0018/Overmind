@@ -28,8 +28,7 @@ import { Tasks } from "../../tasks/Tasks";
 import { Zerg } from "../../zerg/Zerg";
 import { isRemoteMiningPaused, isSharedKeeperRoom } from "../../~settings";
 import { DEFAULT_PRESPAWN, Overlord, OverlordMemory } from "../Overlord";
-import { sortBy } from "es-toolkit/compat";
-import { compact, last, sum, sumBy } from "es-toolkit";
+import { compact, sum, sumBy } from "es-toolkit";
 
 export interface TransportOverlordMemory extends OverlordMemory {
   transporterSaturation: number;
@@ -304,9 +303,16 @@ export class TransportOverlord extends Overlord {
     }
     if (request) {
       const choices = this.colony.logisticsNetwork.bufferChoices(transporter, request);
-      const bestChoice = last(
-        sortBy(choices, (choice) => (request.multiplier * choice.dQ) / Math.max(choice.dt, 0.5)),
-      );
+      // Break equal rates in favor of the last buffer.
+      let bestChoice: (typeof choices)[number] | undefined;
+      let bestRate = -Infinity;
+      for (const choice of choices) {
+        const rate = (request.multiplier * choice.dQ) / Math.max(choice.dt, 0.5);
+        if (rate >= bestRate) {
+          bestChoice = choice;
+          bestRate = rate;
+        }
+      }
       const amount = this.colony.logisticsNetwork.predictedRequestAmount(transporter, request);
       if (amount == 0 || !bestChoice || bestChoice.dQ <= 0) {
         // A listed request may already be covered, or have no available resources/capacity.

@@ -1,17 +1,10 @@
+import { transpile } from "./helpers/source";
 import type { TestScope } from "./helpers/types";
 import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import ts from "typescript";
 function runtime() {
-  const code = ts.transpileModule(fs.readFileSync("src/overlords/defense/npcDefense.ts", "utf8"), {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2024,
-      useDefineForClassFields: false,
-      experimentalDecorators: true,
-    },
-  }).outputText;
+  const code = transpile(fs.readFileSync("src/overlords/defense/npcDefense.ts", "utf8"));
   const out: TestScope = {},
     Creep = class {};
   const deps: TestScope = {

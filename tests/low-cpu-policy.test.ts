@@ -1,24 +1,14 @@
-import { classMembers } from "./helpers/source";
+import { classMembers, transpile } from "./helpers/source";
 import type { TestScope } from "./helpers/types";
 import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
-import ts from "typescript";
 import { installToolkit } from "./helpers/toolkit-runtime";
 
 function evaluate(source: string, context: TestScope) {
   installToolkit(context);
-  vm.runInNewContext(
-    ts.transpileModule(source, {
-      compilerOptions: {
-        module: ts.ModuleKind.CommonJS,
-        target: ts.ScriptTarget.ES2017,
-        experimentalDecorators: true,
-      },
-    }).outputText,
-    context,
-  );
+  vm.runInNewContext(transpile(source), context);
 }
 function loadClass(file: string, className: string, members: string[], context: TestScope) {
   evaluate(

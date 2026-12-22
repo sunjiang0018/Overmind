@@ -35,7 +35,6 @@ import { Swarm } from "../zerg/Swarm";
 import { Zerg } from "../zerg/Zerg";
 import { MY_USERNAME } from "../~settings";
 import { defaults, max, maxBy, sortBy } from "es-toolkit/compat";
-import { last } from "es-toolkit";
 
 @profile
 export class CombatTargeting {
@@ -273,7 +272,7 @@ export class CombatTargeting {
           return matrix;
         },
       });
-      const targetPos = last(ret.path);
+      const targetPos = ret.path.at(-1);
       if (!ret.incomplete && targetPos) {
         const targetStructure = targetPos.lookFor(LOOK_STRUCTURES).filter((s) => {
           return s.structureType != STRUCTURE_ROAD && s.structureType != STRUCTURE_CONTAINER;

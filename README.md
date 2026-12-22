@@ -41,7 +41,7 @@ If you just want to run Overmind without modification, you can copy the compiled
 
 ### Compiling from source
 
-Use Node.js 26 and pnpm 12.16.1. The workspace pins Vite+ in `pnpm-workspace.yaml`.
+Use Node.js 26.x and pnpm 12.16.1. The workspace pins Vite+ in [`pnpm-workspace.yaml`](pnpm-workspace.yaml). The Screeps runtime also needs ES2026 collection methods, including `WeakMap.prototype.getOrInsertComputed`.
 
 ```sh
 nvm use
@@ -49,7 +49,7 @@ pnpm install --frozen-lockfile
 pnpm run build
 ```
 
-`pnpm run build` (or `pnpm exec vp run build`) runs Vite+ type checking followed by `vp build`. The library build in `vite.config.mjs` bundles `src/main.ts` and its dependencies into a single CommonJS file, `dist/main.js`, exporting `loop`. It cleans `dist` before writing the bundle. Local builds ignore upload settings and need no credentials.
+`pnpm run build` (or `pnpm exec vp run build`) runs Vite+ type checking followed by `vp build`. The [Vite+ build](vite.config.mjs) targets ES2026 and uses Oxc to minify `src/main.ts` and its dependencies. It cleans `dist` and writes a single CommonJS file, `dist/main.js`, exporting `loop`. Both `vp build` and `vp pack` preserve top-level names for the console, profiler and VM tests. Local builds ignore upload settings and need no credentials.
 
 - Use `pnpm exec vp build` to bundle without type checking. The previous `pnpm exec vp pack` command also works.
 - Run `pnpm run check` for formatting, lint, type checking and deprecated API checks. Use `pnpm run typecheck` or `pnpm run check:apis` to run those checks separately.
@@ -89,7 +89,7 @@ For [market trades](https://docs.screeps.com/market.html), the terminal executin
 - Use `creep.store` and `store.getCapacity()` on engine creeps and Zerg wrappers; the wrappers no longer expose `carry` or `carryCapacity`. Structure resources and capacities also use the Store API; pass a resource type for restricted stores such as labs and nukers. `check:apis` checks the installed declarations' `@deprecated` tags and resolved call overloads, including legacy code under `src/deprecated`.
 - Persistent Memory key enums live in `src/memory/MemoryKeys.ts` and must be explicitly imported. Keep their values stable so existing saved Memory remains readable.
 - To change the output directory, use `pnpm exec vp build --outDir <directory>`. Vite cleans output directories inside the project by default. Add `--emptyOutDir` only if you also want to clear a dedicated output directory outside the project.
-- Tests use `vite-plus/test` and strict checking in `tests/tsconfig.json`. Tests and TypeDoc use the TypeScript compiler API compatibility package. Test fixtures obtain Lodash 3 from `@screeps/common`. The application uses `es-toolkit` for shared utilities and `columnify` for logistics console tables.
+- The [application](tsconfig.json) and [tests](tests/tsconfig.json) share the ES2026 target and standard library. TypeDoc and the deprecated API checker use [the TypeScript 6 configuration](tsconfig.ts6.json). That compiler API uses `ESNext` for native syntax because it has no `ES2026` target. [VM fixtures](tests/helpers/source.ts) use the same API with the game’s decorator and class field settings. Test fixtures obtain Lodash 3 from `@screeps/common`. The application uses `es-toolkit` for shared utilities and `columnify` for logistics console tables.
 - Vendored/deprecated code and generated assets are excluded from formatting in `vite.config.mjs`.
 - Remote debugging evaluates global JavaScript expressions. For multiple statements, use an IIFE with an explicit return, for example `remoteDebugger.debug('(() => { const tick = Game.time; return {tick}; })()')`. It remains capable of arbitrary code execution; only enable a session when you intend to use it.
 

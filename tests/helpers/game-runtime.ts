@@ -1,6 +1,6 @@
+import { transpile } from "./source";
 import fs from "node:fs";
 import path from "node:path";
-import ts from "typescript";
 import { constants } from "./constants";
 import * as toolkit from "es-toolkit";
 import * as compat from "es-toolkit/compat";
@@ -21,13 +21,9 @@ function createGameRuntime(scope: TestScope = {}, dependencies: TestScope = {}) 
     const file = path.resolve(gameRoot, name.replace(/\.ts$/, "") + ".ts");
     const cached = modules.get(file);
     if (cached) return cached;
-    let code = compiled.get(file);
-    if (!code) {
-      code = ts.transpileModule(fs.readFileSync(file, "utf8"), {
-        compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2024 },
-      }).outputText;
-      compiled.set(file, code);
-    }
+    const code = compiled.getOrInsertComputed(file, (filename) =>
+      transpile(fs.readFileSync(filename, "utf8")),
+    );
     const exports: TestScope = {};
     modules.set(file, exports);
     const requireModule = (request: string) => {

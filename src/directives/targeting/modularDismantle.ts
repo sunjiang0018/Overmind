@@ -88,8 +88,8 @@ export class DirectiveModularDismantle extends Directive {
   getDismantleSpots(target: RoomPosition): RoomPosition[] | undefined {
     const nearbySpots = roomPositionAvailableNeighbors(target, true);
     const room = getRoomPositionRoom(target);
-    if (room && getRoomCreeps(room).length > 0) {
-      const startingCreep = getRoomCreeps(room).filter((creep) => creep.my)[0];
+    if (room) {
+      const startingCreep = getRoomCreeps(room).find((creep) => creep.my);
       if (startingCreep) {
         const obstacles = getRoomStructures(room).filter((s) => !isStructureWalkable(s));
         return nearbySpots.filter((spot) =>

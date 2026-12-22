@@ -1,4 +1,4 @@
-import { classMembers } from "./helpers/source";
+import { classMembers, transpile } from "./helpers/source";
 import type { TestScope } from "./helpers/types";
 import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
@@ -7,9 +7,7 @@ import ts from "typescript";
 import { constants } from "./helpers/constants";
 function methods(file: string, className: string, names: string[], scope: TestScope) {
   const body = classMembers(file, className, names);
-  const code = ts.transpileModule(`class ${className} {${body}}`, {
-    compilerOptions: { target: ts.ScriptTarget.ES2020 },
-  }).outputText;
+  const code = transpile(`class ${className} {${body}}`);
   return new Function("scope", `with(scope){${code};return ${className};}`)(scope);
 }
 function pos(x: number, y: number, roomName = "E58S42") {

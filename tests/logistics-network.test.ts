@@ -1,21 +1,13 @@
 import { chooseMineTrip, minePickupPriority, mineWaitBudget } from "../src/logistics/minePickup";
 import { createStore } from "./helpers/store";
-import { classMembers } from "./helpers/source";
+import { classMembers, transpile } from "./helpers/source";
 import type { TestScope } from "./helpers/types";
 import { test, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
-import ts from "typescript";
 import { constants } from "./helpers/constants";
 import * as toolkit from "es-toolkit";
 import { defaults, max, sortBy } from "es-toolkit/compat";
 const helpers = { ...toolkit, sortBy };
-const compile = (source: string) =>
-  ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2020,
-    },
-  }).outputText;
 function method(file: string, className: string, name: string) {
   return classMembers(file, className, [name]);
 }
@@ -27,7 +19,7 @@ function load(
   },
 ) {
   const exports: TestScope = {};
-  new Function("scope", `with(scope){return function(exports,require){${compile(source)}\n}}`)(
+  new Function("scope", `with(scope){return function(exports,require){${transpile(source)}\n}}`)(
     scope,
   )(exports, requireModule);
   return exports;
@@ -881,4 +873,19 @@ test("remote dispatch sees a same-tick booking, partially loaded trucks and the 
   assert.ok(net.mineWaitTime(first, b.mine.container, 1000) > 0);
   second.ticksToLive = 120;
   assert.equal(net.mineChoice(second, b.mine), undefined);
+});
+
+test("equally efficient pickup buffers prefer the last choice and leave the input unchanged", () => {
+  const direct = { dQ: 300, dt: 30, targetRef: "requestTarget" };
+  const viaStorage = { dQ: 600, dt: 60, targetRef: "storage" };
+  for (const choices of [
+    [direct, viaStorage],
+    [viaStorage, direct],
+  ]) {
+    const original = choices.slice();
+    const h = transporterHarness(536, -600, choices);
+    h.overlord.handleSmolTransporter(h.transporter);
+    assert.equal(h.transporter.task.name, original.at(-1) === direct ? "withdraw" : "transferAll");
+    assert.deepEqual(choices, original);
+  }
 });

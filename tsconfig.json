@@ -1,32 +1,7 @@
 {
+  "extends": "./tsconfig.ts6.json",
   "compilerOptions": {
-    "allowJs": true,
-    "module": "esnext",
-    "lib": ["es2024"],
-    "target": "es2024",
-    "moduleResolution": "bundler",
-    "newLine": "LF",
-    "rootDir": "src",
-    "outDir": "tsc-out",
-    "paths": {
-      "*": ["./src/*"]
-    },
-    "sourceMap": false,
-    "strict": true,
-    "strictPropertyInitialization": false,
-    "noImplicitThis": false,
-    "skipLibCheck": true,
-    "experimentalDecorators": true,
-    "useDefineForClassFields": false,
-    "isolatedModules": false,
-    "forceConsistentCasingInFileNames": true,
-    "allowUnusedLabels": true,
-    "allowSyntheticDefaultImports": true,
-    "allowUnreachableCode": false,
-    "removeComments": false,
-    "typeRoots": ["./node_modules/@types"],
-    "types": ["screeps", "node"]
-  },
-  "include": ["src/**/*"],
-  "exclude": ["node_modules"]
+    "lib": ["ES2026"],
+    "target": "ES2026"
+  }
 }
