@@ -10,13 +10,14 @@ import {
 import { getRoomContainers } from "../game/RoomStructures";
 import { $ } from "../caching/GlobalCache";
 import { Colony, ColonyStage, DEFCON } from "../Colony";
-import { Setups } from "../creepSetups/setups";
+import { Roles, Setups } from "../creepSetups/setups";
 import { log } from "../console/log";
 import { Mem } from "../memory/Memory";
 import { UpgradingOverlord } from "../overlords/core/upgrader";
 import { profile } from "../profiler/decorator";
 import { Stats } from "../stats/stats";
 import { hasMinerals } from "../utilities/utils";
+import { shouldBatchUpgradeSupply } from "../~settings";
 import { HiveCluster } from "./_HiveCluster";
 import { max, defaults as nativeDefaults } from "es-toolkit/compat";
 import { sumBy } from "es-toolkit";
@@ -114,9 +115,13 @@ export class UpgradeSite extends HiveCluster {
     return Math.max(5000, 2 * this.room.energyCapacityAvailable);
   }
 
-  get surplusEnergy(): number {
+  private availableEnergy(staged: number): number {
     if (this.colony.state.bootstrapping || this.colony.defcon > DEFCON.safe) return 0;
-    return Math.max(0, (this.colony.storage?.store.energy ?? 0) - this.operatingReserve);
+    return Math.max(0, (this.colony.storage?.store.energy ?? 0) + staged - this.operatingReserve);
+  }
+
+  get surplusEnergy(): number {
+    return this.availableEnergy(0);
   }
 
   private getUpgradePowerNeeded(): number {
@@ -174,18 +179,39 @@ export class UpgradeSite extends HiveCluster {
 
   init(): void {
     // Register energy requests
-    const budget =
+    let budget =
       this.colony.prioritizesController &&
       this.colony.storage &&
       this.controller.ticksToDowngrade >= 500
         ? this.surplusEnergy
         : Infinity;
-    if (
-      this.link &&
-      budget >= LINK_CAPACITY &&
-      getStoredEnergy(this.link) < UpgradeSite.settings.linksRequestBelow
-    ) {
-      this.colony.linkNetwork.requestReceive(this.link);
+    const batch =
+      Number.isFinite(budget) &&
+      this.colony.stage !== ColonyStage.Larva &&
+      shouldBatchUpgradeSupply(this.colony.name) &&
+      !this.colony.state.isRebuilding &&
+      !this.colony.state.isEvacuating;
+    if (this.link && getStoredEnergy(this.link) < UpgradeSite.settings.linksRequestBelow) {
+      const source = batch ? this.colony.commandCenter?.link : undefined;
+      // A manager may need several trips to fill the link. Don't cancel and empty
+      // a partly funded send just because its first load has left storage.
+      const staged = source ? getStoredEnergy(source) : 0;
+      if (
+        budget >= LINK_CAPACITY ||
+        (staged > 0 && this.availableEnergy(staged) >= LINK_CAPACITY)
+      ) {
+        this.colony.linkNetwork.requestReceive(this.link);
+        // Keep the unfinished part of this send out of simultaneous truck orders.
+        if (
+          source &&
+          source.cooldown <= 1 &&
+          this.colony
+            .getCreepsByRole(Roles.manager)
+            .some((manager) => !manager.spawning && manager.pos.isNearTo(source.pos))
+        ) {
+          budget -= LINK_CAPACITY - staged;
+        }
+      }
     }
     const inThreshold = this.colony.stage == ColonyStage.Larva ? 0.75 : 0.5;
     if (this.battery) {
@@ -206,6 +232,10 @@ export class UpgradeSite extends HiveCluster {
           this.colony.logisticsNetwork.requestInput(this.battery, {
             amount: Math.min(budget, this.battery.store.getFreeCapacity(RESOURCE_ENERGY)),
             dAmountdt: budget >= capacity ? energyPerTick : 0,
+            ...(batch && {
+              bufferedEnergy:
+                getStoredEnergy(this.battery) + (this.link ? getStoredEnergy(this.link) : 0),
+            }),
           });
         }
       }

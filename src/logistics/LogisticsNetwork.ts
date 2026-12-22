@@ -81,6 +81,7 @@ interface MineScan {
 }
 
 export interface LogisticsRequest {
+  bufferedEnergy?: number; // On-site energy that can cover a deferred upgrade refill.
   mine?: MineRequest;
   id: string; // ID of the request; used for matching purposes
   target: LogisticsTarget; // Target making the request
@@ -91,6 +92,7 @@ export interface LogisticsRequest {
 }
 
 interface RequestOptions {
+  bufferedEnergy?: number;
   mine?: MineRequest;
   amount?: number;
   dAmountdt?: number; // Always pass a positive value for this; sign is determined by function call
@@ -199,6 +201,7 @@ export class LogisticsNetwork {
       resourceType: opts.resourceType!,
       multiplier: opts.multiplier!,
     };
+    if (opts.bufferedEnergy !== undefined) req.bufferedEnergy = opts.bufferedEnergy;
     this.requests.push(req);
     this.targetToRequest[getRoomObjectRef(req.target)] = requestID;
   }
@@ -839,11 +842,20 @@ export class LogisticsNetwork {
       ) {
         return choices; // Return early if you already have enough resources to go direct or are already full
       }
+      // Defer a small warehouse trip only if a link load is already covered
+      // on site or in transit. Direct cargo and urgent partial refills still qualify.
+      if (
+        request.bufferedEnergy !== undefined &&
+        amount < Math.min(LINK_CAPACITY, transporter.store.getCapacity()) &&
+        request.bufferedEnergy + Math.max(0, request.amount - amount) >= LINK_CAPACITY
+      )
+        return choices;
       // Change in resources if transporter picks up resources from a buffer first
       const refill =
         request.resourceType === RESOURCE_ENERGY &&
         "structureType" in request.target &&
         request.target.structureType === STRUCTURE_CONTAINER;
+      let viaStorage: (typeof choices)[number] | undefined;
       for (const buffer of this.buffers) {
         const dQ_buffer = Math.min(
           amount,
@@ -861,11 +873,24 @@ export class LogisticsNetwork {
             (transporter.ticksToLive ?? CREEP_LIFE_TIME)
         )
           continue;
-        choices.push({
+        // Avoid draining the terminal float when storage offers the same load
+        // just as quickly. A faster terminal or a short-lived truck can still use it.
+        if (
+          request.bufferedEnergy !== undefined &&
+          buffer === this.colony.terminal &&
+          viaStorage &&
+          viaStorage.dQ >= dQ_buffer &&
+          viaStorage.dt <= dt_buffer
+        )
+          continue;
+        const choice = {
           dQ: dQ_buffer,
           dt: dt_buffer,
           targetRef: getRoomObjectRef(buffer),
-        });
+        };
+        if (request.bufferedEnergy !== undefined && buffer === this.colony.storage)
+          viaStorage = choice;
+        choices.push(choice);
       }
     }
 

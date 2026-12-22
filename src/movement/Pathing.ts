@@ -1,7 +1,12 @@
 import { createTickCache } from "../game/cache";
 import { RMEM } from "../memory/MemoryKeys";
 import { isStructureWalkable, isTerminalNode } from "../game/Structures";
-import { getRoomPositionPrint, roomPositionGetOffsetPos } from "../game/RoomPosition";
+import {
+  directionX,
+  directionY,
+  getRoomPositionPrint,
+  roomPositionGetOffsetPos,
+} from "../game/RoomPosition";
 import { getRoomTowers } from "../game/RoomStructures";
 import { getRoomDangerousHostiles, getRoomOwner, isRoomMine } from "../game/Room";
 import { log } from "../console/log";
@@ -108,19 +113,23 @@ export interface PathOptions {
   modifyRoomCallback?: (r: Room, m: CostMatrix) => CostMatrix; // modifications to default cost matrix calculations
 }
 
-export const getDefaultPathOptions: () => PathOptions = () => ({
-  range: 1,
-  terrainCosts: { plainCost: 1, swampCost: 5 },
-  roadCost: "auto",
-  ignoreCreeps: true,
-  maxOps: DEFAULT_MAXOPS,
-  maxRooms: 20,
-  avoidSK: true,
-  allowPortals: true,
-  usePortalThreshold: 10,
-  portalsMustBeInRange: 6,
-  ensurePath: false,
-});
+// Fill only missing fields. Most movement calls already supply terrain costs and range.
+function applyPathDefaults(opts: PathOptions & { ignoreCreeps?: boolean }): PathOptions {
+  opts.range ??= 1;
+  opts.terrainCosts ??= { plainCost: 1, swampCost: 5 };
+  opts.roadCost ??= "auto";
+  opts.ignoreCreeps ??= true;
+  opts.maxOps ??= DEFAULT_MAXOPS;
+  opts.maxRooms ??= 20;
+  opts.avoidSK ??= true;
+  opts.allowPortals ??= true;
+  opts.usePortalThreshold ??= 10;
+  opts.portalsMustBeInRange ??= 6;
+  opts.ensurePath ??= false;
+  return opts;
+}
+
+export const getDefaultPathOptions = () => applyPathDefaults({});
 
 // All rooms visited by one path search share these options and packed obstacles.
 function pathOptsToMatrixAndVolatileOpts(
@@ -191,7 +200,7 @@ export class Pathing {
     destination: RoomPosition,
     opts: PathOptions = {},
   ): PathingReturn {
-    defaults(opts, getDefaultPathOptions());
+    applyPathDefaults(opts);
 
     // check to see whether findRoute should be used
     const linearDistance = Game.map.getRoomLinearDistance(origin.roomName, destination.roomName);
@@ -332,7 +341,7 @@ export class Pathing {
     destination: string,
     opts: PathOptions = {},
   ): Route | ERR_NO_PATH {
-    defaults(opts, getDefaultPathOptions());
+    applyPathDefaults(opts);
 
     const linearDistance = Game.map.getRoomLinearDistance(origin, destination);
     const maxRooms = opts.maxRooms || linearDistance + 10;
@@ -1173,10 +1182,8 @@ export class Pathing {
    * Returns a position at a direction from origin
    */
   static positionAtDirection(origin: RoomPosition, direction: number): RoomPosition | undefined {
-    const offsetX = [0, 0, 1, 1, 1, 0, -1, -1, -1];
-    const offsetY = [0, -1, -1, 0, 1, 1, 1, 0, -1];
-    const x = origin.x + offsetX[direction];
-    const y = origin.y + offsetY[direction];
+    const x = origin.x + directionX[direction];
+    const y = origin.y + directionY[direction];
     if (x > 49 || x < 0 || y > 49 || y < 0) {
       return;
     }

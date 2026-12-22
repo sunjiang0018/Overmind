@@ -1,4 +1,5 @@
 import { minBy } from "es-toolkit/compat";
+import { DEFCON } from "../../Colony";
 import { getStoredEnergy } from "../../game/Structures";
 import { getRoomPositionRoom } from "../../game/RoomPosition";
 import { getRoomBarriers, getRoomSpawns } from "../../game/RoomStructures";
@@ -14,9 +15,12 @@ import { profile } from "../../profiler/decorator";
 import { Abathur } from "../../resources/Abathur";
 import { Tasks } from "../../tasks/Tasks";
 import { Zerg } from "../../zerg/Zerg";
+import { shouldBatchUpgradeSupply } from "../../~settings";
 import { Overlord } from "../Overlord";
 import { WorkerOverlord } from "./worker";
 import { zipObject } from "es-toolkit";
+
+const CONTROLLER_TERMINAL_ENERGY = 1000;
 
 const TERMINAL_THRESHOLDS = {
   energy: {
@@ -234,8 +238,23 @@ export class CommandCenterOverlord extends Overlord {
         return true;
       }
     } else {
-      // Currently the only withdraw requests are energy from links so we can dump in to terminal by default
-      manager.task = Tasks.transferAll(this.commandCenter.terminal || this.commandCenter.storage);
+      // Return surplus link energy directly instead of immediately hauling it back
+      // from the terminal. Keep the usual destination for mixed loads and emergencies.
+      const { storage, terminal } = this.commandCenter;
+      const direct =
+        terminal &&
+        terminal.store.energy >= CONTROLLER_TERMINAL_ENERGY &&
+        shouldBatchUpgradeSupply(this.colony.name) &&
+        this.colony.prioritizesController &&
+        !this.colony.state.isEvacuating &&
+        !this.colony.state.isRebuilding &&
+        !this.colony.state.bootstrapping &&
+        this.colony.defcon === DEFCON.safe &&
+        this.colony.controller.ticksToDowngrade >= 500 &&
+        manager.store.energy === manager.store.getCapacity() &&
+        storage.store.getFreeCapacity() >= manager.store.energy &&
+        manager.pos.isNearTo(storage.pos);
+      manager.task = Tasks.transferAll(direct ? storage : (terminal ?? storage));
       return true;
     }
     return false;
@@ -279,7 +298,7 @@ export class CommandCenterOverlord extends Overlord {
       }
       if (resource === RESOURCE_ENERGY && this.colony.prioritizesController) {
         // Keep a small transaction float and release the rest to local logistics.
-        target = 1000;
+        target = CONTROLLER_TERMINAL_ENERGY;
         tolerance = 0;
       }
 

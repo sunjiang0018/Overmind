@@ -354,8 +354,10 @@ export class Movement {
     if (hauling && advance) moveData.path = moveData.path.slice(1);
 
     // push creeps out of the way if needed
+    let nextPos: RoomPosition | undefined;
     if (!opts.noPush) {
-      const obstructingCreep = this.findBlockingCreep(creep);
+      nextPos = Pathing.nextPositionInPath(creep);
+      const obstructingCreep = nextPos?.lookFor(LOOK_CREEPS)[0];
       if (obstructingCreep && this.shouldPush(creep, obstructingCreep)) {
         const pushedCreep = this.pushCreep(creep, obstructingCreep);
         if (!pushedCreep) {
@@ -368,11 +370,13 @@ export class Movement {
     // consume path
     if (!hauling && advance) {
       moveData.path = moveData.path.slice(1);
+      // Non-haulers still inspect traffic before advancing the cursor.
+      nextPos = undefined;
     }
     const nextDirection = parseInt(moveData.path[0], 10) as DirectionConstant;
 
-    // predict next coordinate (for verification)
-    const nextPos = roomPositionGetPositionAtDirection(creep.pos, nextDirection);
+    // Reuse the inspected tile unless the cursor advanced or the move crosses a room exit.
+    nextPos ??= roomPositionGetPositionAtDirection(creep.pos, nextDirection);
 
     this.serializeState(creep, destination, state, moveData, nextPos);
 
@@ -538,16 +542,6 @@ export class Movement {
       log.debug(`${pushee.name}@${getRoomPositionPrint(pushee.pos)} is not Zerg! (Why?)`);
     }
     return pushee.pos.getDirectionTo(pusher);
-  }
-
-  private static findBlockingCreep(creep: AnyZerg): AnyCreep | undefined {
-    const nextDir = Pathing.nextDirectionInPath(creep);
-    if (nextDir == undefined) return;
-
-    const nextPos = Pathing.positionAtDirection(creep.pos, nextDir);
-    if (!nextPos) return;
-
-    return nextPos.lookFor(LOOK_CREEPS)[0];
   }
 
   /* Push a blocking creep out of the way */

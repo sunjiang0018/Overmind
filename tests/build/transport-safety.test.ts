@@ -430,3 +430,225 @@ test("remote tombstone recovery includes the return leg even on the first pickup
   tomb.pos = pos(24, 25, "E37N46");
   assert.equal(choices()[0].dQ, 300);
 });
+
+function upgradeScenario() {
+  const world = scenario();
+  const { colony, battery, context, storage, network, pos, Game } = world;
+  const { UpgradeSite, CommandCenterOverlord } = vm.runInContext(
+    "({UpgradeSite, CommandCenterOverlord})",
+    context,
+  );
+  const source = { id: "source", pos: pos(35, 19), store: { energy: 0 }, cooldown: 0 };
+  const link = { id: "link", pos: pos(23, 4), store: { energy: 0 } };
+  const terminal = {
+    id: "terminal",
+    pos: pos(35, 18),
+    store: createStore({ energy: 1000 }, 300000),
+  };
+  const manager = { pos: pos(34, 18), spawning: false };
+  let sends = 0;
+  Object.assign(colony, {
+    prioritizesController: true,
+    defcon: 0,
+    stage: 1,
+    state: {},
+    terminal,
+    commandCenter: { storage, terminal, link: source },
+    getCreepsByRole: () => [manager],
+    linkNetwork: {
+      requestReceive(target: unknown) {
+        assert.equal(target, link);
+        sends++;
+      },
+    },
+  });
+  colony.room.energyCapacityAvailable = 5600;
+  battery.pos = pos(22, 3);
+  const site = (colony.upgradeSite = Object.assign(Object.create(UpgradeSite.prototype), {
+    room: colony.room,
+    colony,
+    battery,
+    link,
+    controller: { ticksToDowngrade: 1000 },
+    upgradePowerNeeded: 2,
+  }));
+  colony.controller = site.controller;
+  const office = Object.assign(Object.create(CommandCenterOverlord.prototype), {
+    colony,
+    commandCenter: colony.commandCenter,
+  });
+  const plan = (surplus: number, staged = 0) => {
+    Game.time++;
+    network.refresh();
+    storage.store.energy = site.operatingReserve + surplus;
+    source.store.energy = staged;
+    sends = 0;
+    site.init();
+    return [sends, network.requests[0]?.amount ?? 0];
+  };
+  return { ...world, plan, source, link, manager, site, terminal, office };
+}
+
+test("the controller can finish a staged link send without promising the same energy to trucks", () => {
+  const { plan, site, source, manager, colony } = upgradeScenario();
+  assert.equal(site.operatingReserve, 11200);
+  assert.deepEqual(plan(1200), [1, 400]);
+  assert.deepEqual(plan(600, 600), [1, 400]);
+  assert.deepEqual(plan(200, 600), [1, 0]);
+  assert.deepEqual(plan(199, 600), [0, 199]);
+  assert.deepEqual(plan(0, 800), [1, 0]);
+  assert.deepEqual(plan(-1, 800), [0, 0]);
+  source.cooldown = 4;
+  assert.deepEqual(plan(1200), [1, 1200]);
+  source.cooldown = 0;
+  manager.spawning = true;
+  assert.deepEqual(plan(1200), [1, 1200]);
+  colony.state.bootstrapping = true;
+  assert.deepEqual(plan(3000, 800), [0, 0]);
+  colony.state.bootstrapping = false;
+  colony.defcon = 1;
+  assert.deepEqual(plan(3000, 800), [0, 0]);
+});
+
+test("defer small buffered pickups, but keep direct cargo, low-stock and emergency deliveries", () => {
+  const { plan, link, first, battery, site, network, Game, colony } = upgradeScenario();
+  const options = () => network.bufferChoices(first, network.requests[0]);
+  link.store.energy = 400;
+  plan(799);
+  assert.equal(options().length, 1);
+  assert.equal(options()[0].dQ, 0);
+  plan(800);
+  assert.equal(options()[1].dQ, 800);
+  link.store.energy = 399;
+  plan(51);
+  assert.equal(options()[1].dQ, 51);
+  first.store.energy = 17;
+  link.store.energy = 400;
+  plan(51);
+  assert.equal(options().length, 1);
+  assert.equal(options()[0].dQ, 17);
+  assert.equal(options()[0].targetRef, battery.id);
+  link.store.energy = 0;
+  site.controller.ticksToDowngrade = 499;
+  assert.deepEqual(plan(-400), [1, 1600]);
+  assert.equal(network.requests[0].bufferedEnergy, undefined);
+  site.controller.ticksToDowngrade = 500;
+  Game.shard.name = "shard2";
+  assert.deepEqual(plan(1200), [1, 1200]);
+  assert.equal(network.requests[0].bufferedEnergy, undefined);
+  Game.shard.name = "shard3";
+  colony.name = "E37N46";
+  assert.deepEqual(plan(1200), [1, 1200]);
+  assert.equal(network.requests[0].bufferedEnergy, undefined);
+});
+
+test("an incoming load covers a small remainder only until its delivery is canceled", () => {
+  const { first, next, battery, Tasks, network, plan, link } = upgradeScenario();
+  link.store.energy = 200;
+  battery.store.energy = 0;
+  first.store.energy = 1200;
+  first.task = Tasks.transfer(battery);
+  plan(1439);
+  const options = () => network.bufferChoices(next, network.requests[0]);
+  assert.equal(options().length, 1);
+  first.task = null;
+  assert.equal(options()[1].dQ, 1439);
+});
+
+test("use storage for tied upgrade pickups and keep the terminal if it saves travel time", () => {
+  const { first, link, plan, network, pos, storage, terminal } = upgradeScenario();
+  link.store.energy = 300;
+  first.pos = pos(34, 17);
+  plan(900);
+  const buffers = () =>
+    Array.from(
+      network.bufferChoices(first, network.requests[0]),
+      (c: TestScope) => c.targetRef,
+    ).slice(1);
+  assert.deepEqual(buffers(), [storage.id]);
+  first.pos = pos(36, 17);
+  plan(900);
+  assert.deepEqual(buffers(), [storage.id, terminal.id]);
+  first.ticksToLive = 8;
+  plan(900);
+  assert.deepEqual(buffers(), [terminal.id]);
+});
+
+test("full managers bypass the terminal only when its float and a nearby warehouse are available", () => {
+  const { manager, terminal, office, colony, pos, storage } = upgradeScenario();
+  const carrier: TestScope = { ...manager, debug() {}, store: createStore({ energy: 600 }, 600) };
+  const destination = () => {
+    assert.equal(office.withdrawActions(carrier), true);
+    return carrier.task.proto._target.ref;
+  };
+  assert.equal(destination(), storage.id);
+  terminal.store.energy--;
+  assert.equal(destination(), terminal.id);
+  terminal.store.energy++;
+  carrier.store = createStore({ energy: 599, H: 1 }, 600);
+  assert.equal(destination(), terminal.id);
+  carrier.store = createStore({ energy: 600 }, 600);
+  carrier.pos = pos(36, 19);
+  assert.equal(destination(), terminal.id);
+  carrier.pos = manager.pos;
+  colony.state.isEvacuating = true;
+  assert.equal(destination(), terminal.id);
+  colony.state.isEvacuating = false;
+  colony.defcon = 1;
+  assert.equal(destination(), terminal.id);
+  colony.defcon = 0;
+  colony.controller.ticksToDowngrade = 499;
+  assert.equal(destination(), terminal.id);
+});
+
+test("keeper lookahead stops at the exit and still checks the exit tile itself", () => {
+  const { context, Game, pos } = scenario();
+  const name = "E36N45";
+  const keeper = { pos: pos(46, 30, name), owner: { username: "Source Keeper" } };
+  Game.rooms[name] = {
+    name,
+    memory: {},
+    find: (type: number) => (type === context.FIND_HOSTILE_CREEPS ? [keeper] : []),
+  };
+  context.Overmind.overseer.getDirectivesInRoom = () => [{ directiveName: "outpostSK", age: 5000 }];
+  const blocked = (x: number, y: number, path: string) =>
+    context.MatrixLib.keeperBlocksPath(pos(x, y, name), path, 0);
+  assert.equal(blocked(48, 26, "4"), true);
+  assert.equal(blocked(48, 25, "455"), false);
+  assert.equal(blocked(49, 26, "477"), false);
+  assert.equal(blocked(43, 27, "8"), false);
+  assert.equal(blocked(43, 27, "4"), true);
+});
+
+test("path defaults preserve explicit zeros, disabled options and independent terrain costs", () => {
+  const { context, pos, Pathing } = scenario();
+  const searches: TestScope[] = [];
+  context.PathFinder.search = (_origin: unknown, goal: TestScope, opts: TestScope) => {
+    searches.push({ range: goal.range, ...opts });
+    return { path: [], ops: 0, cost: 0, incomplete: false };
+  };
+  const explicit = {
+    range: 0,
+    maxOps: 0,
+    maxRooms: 0,
+    avoidSK: false,
+    allowPortals: false,
+    roadCost: 0,
+  };
+  Pathing.findPath(pos(2, 4), pos(9, 5), explicit);
+  assert.equal(searches[0].range, 0);
+  assert.equal(searches[0].maxOps, 0);
+  assert.equal(searches[0].maxRooms, 0);
+  assert.equal(explicit.avoidSK, false);
+  assert.equal(explicit.allowPortals, false);
+  assert.equal(explicit.roadCost, 0);
+  const next: TestScope = {};
+  Pathing.findPath(pos(2, 4), pos(9, 5), next);
+  next.terrainCosts.plainCost = 9;
+  Pathing.findPath(pos(2, 4), pos(9, 5));
+  assert.equal(searches[2].range, 1);
+  assert.equal(searches[2].plainCost, 1);
+  assert.equal(searches[2].swampCost, 5);
+  assert.equal(searches[2].maxOps, 20000);
+  assert.equal(searches[2].maxRooms, 20);
+});

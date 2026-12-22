@@ -234,44 +234,20 @@ export function roomPositionAvailableNeighbors(
   return result;
 }
 
+// Screeps directions run clockwise from TOP (1) through TOP_LEFT (8).
+export const directionX = [0, 0, 1, 1, 1, 0, -1, -1, -1] as const;
+export const directionY = [0, -1, -1, 0, 1, 1, 1, 0, -1] as const;
+
 export function roomPositionGetPositionAtDirection(
   position: RoomPosition,
   direction: DirectionConstant,
   range = 1,
 ): RoomPosition {
-  let dx = 0;
-  let dy = 0;
-  switch (direction) {
-    case 1:
-      dy = -range;
-      break;
-    case 2:
-      dy = -range;
-      dx = range;
-      break;
-    case 3:
-      dx = range;
-      break;
-    case 4:
-      dx = range;
-      dy = range;
-      break;
-    case 5:
-      dy = range;
-      break;
-    case 6:
-      dy = range;
-      dx = -range;
-      break;
-    case 7:
-      dx = -range;
-      break;
-    case 8:
-      dx = -range;
-      dy = -range;
-      break;
-  }
-  return roomPositionGetOffsetPos(position, dx, dy);
+  return roomPositionGetOffsetPos(
+    position,
+    (directionX[direction] ?? 0) * range,
+    (directionY[direction] ?? 0) * range,
+  );
 }
 
 // Get an estimate for the distance to another room position in a possibly different room

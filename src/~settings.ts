@@ -85,6 +85,11 @@ export const CONTROLLER_FOCUS_ROOMS: Record<string, readonly string[]> = {
   shard3: ["E38N46", "E37N46"],
 };
 
+/** The four-truck colony shares its upgrade surplus between links and deliveries. */
+export function shouldBatchUpgradeSupply(roomName: string): boolean {
+  return roomName === "E38N46" && Game.shard.name === "shard3";
+}
+
 /** One-time construction support. The recipient supplies all energy after spawning. */
 export const RCL7_SUPPORT = {
   shard: "shard3",
@@ -146,7 +151,7 @@ export const KEEPER_OUTPOST = {
 } as const;
 
 export function isSharedKeeperRoom(roomName: string): boolean {
-  return Game.shard.name === KEEPER_OUTPOST.shard && Object.hasOwn(KEEPER_ROOMS, roomName);
+  return Object.hasOwn(KEEPER_ROOMS, roomName) && Game.shard.name === KEEPER_OUTPOST.shard;
 }
 
 export function mineralOutpost(roomName: string): MineralOutpost | undefined {

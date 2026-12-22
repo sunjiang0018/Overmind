@@ -1,4 +1,4 @@
-import { roomPositionGetPositionAtDirection } from "../game/RoomPosition";
+import { directionX, directionY, roomPositionGetRangeToXY } from "../game/RoomPosition";
 import { createTickCache } from "../game/cache";
 import { isConstructionSiteWalkable } from "../game/Miscellaneous";
 import { isStructureWalkable } from "../game/Structures";
@@ -110,8 +110,11 @@ const keeperObstacles = createTickCache((room: Room) => {
       }
     }
   }
-  return { positions, key: packCoordList(positions) };
+  return positions;
 });
+
+// A cached truck route needs only the positions. Pack them only for matrix lookups.
+const keeperMatrixKey = createTickCache((room: Room) => packCoordList(keeperObstacles(room)));
 
 const MatrixCache: {
   [hash: string]: {
@@ -140,20 +143,26 @@ export class MatrixLib {
     const room = Game.rooms[pos.roomName];
     if (!room) return false;
     const lookahead = Math.min(3, path.length - offset);
-    for (const threat of keeperObstacles(room).positions) {
-      let distance = pos.getRangeTo(threat);
-      if (distance > KEEPER_RADIUS + lookahead) continue;
-      let step = pos;
+    const limit = KEEPER_RADIUS + lookahead;
+    const startX = pos.x,
+      startY = pos.y;
+    for (const threat of keeperObstacles(room)) {
+      const tx = threat.x;
+      if (tx < startX - limit || tx > startX + limit) continue;
+      const ty = threat.y;
+      if (ty < startY - limit || ty > startY + limit) continue;
+      let x = startX,
+        y = startY;
+      let distance = roomPositionGetRangeToXY(threat, x, y);
       for (let i = 0; i < lookahead; i++) {
-        step = roomPositionGetPositionAtDirection(
-          step,
-          Number(path[offset + i]) as DirectionConstant,
-        );
-        if (step.roomName !== room.name) break;
-        const next = step.getRangeTo(threat);
+        const direction = path.charCodeAt(offset + i) - 48;
+        x += directionX[direction] ?? 0;
+        y += directionY[direction] ?? 0;
+        if (x < 0 || x > 49 || y < 0 || y > 49) break;
+        const next = roomPositionGetRangeToXY(threat, x, y);
         // If a keeper moved onto the route, allow a trapped truck to move out.
         if (next <= KEEPER_RADIUS && next < distance) return true;
-        if (step.x === 0 || step.y === 0 || step.x === 49 || step.y === 49) break;
+        if (x === 0 || y === 0 || x === 49 || y === 49) break;
         distance = next;
       }
     }
@@ -173,7 +182,7 @@ export class MatrixLib {
       pos.y === 49
     )
       return false;
-    for (const threat of keeperObstacles(room).positions) {
+    for (const threat of keeperObstacles(room)) {
       if (Math.abs(threat.x - pos.x) < KEEPER_RADIUS && Math.abs(threat.y - pos.y) < KEEPER_RADIUS)
         return true;
     }
@@ -204,9 +213,7 @@ export class MatrixLib {
     };
     const key = MatrixLib.generateMatrixOptionsHash(options);
     const keeperKey =
-      room && options.avoidSK && isSharedKeeperRoom(roomName)
-        ? keeperObstacles(room).key
-        : undefined;
+      room && options.avoidSK && isSharedKeeperRoom(roomName) ? keeperMatrixKey(room) : undefined;
     let entry = MatrixCache[key];
     if (
       !entry ||
@@ -318,7 +325,7 @@ export class MatrixLib {
 
     // Avoid source keepers
     if (opts.avoidSK && Cartographer.roomType(room.name) == ROOMTYPE_SOURCEKEEPER) {
-      MatrixLib.blockWithinRange(matrix, keeperObstacles(room).positions, KEEPER_RADIUS);
+      MatrixLib.blockWithinRange(matrix, keeperObstacles(room), KEEPER_RADIUS);
     }
 
     // Block or soft-block portals
