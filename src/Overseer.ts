@@ -65,6 +65,7 @@ import {
   onPublicServer,
 } from "./utilities/utils";
 import {
+  mineralOutpost,
   isRemoteMiningPaused,
   isSharedKeeperRoom,
   KEEPER_OUTPOST,
@@ -215,6 +216,7 @@ export class Overseer implements IOverseer {
   private registerLogisticsRequests(colony: Colony): void {
     // Register logistics requests for all dropped resources and tombstones
     for (const room of colony.rooms) {
+      if (mineralOutpost(room.name)) continue; // Dedicated carrier also collects loose minerals.
       // Pick up all nontrivial dropped resources
       for (const resourceType in getRoomDrops(room)) {
         for (const drop of getRoomDrops(room)[resourceType]) {
@@ -262,6 +264,7 @@ export class Overseer implements IOverseer {
     transportOnly = false,
   ) {
     for (const tombstone of tombstones) {
+      if (mineralOutpost(tombstone.pos.roomName)) continue;
       const stored = tombstone.store.getUsedCapacity();
       if (!stored || (colony.bunker && tombstone.pos.isEqualTo(colony.bunker.anchor))) continue;
       // The hatchery's role prefix survives cleanup of the deceased creep's memory.
@@ -327,7 +330,11 @@ export class Overseer implements IOverseer {
       return;
     for (const room of Object.keys(KEEPER_ROOMS)) {
       if (isRemoteMiningPaused(room) || DirectiveSKOutpost.isPresent(room)) continue;
-      DirectiveSKOutpost.createIfNotPresent(Pathing.findPathablePosition(room), "room", {
+      const site = mineralOutpost(room);
+      const pos = site
+        ? new RoomPosition(site.mineral.x, site.mineral.y, room)
+        : Pathing.findPathablePosition(room);
+      DirectiveSKOutpost.createIfNotPresent(pos, "room", {
         memory: { [MEM.COLONY]: defense },
       });
     }
@@ -341,7 +348,7 @@ export class Overseer implements IOverseer {
     }
     if (colony.controller.level >= 6 && colony.terminal) {
       for (const extractor of colony.extractors) {
-        if (keeperSiteUnlocked(extractor.pos) && canWorkKeeperSite(extractor.pos))
+        if (keeperSiteUnlocked(extractor.pos, true) && canWorkKeeperSite(extractor.pos))
           DirectiveExtract.createIfNotPresent(extractor.pos, "pos");
       }
     }
@@ -511,7 +518,7 @@ export class Overseer implements IOverseer {
   private handleNewOutposts(colony: Colony) {
     // Give the shared mines time to open before automatically adding more outposts.
     for (const roomName of colony.roomNames) {
-      if (!isSharedKeeperRoom(roomName)) continue;
+      if (!isSharedKeeperRoom(roomName) || mineralOutpost(roomName)) continue;
       const room = Game.rooms[roomName];
       if (!room) return;
       const staffed = Object.values(colony.miningSites).filter(
@@ -521,7 +528,7 @@ export class Overseer implements IOverseer {
     }
     // TODO: rewrite to include suspension?
     const numSources = sumBy(colony.roomNames, (roomName) =>
-      Memory.rooms[roomName] && Memory.rooms[roomName][RMEM.SOURCES]
+      !mineralOutpost(roomName) && Memory.rooms[roomName]?.[RMEM.SOURCES]
         ? Memory.rooms[roomName][RMEM.SOURCES]!.length
         : 0,
     );

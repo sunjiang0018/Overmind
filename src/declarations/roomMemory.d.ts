@@ -21,6 +21,19 @@ declare global {
   interface RoomMemory {
     remoteMiningPaused?: boolean;
     keeperSourcesUnlocked?: number;
+    /** Legacy O-only batch, migrated at the next build. */
+    oxygen?: RoomMemory["mineralBatch"];
+    mineralBatch?: {
+      remaining: number;
+      awaitingPickup: number;
+      inTransit: number;
+      delivered: number;
+      regeneratesAt?: number;
+      stopAt?: number;
+      observedAt?: number;
+      haulStartedAt?: number;
+      completedAt?: number;
+    };
     expansionDisabled?: boolean;
     expansionDisabledUntil?: number;
     spawnGroup?: any;

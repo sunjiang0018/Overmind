@@ -7,7 +7,12 @@ import { DirectiveExtract } from "../directives/resource/extract";
 import { DirectiveHarvest } from "../directives/resource/harvest";
 import { roomPositionGetMultiRoomRangeTo } from "../game/RoomPosition";
 import { MEM } from "../memory/MemoryKeys";
-import { isRemoteMiningPaused, isSharedKeeperRoom, KEEPER_OUTPOST } from "../~settings";
+import {
+  mineralOutpost,
+  isRemoteMiningPaused,
+  isSharedKeeperRoom,
+  KEEPER_OUTPOST,
+} from "../~settings";
 import { canWorkKeeperSite, keeperSiteUnlocked } from "./keeperMining";
 
 /** Keep paused flags in GameCache to prevent automatic expansion from claiming the room again. */
@@ -27,12 +32,13 @@ export function miningOutpostsByColony(flags: Flag[]): Record<string, string[]> 
   return outposts;
 }
 
-export function isPausedKeeperGuard(flag: Flag): boolean {
+export function isPausedKeeperCrew(flag: Flag): boolean {
   const room = (flag.memory.setPos ?? flag.pos).roomName;
   return (
     isSharedKeeperRoom(room) &&
     isRemoteMiningPaused(room) &&
-    (DirectiveSKOutpost.filter(flag) ||
+    ((mineralOutpost(room) && DirectiveExtract.filter(flag)) ||
+      DirectiveSKOutpost.filter(flag) ||
       DirectiveGuard.filter(flag) ||
       DirectiveOutpostDefense.filter(flag))
   );
@@ -41,7 +47,7 @@ export function isPausedKeeperGuard(flag: Flag): boolean {
 /** Resolve both staged and landed flags before the directive constructor reads cached ownership. */
 export function prepareMiningFlag(flag: Flag): boolean {
   const room = (flag.memory.setPos ?? flag.pos).roomName;
-  if (isPausedKeeperGuard(flag)) return false;
+  if (isPausedKeeperCrew(flag)) return false;
   if (
     isRemoteMiningPaused(room) &&
     (DirectiveOutpost.filter(flag) ||
@@ -61,7 +67,7 @@ export function prepareMiningFlag(flag: Flag): boolean {
     } else if (DirectiveHarvest.filter(flag) || DirectiveExtract.filter(flag)) {
       if (
         !Overmind.colonies[KEEPER_OUTPOST.mining] ||
-        !keeperSiteUnlocked(flag.memory.setPos ?? flag.pos)
+        !keeperSiteUnlocked(flag.memory.setPos ?? flag.pos, DirectiveExtract.filter(flag))
       )
         return false;
       flag.memory[MEM.COLONY] = KEEPER_OUTPOST.mining;
@@ -79,10 +85,12 @@ export function recallPausedMiners(): void {
     if (!home) continue;
     if (memory.role === Roles.drone) {
       const flag = Game.flags[memory[MEM.OVERLORD]?.split(">")[0] ?? ""];
+      const room = flag && (flag.memory.setPos ?? flag.pos).roomName;
       if (
         flag &&
+        !mineralOutpost(room) &&
         (DirectiveHarvest.filter(flag) || DirectiveExtract.filter(flag)) &&
-        isRemoteMiningPaused((flag.memory.setPos ?? flag.pos).roomName)
+        isRemoteMiningPaused(room)
       ) {
         // Work at home until the patrol opens a site.
         memory.role = Roles.worker;

@@ -17,7 +17,12 @@ import { OverlordPriority } from "../../priorities/priorities_overlords";
 import { profile } from "../../profiler/decorator";
 import { CombatTargeting } from "../../targeting/CombatTargeting";
 import { CombatZerg } from "../../zerg/CombatZerg";
-import { isSharedKeeperRoom } from "../../~settings";
+import {
+  isRemoteMiningPaused,
+  isSharedKeeperRoom,
+  KEEPER_ROOMS,
+  KEANIUM_OUTPOST,
+} from "../../~settings";
 import { CombatOverlord, CombatOverlordMemory } from "../CombatOverlord";
 
 interface SourceReaperOverlordMemory extends CombatOverlordMemory {
@@ -41,7 +46,15 @@ export class SourceReaperOverlord extends CombatOverlord {
     directive: DirectiveSKOutpost,
     priority = OverlordPriority.remoteSKRoom.sourceReaper,
   ) {
-    super(directive, "sourceReaper", priority, SourceReaperOverlord.requiredRCL);
+    super(
+      directive,
+      "sourceReaper",
+      priority,
+      SourceReaperOverlord.requiredRCL,
+      isSharedKeeperRoom(directive.pos.roomName) && directive.pos.roomName === KEANIUM_OUTPOST.room
+        ? 300
+        : undefined,
+    );
     if (isSharedKeeperRoom(this.pos.roomName)) {
       this.priority = OverlordPriority.outpostDefense.guard;
     } else {
@@ -59,18 +72,24 @@ export class SourceReaperOverlord extends CombatOverlord {
       : undefined;
     if (!this.targetLair || (this.targetLair.ticksToSpawn || Infinity) >= 299) {
       if (this.room) {
-        // If any lairs have an active keeper, target that
-        const activeLair = getRoomKeeperLairs(this.room).find(
+        // Keep the patrol on the selected sites even when another lair has a live keeper.
+        const plan = isSharedKeeperRoom(this.room.name) && KEEPER_ROOMS[this.room.name];
+        const sites = plan && ("mineral" in plan ? [plan.mineral] : plan.sourceOrder);
+        const lairs = getRoomKeeperLairs(this.room).filter(
+          (lair) =>
+            !sites ||
+            sites.some(
+              ({ x, y }) => Math.max(Math.abs(x - lair.pos.x), Math.abs(y - lair.pos.y)) <= 5,
+            ),
+        );
+        const activeLair = lairs.find(
           (lair) => lair.pos.findInRange(getRoomSourceKeepers(lair.room), 7).length > 0,
         );
         if (activeLair) {
           this.targetLair = activeLair;
         } else {
           // Otherwise target whatever is closest to spawning
-          this.targetLair = minBy(
-            getRoomKeeperLairs(this.room),
-            (lair) => lair.ticksToSpawn || undefined,
-          );
+          this.targetLair = minBy(lairs, (lair) => lair.ticksToSpawn || undefined);
         }
       }
     }
@@ -82,6 +101,7 @@ export class SourceReaperOverlord extends CombatOverlord {
   }
 
   init() {
+    if (isRemoteMiningPaused(this.pos.roomName)) return;
     const defenderAmount =
       this.room && (getRoomInvaders(this.room).length > 0 || RoomIntel.isInvasionLikely(this.room))
         ? 1

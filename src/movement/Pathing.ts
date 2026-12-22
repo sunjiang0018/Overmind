@@ -11,6 +11,7 @@ import { MatrixLib, MatrixOptions, VolatileMatrixOptions } from "../matrix/Matri
 import { profile } from "../profiler/decorator";
 import { packPos, packPosList } from "../utilities/packrat";
 import { isAlly } from "../utilities/utils";
+import { KEANIUM_OUTPOST, KEEPER_OUTPOST } from "../~settings";
 import { AnyZerg } from "../zerg/AnyZerg";
 import { normalizePos } from "./helpers";
 import { SwarmMoveOptions } from "./Movement";
@@ -29,6 +30,40 @@ export type AnyExitConstant =
 const DEFAULT_MAXOPS = 20000; // default timeout for pathfinding
 
 export type Route = { exit: AnyExitConstant; room: string }[];
+
+// Cross the patrolled rooms and the central room, avoiding E37N45 and E36N44.
+// Restrict both directions, including civilian construction and guard recall.
+function keaniumRoute(from: string, to: string): Route | undefined {
+  const target = KEANIUM_OUTPOST.room;
+  if (from === to || (from !== target && to !== target) || Game.shard.name !== KEEPER_OUTPOST.shard)
+    return;
+  const rooms = [
+    KEEPER_OUTPOST.defense,
+    KEEPER_OUTPOST.mining,
+    "E36N46",
+    "E36N45",
+    "E35N45",
+    target,
+  ];
+  const outbound = [
+    FIND_EXIT_LEFT,
+    FIND_EXIT_LEFT,
+    FIND_EXIT_BOTTOM,
+    FIND_EXIT_LEFT,
+    FIND_EXIT_BOTTOM,
+  ] as const;
+  const start = rooms.indexOf(from),
+    end = rooms.indexOf(to);
+  if (start < 0 || end < 0) return;
+  const route: Route = [];
+  const step = start < end ? 1 : -1;
+  for (let i = start; i !== end; i += step) {
+    const exit =
+      step > 0 ? outbound[i] : outbound[i - 1] === FIND_EXIT_LEFT ? FIND_EXIT_RIGHT : FIND_EXIT_TOP;
+    route.push({ exit, room: rooms[i + step] });
+  }
+  return route;
+}
 
 export interface TerrainCosts {
   plainCost: number;
@@ -159,7 +194,9 @@ export class Pathing {
       );
     }
 
-    let route: Route | undefined = opts.route;
+    const corridor = !opts.route && keaniumRoute(origin.roomName, destination.roomName);
+    if (corridor) opts = { ...opts, route: corridor, allowPortals: false };
+    let route = opts.route;
     if (
       !route &&
       (opts.useFindRoute == true || (opts.useFindRoute === undefined && linearDistance >= 3))

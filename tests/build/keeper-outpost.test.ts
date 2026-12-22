@@ -10,6 +10,7 @@ function scenario(body: string) {
   vm.runInContext(
     `(() => {
     const mining = "E37N46", defense = "E38N46", sk = "E36N46", second = "E36N45", paused = "E37N49";
+    const oxygen = "E35N46", keanium = "E35N44";
     const pos = (room, x=25, y=25) => new RoomPosition(x, y, room);
     const objects = {};
     Game.getObjectById = id => objects[id];
@@ -50,21 +51,23 @@ function scenario(body: string) {
   );
 }
 
-test("the two staged SK flags get independent E38N46 patrols and E37N46 freight", () => {
+test("all three staged SK flags get independent E38N46 patrols and E37N46 freight", () => {
   scenario(`
-    Memory.rooms[second]={remoteMiningPaused:false};
+    check(!isRemoteMiningPaused(second));
     guard.level = 6;
     Overmind.overseer.placeKeeperOutpost();
     check.equal(Object.keys(Game.flags).length,0);
     guard.level = 7;
     Overmind.overseer.placeKeeperOutpost();
-    const [flag, other] = Object.values(Game.flags);
+    const [flag, other, mineral] = Object.values(Game.flags);
+    check.deepEqual(mineral.memory.setPos,pos(oxygen,42,5));
+    check.equal(mineral.memory.C,defense);
     check.equal(flag.pos.roomName,defense);
     check.equal(flag.memory.setPos.roomName,sk);
     check.equal(flag.memory.C,defense);
     check.equal(other.memory.setPos.roomName,second);
     check.equal(other.memory.C,defense);
-    check.deepEqual(miningOutpostsByColony([flag,other]),{[mining]:[second,sk]});
+    check.deepEqual(miningOutpostsByColony([flag,other,mineral]),{[mining]:[oxygen,second,sk]});
     const adjacent={pos:pos("E37N47"),memory:{C:mining}};
     check.deepEqual(miningOutpostsByColony([adjacent,flag]),{[mining]:[sk,"E37N47"]});
     Memory.rooms[sk]={spawnGroup:{colonies:[mining],distances:{[mining]:12},expiration:Game.time+800}};
@@ -84,9 +87,12 @@ test("the two staged SK flags get independent E38N46 patrols and E37N46 freight"
     check.deepEqual(otherPatrol.spawnGroup.colonyNames,[defense]);
     otherPatrol.init();
     otherPatrol.spawnGroup.init();
-    check.deepEqual(queue.map(q=>[q.name,q.request.setup.role]),[[defense,Roles.melee],[defense,Roles.melee]]);
+    const mineralPatrol = Overmind.directives[mineral.name].overlords.sourceReaper;
+    mineralPatrol.init();
+    mineralPatrol.spawnGroup.init();
+    check.deepEqual(queue.map(q=>[q.name,q.request.setup.role]),Array(3).fill([defense,Roles.melee]));
     Overmind.overseer.placeKeeperOutpost();
-    check.equal(Object.keys(Game.flags).length,2);
+    check.equal(Object.keys(Game.flags).length,3);
     pos(sk).createFlag("defend",COLOR_BLUE,COLOR_RED);
     Game.flags.defend.memory.C=mining;
     Overmind.registerDirectives();
@@ -100,7 +106,7 @@ test("E36N45 opens the near source first, then each farther mine after storage a
     mine.storage.store = {energy:30000};
     const patrol={memory:{C:defense,O:"sk>sourceReaper"},getActiveBodyparts:()=>20};
     const hostiles=[];
-    const room=Game.rooms[second]={name:second, memory:Memory.rooms[second]={remoteMiningPaused:false},
+    const room=Game.rooms[second]={name:second, memory:Memory.rooms[second]={},
       find:type=>type===FIND_MY_CREEPS?[patrol]:type===FIND_HOSTILE_CREEPS?hostiles:
         type===FIND_SOURCES?mine.sources:[]};
     pos(sk).createFlag("sk",COLOR_PURPLE,COLOR_YELLOW);
@@ -331,17 +337,17 @@ test("E37N48 and E37N49 recall miners independently and leave E37N47 active", ()
   `);
 });
 
-test("E36N45 keeps its flags but recalls crews and stops SK work without affecting E36N46", () => {
+test("E36N45 resumes its unlocked mines after a manual pause without affecting E36N46", () => {
   scenario(`
+    const m=Memory.rooms[second]={keeperSourcesUnlocked:3,remoteMiningPaused:true};
     Overmind.overseer.placeKeeperOutpost();
-    check.deepEqual(Object.values(Game.flags).map(f=>f.memory.setPos.roomName),[sk]);
+    check.deepEqual(Object.values(Game.flags).map(f=>f.memory.setPos.roomName),[sk,oxygen]);
     pos(second).createFlag("sk2",COLOR_PURPLE,COLOR_YELLOW);
     pos(second,40,7).createFlag("mine2",COLOR_YELLOW,COLOR_YELLOW);
     pos(defense).createFlag("escort",COLOR_BLUE,COLOR_RED);
     Game.flags.escort.memory.setPos=pos(second);
     const miner=Game.creeps.worker={memory:{C:mining,O:"mine2>mine",role:Roles.drone}};
     const truck=Game.creeps.truck={memory:{C:mining,role:Roles.transport,task:{_target:{_pos:pos(second)}}}};
-    const m=Memory.rooms[second]={keeperSourcesUnlocked:3};
     check(isRemoteMiningPaused(second));
     check(!isRemoteMiningPaused(sk));
     check(!keeperSiteUnlocked(Game.flags.mine2.pos));
@@ -350,7 +356,7 @@ test("E36N45 keeps its flags but recalls crews and stops SK work without affecti
     check.equal(miner.memory.role,Roles.worker);
     check.equal(miner.memory.colonyRetreatRoom,mining);
     check.equal(truck.memory.task,null);
-    check.deepEqual(miningOutpostsByColony(new GameCache().outpostFlags),{[mining]:[sk]});
+    check.deepEqual(miningOutpostsByColony(new GameCache().outpostFlags),{[mining]:[oxygen,sk]});
     for(const name of ["sk2","mine2","escort"])check(!prepareMiningFlag(Game.flags[name]));
     let recalled=false;
     guard.spawns=[objects[defense]];
@@ -363,9 +369,337 @@ test("E36N45 keeps its flags but recalls crews and stops SK work without affecti
     retreat();check(orphan.goingHome);
     orphan.pos=pos(sk);orphan.goingHome=false;
     retreat();check(orphan.goingHome);
-    m.remoteMiningPaused=false;
+    delete m.remoteMiningPaused;
+    check(!isRemoteMiningPaused(second));
+    check.deepEqual(miningOutpostsByColony(new GameCache().outpostFlags),{[mining]:[second,oxygen,sk]});
     check(keeperSiteUnlocked(Game.flags.mine2.pos));
+    check(keeperSiteUnlocked(pos(second,3,35)));
     for(const name of ["sk2","mine2","escort"])check(prepareMiningFlag(Game.flags[name]));
     check.equal(m.keeperSourcesUnlocked,3);
+  `);
+});
+
+test("E35N46 accepts only the oxygen extractor and watches its lair while E36N45 ignores the mineral", () => {
+  scenario(`
+    const energy=pos(oxygen,38,44), mineral=pos(oxygen,42,5);
+    const flag=(pos,secondaryColor)=>({pos,color:COLOR_YELLOW,secondaryColor,memory:{}});
+    check(!prepareMiningFlag(flag(energy,COLOR_YELLOW)));
+    check(!prepareMiningFlag(flag(mineral,COLOR_YELLOW)));
+    check(!prepareMiningFlag(flag(energy,COLOR_CYAN)));
+    check(prepareMiningFlag(flag(mineral,COLOR_CYAN)));
+    check(!prepareMiningFlag(flag(pos(second,45,39),COLOR_CYAN)));
+    check(!prepareMiningFlag(flag(pos(second,40,7),COLOR_CYAN)));
+    const patrol={memory:{C:defense,O:"skO>sourceReaper"},getActiveBodyparts:()=>20};
+    const enemy={owner:{username:"Source Keeper"},pos:energy,body:[{type:ATTACK,hits:100}]};
+    const room=Game.rooms[oxygen]={name:oxygen,memory:Memory.rooms[oxygen]={},
+      find:type=>type===FIND_MY_CREEPS?[patrol]:type===FIND_HOSTILE_CREEPS?[enemy]:
+        type===FIND_STRUCTURES?[objects.far,objects.near,objects.extractor,objects.box]:[]};
+    objects.near={id:"near",pos:pos(oxygen,46,8),structureType:STRUCTURE_KEEPER_LAIR,ticksToSpawn:150,room};
+    objects.far={id:"far",pos:pos(oxygen,40,39),structureType:STRUCTURE_KEEPER_LAIR,room};
+    objects.extractor={id:"extractor",pos:mineral,structureType:STRUCTURE_EXTRACTOR,room,look:LOOK_STRUCTURES};
+    objects.oxygen={id:"oxygen",pos:mineral,mineralType:"O",mineralAmount:15000,room,look:LOOK_MINERALS};
+    objects.box={id:"box",pos:pos(oxygen,41,6),structureType:STRUCTURE_CONTAINER,room,store:{O:0}};
+    mine.roomNames.push(oxygen);
+    mine.extractors=[objects.extractor];
+    mine.sources=[{pos:energy}];
+    mineral.createFlag("skO",COLOR_PURPLE,COLOR_YELLOW);
+    Overmind.overseer.placeHarvestingDirectives(mine);
+    Overmind.registerDirectives(true);
+    check.equal(Overmind.directives.skO.overlords.sourceReaper.targetLair,objects.near);
+    check.equal(Object.keys(mine.miningSites).length,0);
+    const order=Object.values(Overmind.directives).find(d=>d.directiveName==="extract").overlords.extract;
+    check.equal(order.colony,mine);
+    order.init();
+    check.deepEqual(queue.map(q=>[q.name,q.request.setup.role]),[[mining,Roles.drone],[mining,Roles.transport]]);
+    queue.length=0;
+    objects.oxygen.mineralType="K";
+    order.init();
+    check.equal(queue.length,0);
+    Game.shard.name="shard2";
+    check(keeperSiteUnlocked(energy));
+  `);
+});
+
+test("oxygen cleanup waits for a visible empty site, the last partial load and confirmed home delivery", () => {
+  scenario(`
+    const p=pos(oxygen,42,5), box={pos:pos(oxygen,41,6),store:{O:0}};
+    const patrol={memory:{C:defense,O:"skO>sourceReaper"},getActiveBodyparts:()=>20};
+    const drops=[{pos:box.pos,resourceType:"O",amount:5},{pos:box.pos,resourceType:"energy",amount:800}];
+    const tombs=[{pos:box.pos,store:{O:10}}];
+    const room=Game.rooms[oxygen]={name:oxygen,memory:Memory.rooms[oxygen]={},
+      find:t=>t===FIND_MY_CREEPS?[patrol]:t===FIND_DROPPED_RESOURCES?drops:t===FIND_TOMBSTONES?tombs:[]};
+    p.createFlag("skO",COLOR_PURPLE,COLOR_YELLOW);
+    p.createFlag("ox",COLOR_YELLOW,COLOR_CYAN);
+    const requests=[],moves=[],transfers=[];
+    const truck={memory:{O:"ox>mineral"},pos:pos(oxygen,40,7),store:{O:0,getFreeCapacity:()=>1600},
+      pickup:t=>transfers.push(t),withdraw:(t,res)=>transfers.push([t,res]),
+      transfer(t,res){transfers.push([t,res]);return OK},goTo:t=>moves.push(t)};
+    const miner={...truck,memory:{O:"ox>mineral"},pos:box.pos,store:{O:7}};
+    const order=Object.assign(Object.create(RotatingMineralOverlord.prototype),{
+      colony:mine,pos:p,room,container:box,extractor:{},mineral:{mineralType:"O",mineralAmount:0,ticksToRegeneration:50000},
+      drones:[miner],carriers:[truck],wishlist:(n,s)=>requests.push(s.role),
+    });
+    mine.terminal={pos:pos(mining),store:{getFreeCapacity:()=>1000}};
+    mine.storage.store={getFreeCapacity:()=>10000};
+    order.init();order.run();
+    const batch=room.memory.mineralBatch;
+    check.deepEqual(requests,[Roles.transport]);
+    check.equal(batch.awaitingPickup,15);
+    check.equal(batch.inTransit,7);
+    check.deepEqual(transfers,[[box,"O"],drops[0]]);
+    order.drones=[];miner.store.O=0;box.store.O=7;drops.shift();truck.store.O=5;
+    Game.time++;order.init();order.run();check.deepEqual(transfers.pop(),[tombs[0],"O"]);
+    tombs.pop();truck.store.O=15;Game.time++;order.init();order.run();check.deepEqual(transfers.pop(),[box,"O"]);
+    box.store.O=0;truck.store.O=22;
+    Game.time++;order.init();order.run();check.equal(moves.pop(),mine.terminal);
+    check(!isRemoteMiningPaused(oxygen));
+    truck.pos=pos(mining,24,25);
+    Game.time++;order.init();order.run();check.equal(batch.delivered,0);
+    Game.time++;order.init();order.run();check.equal(batch.delivered,0);
+    truck.store.O=12;mine.terminal.store.getFreeCapacity=()=>0;
+    Game.time++;order.init();order.run();check.equal(batch.delivered,10);
+    check.deepEqual(transfers.pop(),[mine.storage,"O"]);
+    truck.store.O=0;delete Game.rooms[oxygen];order.room=undefined;
+    Game.time++;order.init();check.equal(batch.delivered,22);check(!isRemoteMiningPaused(oxygen));
+    order.room=Game.rooms[oxygen]=room;
+    Game.time++;order.init();check(isRemoteMiningPaused(oxygen));check(Overmind.shouldBuild);
+    check(!prepareMiningFlag(Game.flags.skO));check(!prepareMiningFlag(Game.flags.ox));
+    check(!isRemoteMiningPaused(second));
+    check.deepEqual(miningOutpostsByColony(new GameCache().outpostFlags),{});
+    guard.spawns=[objects[defense]];
+    const soldier={memory:{O:"skO>sourceReaper"},pos:p,goTo:t=>moves.push(t)};
+    DefaultOverlord.prototype.run.call({colony:guard,idleZerg:[soldier]});
+    check.equal(moves.pop(),guard.spawns[0]);
+    mine.spawns=[objects[mining]];
+    DefaultOverlord.prototype.run.call({colony:mine,idleZerg:[miner]});
+    check.equal(moves.pop(),mine.spawns[0]);
+    advanceMineralRotation();check(isRemoteMiningPaused(oxygen));
+    Game.time=batch.regeneratesAt;
+    guard.room.storage={store:{O:3000}};mine.room.terminal={store:{O:2000}};
+    advanceMineralRotation();check(isRemoteMiningPaused(keanium));
+    check(!isRemoteMiningPaused(oxygen));check(prepareMiningFlag(Game.flags.skO));check(prepareMiningFlag(Game.flags.ox));
+  `);
+});
+
+test("the oxygen team mines only under cover and turns short-lived or loaded carriers around", () => {
+  scenario(`
+    const p=pos(oxygen,42,5), box={pos:pos(oxygen,41,6),store:{O:500,getFreeCapacity:()=>1500}};
+    const patrols=[{memory:{C:defense,O:"skO>sourceReaper"},getActiveBodyparts:()=>20}];
+    const room=Game.rooms[oxygen]={name:oxygen,memory:Memory.rooms[oxygen]={},
+      find:t=>t===FIND_MY_CREEPS?patrols:[]};
+    p.createFlag("skO",COLOR_PURPLE,COLOR_YELLOW);
+    const moves=[], actions=[],requests=[];
+    mine.terminal={pos:pos(mining),store:{getFreeCapacity:()=>1000}};
+    mine.spawns=[objects[mining]];
+    const truck={memory:{},pos:pos(oxygen,40,7),store:{O:800,getFreeCapacity(){return 1600-this.O}},
+      withdraw:t=>actions.push(t),goTo:t=>moves.push(t),safelyInRoom:()=>false,goToRoom:r=>moves.push(r)};
+    const miner={...truck,memory:{},pos:box.pos,store:{O:0},getActiveBodyparts:()=>32,harvest:t=>actions.push(t)};
+    const order=Object.assign(Object.create(RotatingMineralOverlord.prototype),{
+      colony:mine,pos:p,room,container:box,extractor:{cooldown:0},mineral:{mineralType:"O",mineralAmount:15000},
+      drones:[miner],carriers:[truck],wishlist:(n,s)=>requests.push(s.role),
+    });
+    order.init();order.run();
+    check.deepEqual(actions,[order.mineral,box]);actions.length=0;
+    miner.ticksToLive=1;
+    Game.time++;order.init();order.run();check.deepEqual(actions,[box]);actions.length=0;
+    miner.ticksToLive=1000;
+    box.store.getFreeCapacity=()=>30;
+    Game.time++;order.init();order.run();check.deepEqual(actions,[box]);actions.length=0;
+    box.store.getFreeCapacity=()=>1500;
+    order.extractor.cooldown=2;truck.store.O=1600;
+    Game.time++;order.init();order.run();check.equal(moves.pop(),mine.terminal);check(!actions.length);
+    truck.store.O=800;truck.ticksToLive=115;
+    Game.time++;order.init();order.run();check.equal(moves.pop(),mine.terminal);
+    patrols.length=0;requests.length=0;
+    Game.time++;order.init();order.run();check(!requests.length);
+    check.deepEqual(moves,[mining,mine.terminal]);check(!actions.length);
+    miner.store.O=32;
+    miner.transfer=(target,resource)=>actions.push([target,resource]);
+    moves.length=0;
+    Game.time++;order.init();order.run();
+    check.deepEqual(actions,[[box,"O"]]);check.deepEqual(moves,[mining,mine.terminal]);
+    check.equal(room.memory.mineralBatch.remaining,15000);
+  `);
+});
+
+test("K waits for regeneration and the O patrol, then gets its own mineral-only slot and lair", () => {
+  scenario(`
+    const ready = 85027998;
+    Game.time = ready-1;
+    const o = {remaining:0, inTransit:0, awaitingPickup:0, delivered:15000,
+      completedAt:ready-5000, regeneratesAt:ready+43000};
+    Memory.rooms[oxygen] = {oxygen:o};
+    check(isRemoteMiningPaused(keanium));
+    advanceMineralRotation();
+    check.equal(Memory.rooms[oxygen].mineralBatch,o);
+    check(!Memory.rooms[oxygen].oxygen);
+    check(isRemoteMiningPaused(keanium)); check(isRemoteMiningPaused(oxygen));
+    pos(oxygen,42,5).createFlag("skO",COLOR_PURPLE,COLOR_YELLOW);
+    const returning=Game.creeps.guard={pos:pos(sk),memory:{O:"skO>sourceReaper",C:defense}};
+    Game.time++;advanceMineralRotation();
+    check(isRemoteMiningPaused(keanium));
+    returning.pos=pos(defense);
+    advanceMineralRotation();
+    const k=Memory.rooms[keanium].mineralBatch;
+    check.equal(k.stopAt, o.regeneratesAt-5000);
+    Game.time+=20;advanceMineralRotation();check.equal(Memory.rooms[keanium].mineralBatch,k);
+    check(isRemoteMiningPaused(oxygen));check(!isRemoteMiningPaused(keanium));
+    const p=pos(keanium,17,34);
+    Overmind.overseer.placeKeeperOutpost();
+    const marker=Object.values(Game.flags).find(f=>f.memory.setPos?.roomName===keanium);
+    check.deepEqual(marker.memory.setPos,p); check.equal(marker.memory.C,defense);
+    check(keeperSiteUnlocked(p,true)); check(!keeperSiteUnlocked(p));
+    check(!keeperSiteUnlocked(pos(keanium,10,14)));check(!keeperSiteUnlocked(pos(keanium,10,14),true));
+    check(!keeperSiteUnlocked(pos(second,45,39),true));
+    check(keeperSiteUnlocked(pos(second,40,7)));
+    const patrol={memory:{C:defense,O:marker.name+">sourceReaper"},getActiveBodyparts:()=>20};
+    const room=Game.rooms[keanium]={name:keanium,memory:Memory.rooms[keanium],
+      find:t=>t===FIND_MY_CREEPS?[patrol]:t===FIND_STRUCTURES?[objects.far,objects.near,objects.extractor,objects.box]:[]};
+    objects.near={id:"near",pos:pos(keanium,18,32),structureType:STRUCTURE_KEEPER_LAIR,ticksToSpawn:150,room};
+    objects.far={id:"far",pos:pos(keanium,43,12),structureType:STRUCTURE_KEEPER_LAIR,ticksToSpawn:20,room};
+    objects.extractor={id:"extractor",pos:p,structureType:STRUCTURE_EXTRACTOR,room,look:LOOK_STRUCTURES};
+    objects.k={id:"k",pos:p,mineralType:"K",mineralAmount:70000,room,look:LOOK_MINERALS};
+    objects.box={id:"box",pos:pos(keanium,16,34),structureType:STRUCTURE_CONTAINER,room,store:{K:0}};
+    mine.roomNames.push(keanium);mine.extractors=[objects.extractor];mine.sources=[{pos:pos(keanium,10,14)}];
+    marker.pos=p;marker.room=room;delete marker.memory.setPos;
+    Pathing.findPathToRoom=()=>({path:Array(222),incomplete:false});
+    Overmind.overseer.placeHarvestingDirectives(mine);
+    Overmind.registerDirectives(true);
+    const reaper=Overmind.directives[marker.name].overlords.sourceReaper;
+    check.deepEqual(reaper.spawnGroup.colonyNames,[defense]);check.equal(reaper.targetLair,objects.near);
+    const order=Object.values(Overmind.directives).find(d=>d.directiveName==="extract").overlords.extract;
+    check.equal(order.colony,mine);
+    order.init();
+    check.equal(k.remaining,70000);
+    check.deepEqual(queue.map(q=>q.request.setup.role),[Roles.drone,Roles.transport]);
+    check.equal(Object.keys(mine.miningSites).length,0);
+  `);
+});
+
+test("K stops exactly 5000 ticks early and delivers the last partial miner load before recalling", () => {
+  scenario(`
+    Game.time=85100000;
+    const o=Memory.rooms[oxygen]={mineralBatch:{completedAt:Game.time-100,regeneratesAt:Game.time+49000}};
+    advanceMineralRotation();
+    Game.time=o.mineralBatch.regeneratesAt-5001;
+    const p=pos(keanium,17,34), box={pos:pos(keanium,16,34),store:{K:0,getFreeCapacity:()=>2000}};
+    const patrol={memory:{C:defense,O:"skK>sourceReaper"},pos:p,getActiveBodyparts:()=>20};
+    const room=Game.rooms[keanium]={name:keanium,memory:Memory.rooms[keanium],find:t=>t===FIND_MY_CREEPS?[patrol]:[]};
+    p.createFlag("skK",COLOR_PURPLE,COLOR_YELLOW);
+    p.createFlag("extractK",COLOR_YELLOW,COLOR_CYAN);
+    const k=room.memory.mineralBatch, actions=[],requests=[];
+    mine.terminal={pos:pos(mining),store:{getFreeCapacity:()=>1000}};
+    mine.spawns=[objects[mining]];
+    const truck={memory:{},pos:pos(keanium,15,34),store:{K:40,getFreeCapacity:()=>1560},
+      withdraw:(t,r)=>actions.push(["withdraw",r]),transfer:(t,r)=>{actions.push([t,r]);return OK},
+      goTo:t=>actions.push(t),goToRoom:r=>actions.push(r),safelyInRoom:()=>false};
+    const miner={...truck,memory:{},pos:box.pos,store:{K:0},getActiveBodyparts:()=>32,harvest:t=>actions.push("harvest")};
+    const order=Object.assign(Object.create(RotatingMineralOverlord.prototype),{
+      colony:mine,pos:p,room,container:box,extractor:{cooldown:0},mineral:{mineralType:"K",mineralAmount:9000},
+      drones:[miner],carriers:[truck],wishlist:(n,s)=>requests.push(s.role)
+    });
+    const tick=()=>{requests.length=actions.length=0;order.init();order.run()};
+    tick();check.deepEqual(actions,["harvest"]);
+    Game.time++;order.mineral.mineralAmount-=32;miner.store.K=32;
+    tick();check.deepEqual(actions,[[box,"K"]]);check(!requests.length);
+    Game.time++;miner.store.K=0;box.store.K=32;
+    tick();check.deepEqual(requests,[Roles.transport]);check.deepEqual(actions,[mine.spawns[0],["withdraw","K"]]);
+    Game.time++;box.store.K=0;truck.store.K=72;order.drones=[];
+    tick();check.deepEqual(actions,[mine.terminal]);check(!requests.length);
+    check(!isRemoteMiningPaused(keanium));check(isRemoteMiningPaused(oxygen));
+    Game.time++;truck.pos=pos(mining);tick();check.equal(k.delivered,0);
+    check.deepEqual(actions,[[mine.terminal,"K"]]);
+    Game.time++;truck.store.K=0;order.init();
+    check.equal(k.delivered,72);check.equal(k.remaining,8968);check.equal(k.completedAt,Game.time);
+    check(isRemoteMiningPaused(keanium));check(!prepareMiningFlag(Game.flags.skK));
+    check(!prepareMiningFlag(Game.flags.extractK));check(isRemoteMiningPaused(oxygen));
+    Game.time=o.mineralBatch.regeneratesAt;
+    Game.creeps.guard=patrol;advanceMineralRotation();check(isRemoteMiningPaused(oxygen));
+    patrol.pos=pos(defense);advanceMineralRotation();check(!isRemoteMiningPaused(oxygen));
+    check(isRemoteMiningPaused(keanium));
+    Game.time+=4000;
+    o.mineralBatch={completedAt:Game.time,regeneratesAt:Game.time+49500};
+    advanceMineralRotation();
+    check(!isRemoteMiningPaused(keanium));check.equal(room.memory.mineralBatch.stopAt,Game.time+44500);
+  `);
+});
+
+test("a depleted K deposit waits out its own cooldown and a missed slot cannot block O", () => {
+  scenario(`
+    Game.time=85100000;
+    const o=Memory.rooms[oxygen]={mineralBatch:{completedAt:Game.time-10,regeneratesAt:Game.time+48000}};
+    const k=Memory.rooms[keanium]={mineralBatch:{completedAt:Game.time-5000,regeneratesAt:Game.time+12000}};
+    advanceMineralRotation();check(isRemoteMiningPaused(keanium));
+    Game.time+=12000;advanceMineralRotation();check(!isRemoteMiningPaused(keanium));
+    Game.time=k.mineralBatch.stopAt;advanceMineralRotation();
+    check(isRemoteMiningPaused(keanium));check(isRemoteMiningPaused(oxygen));
+    Game.time=o.mineralBatch.regeneratesAt;advanceMineralRotation();
+    check(!isRemoteMiningPaused(oxygen));check(isRemoteMiningPaused(keanium));
+    o.mineralBatch={completedAt:Game.time,regeneratesAt:Game.time+49000};
+    k.mineralBatch={completedAt:Game.time+100,regeneratesAt:Game.time+200};
+    Game.time+=201;advanceMineralRotation();check(isRemoteMiningPaused(keanium));
+    Game.shard.name="shard2";check(!isRemoteMiningPaused(keanium));
+    check(!isRemoteMiningPaused(oxygen));check(!mineralOutpost(keanium));
+  `);
+});
+
+test("K uses only the patrolled corridor between each spawn and the mineral in both directions", () => {
+  scenario(`
+    PathFinder.search=(from,to,opts)=>{
+      if(from.roomName===keanium || to.pos.roomName===keanium){
+        if(Game.shard.name==="shard3"){
+          check.equal(opts.roomCallback("E36N44"),false);
+          check.equal(opts.roomCallback("E37N45"),false);
+        }
+      }
+      return {path:[],incomplete:false};
+    };
+    const route=(a,b)=>Pathing.findPath(pos(a),pos(b)).route.map(s=>s.room);
+    check.deepEqual(route(defense,keanium),[mining,sk,second,"E35N45",keanium]);
+    check.deepEqual(route(keanium,mining),["E35N45",second,sk,mining]);
+    check.deepEqual(route(second,keanium),["E35N45",keanium]);
+    check(!Pathing.findPath(pos(mining),pos(oxygen)).route);
+    Game.shard.name="shard2";
+    check(!Pathing.findPath(pos(mining),pos(keanium)).route);
+  `);
+});
+
+test("only lagging K freight reserves a full KH set, using stock and a bounded lab wait", () => {
+  scenario(`
+    Game.time=85100000;
+    const k={remaining:70000,awaitingPickup:0,delivered:0,stopAt:Game.time+44000};
+    Memory.rooms[keanium]={mineralBatch:k};
+    const sends=[],moves=[],boosts=[];
+    mine.storage.store={KH:0};
+    mine.terminal={store:{KH:402,getFreeCapacity:()=>20000}};
+    const donor=guard.room.terminal={room:guard.room,store:{KH:500},cooldown:0,
+      send:(r,n,to)=>{sends.push([r,n,to]);return OK}};
+    mine.evolutionChamber={boostLabFor:()=>undefined,requestBoosts:b=>boosts.push(b)};
+    const truck={room:mine.room,pos:pos(mining),memory:{},spawning:true,store:{K:0,getFreeCapacity:()=>1600},
+      bodypartCounts:{carry:32},get needsBoosts(){return !!this.memory.needBoosts?.length},
+      getNeededBoosts:()=>({KH:960}),run:()=>moves.push("boost"),goTo:t=>moves.push(t)};
+    const box={pos:pos(keanium,16,34)};
+    const order=Object.assign(Object.create(RotatingMineralOverlord.prototype),{
+      colony:mine,pos:pos(keanium,17,34),carriers:[truck],drones:[],container:box,pickups:[],_zerg:{transport:[truck]}
+    });
+    order.preInit();check(!sends.length);check(!truck.memory.needBoosts);
+    k.stopAt=Game.time+23000;order.preInit();check(!sends.length);check(!truck.memory.needBoosts);
+    donor.store.KH=3000;order.preInit();order.preInit();
+    check.deepEqual(sends,[["KH",558,mining]]);
+    check(!truck.memory.needBoosts);check(!boosts.length);
+    Game.time++;mine.terminal.store.KH=960;order.preInit();
+    check.deepEqual(truck.memory.needBoosts,["KH"]);check.deepEqual(boosts,[{KH:960}]);
+    truck.spawning=false;truck.ticksToLive=1500;
+    order.haul(truck,true);check.deepEqual(moves,["boost"]);
+    truck.ticksToLive=1465;order.haul(truck,true);
+    check(!truck.memory.needBoosts.length);check.deepEqual(moves,["boost",box]);
+    order.preInit();check(!truck.memory.needBoosts.length);
+    truck.spawning=true;truck.memory={};k.remaining=1300;k.stopAt=Game.time+900;
+    order.preInit();check(!truck.memory.needBoosts);
+    k.remaining=70000;k.stopAt=Game.time;order.preInit();check(!truck.memory.needBoosts);
+    k.remaining=16000;k.stopAt=Game.time+7000;k.delivered=8000;k.haulStartedAt=Game.time-4200;
+    order.preInit();check.deepEqual(truck.memory.needBoosts,["KH"]);
+    truck.memory={};
+    order.pos=pos(oxygen,42,5);order.preInit();check(!truck.memory.needBoosts);
   `);
 });

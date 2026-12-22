@@ -191,6 +191,7 @@ test("new transporter tombstones request small loads in outposts, on haul routes
     ...helpers,
     ...constants,
     getRoomDrops: () => ({}),
+    mineralOutpost: () => false,
     getRoomTombstones: (room: TestScope) => room.tombstones,
     Roles: { transport: "transport" },
     LogisticsNetwork: { settings: { droppedEnergyThreshold: 200 } },
@@ -205,6 +206,7 @@ test("new transporter tombstones request small loads in outposts, on haul routes
     scope,
   ).Overseer;
   const tomb = (name: string, my: boolean, energy: number) => ({
+    pos: { roomName: "remote" },
     creep: { name, my },
     store: createStore({ energy }, null),
   });

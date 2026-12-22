@@ -101,10 +101,29 @@ export function isRcl7SupportTarget(roomName: string): boolean {
   return roomName === RCL7_SUPPORT.target && Game.shard.name === RCL7_SUPPORT.shard;
 }
 
-/** An empty plan uses the usual all-sources and mineral policy. */
+export const OXYGEN_OUTPOST = {
+  room: "E35N46",
+  mineral: { x: 42, y: 5 },
+  resource: RESOURCE_OXYGEN,
+  returnTicks: 130,
+} as const;
+
+export const KEANIUM_OUTPOST = {
+  room: "E35N44",
+  mineral: { x: 17, y: 34 },
+  resource: RESOURCE_KEANIUM,
+  returnTicks: 330,
+  // Observed on shard3 before the first patrol. Subsequent cycles use the live mineral.
+  firstRegeneration: 85027998,
+  switchReserve: 5000,
+} as const;
+
+type MineralOutpost = typeof OXYGEN_OUTPOST | typeof KEANIUM_OUTPOST;
+
+/** A null plan uses the usual all-sources and mineral policy. */
 export const KEEPER_ROOMS: Record<
   string,
-  { sourceOrder: readonly Coord[]; storageThreshold: number } | null
+  { sourceOrder: readonly Coord[]; storageThreshold: number } | MineralOutpost | null
 > = {
   E36N46: null,
   E36N45: {
@@ -115,6 +134,8 @@ export const KEEPER_ROOMS: Record<
     ],
     storageThreshold: 20000,
   },
+  [OXYGEN_OUTPOST.room]: OXYGEN_OUTPOST,
+  [KEANIUM_OUTPOST.room]: KEANIUM_OUTPOST,
 };
 
 /** Each SK flag commands its own patrol. Workers and freight belong to the mining colony. */
@@ -128,13 +149,25 @@ export function isSharedKeeperRoom(roomName: string): boolean {
   return Game.shard.name === KEEPER_OUTPOST.shard && Object.hasOwn(KEEPER_ROOMS, roomName);
 }
 
-/** Set the selected room's remoteMiningPaused to false to resume on the next rebuild. */
+export function mineralOutpost(roomName: string): MineralOutpost | undefined {
+  const plan = isSharedKeeperRoom(roomName) && KEEPER_ROOMS[roomName];
+  return plan && "mineral" in plan ? plan : undefined;
+}
+
+/** K needs an explicit time slot. O owns the rotation by default, including after a reset. */
 export function isRemoteMiningPaused(roomName: string): boolean {
+  if (mineralOutpost(roomName)) {
+    const oxygenDone = Memory.rooms[OXYGEN_OUTPOST.room]?.mineralBatch?.completedAt !== undefined;
+    if (roomName === OXYGEN_OUTPOST.room) return oxygenDone;
+    const batch = Memory.rooms[roomName]?.mineralBatch;
+    return !oxygenDone || !batch?.stopAt || batch.completedAt !== undefined;
+  }
+  const pausedByDefault = roomName === "E37N48" || roomName === "E37N49";
+  if (!pausedByDefault && roomName !== "E36N45") return false;
   return (
-    (roomName === "E37N48" || roomName === "E37N49" || roomName === "E36N45") &&
     Game.shard.name === "shard3" &&
     !Game.rooms[roomName]?.controller?.my &&
-    Memory.rooms[roomName]?.remoteMiningPaused !== false
+    (Memory.rooms[roomName]?.remoteMiningPaused ?? pausedByDefault)
   );
 }
 

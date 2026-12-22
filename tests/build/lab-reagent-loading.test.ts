@@ -109,3 +109,37 @@ test("labs load UH reagents, unload the finished batch and select the next react
   assert.equal(chamber.memory.activeReaction.mineralType, "LO");
   assert.equal(chamber.memory.activeReaction.amount, 1600);
 });
+
+test("empty boost labs request the full reservation and each non-move boost is considered", () => {
+  const { context } = loadBundle(path.resolve("dist/main.js"));
+  const { EvolutionChamber, Overlord } = vm.runInContext(
+    "({ EvolutionChamber, Overlord })",
+    context,
+  );
+  const requests: number[] = [];
+  EvolutionChamber.prototype.registerBoosterLabRequests.call(
+    {
+      labReservations: { lab: { mineralType: "LHO2", amount: 510 } },
+      transportRequests: {
+        requestInput: (_lab: unknown, _priority: number, opts: { amount: number }) =>
+          requests.push(opts.amount),
+      },
+    },
+    [{ id: "lab", mineralType: null, store: { energy: 2000 } }],
+  );
+  assert.deepEqual(requests, [510]);
+  const choices: string[] = [];
+  context.Overmind.colonies.E38N46 = {
+    evolutionChamber: {
+      boostLabFor: (boost: string) => {
+        choices.push(boost);
+      },
+    },
+  };
+  Overlord.prototype.handleBoosting({
+    room: { name: "E38N46" },
+    needsBoosts: true,
+    getNeededBoosts: () => ({ LHO2: 510, KHO2: 60 }),
+  });
+  assert.deepEqual(choices, ["LHO2", "KHO2"]);
+});

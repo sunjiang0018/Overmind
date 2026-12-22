@@ -2,6 +2,8 @@ import { MEM } from "../../memory/MemoryKeys";
 import { isRoomMine } from "../../game/Room";
 import { log } from "../../console/log";
 import { ExtractorOverlord } from "../../overlords/mining/extractor";
+import { RotatingMineralOverlord } from "../../overlords/mining/mineralRotation";
+import { mineralOutpost, KEANIUM_OUTPOST } from "../../~settings";
 import { OverlordPriority } from "../../priorities/priorities_overlords";
 import { profile } from "../../profiler/decorator";
 import { Directive } from "../Directive";
@@ -21,7 +23,8 @@ export class DirectiveExtract extends Directive {
 
   constructor(flag: Flag) {
     super(flag);
-    if (this.colony) {
+    // The route to K crosses an unowned transit room outside the colony road plan.
+    if (this.colony && mineralOutpost(this.pos.roomName) !== KEANIUM_OUTPOST) {
       this.colony.destinations.push({ pos: this.pos, order: this.memory[MEM.TICK] || Game.time });
     }
   }
@@ -37,7 +40,9 @@ export class DirectiveExtract extends Directive {
     } else {
       priority = OverlordPriority.remoteSKRoom.mineral;
     }
-    this.overlords.extract = new ExtractorOverlord(this, priority);
+    this.overlords.extract = mineralOutpost(this.pos.roomName)
+      ? new RotatingMineralOverlord(this, OverlordPriority.remoteSKRoom.firstMineral)
+      : new ExtractorOverlord(this, priority);
   }
 
   init() {}

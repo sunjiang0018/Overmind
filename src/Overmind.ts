@@ -19,6 +19,7 @@ import { Overseer } from "./Overseer";
 import { profile } from "./profiler/decorator";
 import { Stats } from "./stats/stats";
 import { ExpansionPlanner } from "./strategy/ExpansionPlanner";
+import { advanceMineralRotation } from "./strategy/keeperMining";
 import {
   miningOutpostsByColony,
   prepareMiningFlag,
@@ -110,6 +111,7 @@ export default class Overmind implements IOvermind {
 
   build(): void {
     log.debug("Rebuilding Overmind object!");
+    advanceMineralRotation();
     recallPausedMiners();
     this.cache.build();
     this.registerColonies();

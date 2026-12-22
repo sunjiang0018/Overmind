@@ -105,7 +105,7 @@ export class ExtractorOverlord extends Overlord {
     return roomPositionAvailableNeighbors(this.pos, true)[0];
   }
 
-  private buildOutputIfNeeded(): void {
+  protected buildOutputIfNeeded(): void {
     // Create container if there is not already one being built
     if (!this.container && this.shouldHaveContainer()) {
       const containerSite = this.pos

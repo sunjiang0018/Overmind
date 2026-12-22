@@ -122,9 +122,8 @@ declare global {
     colonyRetreatRoom?: string;
     colonyRetreatThreatKey?: string;
     keeperRedeploy?: boolean;
-    raidStep?: number;
-    raidDeparting?: boolean;
-    raidDeposit?: number;
+    oxygenDeposit?: number;
+    mineralDeposit?: number;
     [MEM.OVERLORD]: string | null;
     [MEM.COLONY]: string | null;
     role: string;
