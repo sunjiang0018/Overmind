@@ -840,17 +840,27 @@ export class LogisticsNetwork {
         return choices; // Return early if you already have enough resources to go direct or are already full
       }
       // Change in resources if transporter picks up resources from a buffer first
+      const refill =
+        request.resourceType === RESOURCE_ENERGY &&
+        "structureType" in request.target &&
+        request.target.structureType === STRUCTURE_CONTAINER;
       for (const buffer of this.buffers) {
         const dQ_buffer = Math.min(
           amount,
           transporter.store.getCapacity(),
           buffer.store[request.resourceType] || 0,
         );
+        const range = roomPositionGetMultiRoomRangeTo(newPos, buffer.pos);
+        const distance = Pathing.distance(buffer.pos, request.target.pos) || Infinity;
         const dt_buffer =
-          roomPositionGetMultiRoomRangeTo(newPos, buffer.pos) *
-            LogisticsNetwork.settings.rangeToPathHeuristic +
-          (Pathing.distance(buffer.pos, request.target.pos) || Infinity) +
-          ticksUntilFree;
+          range * LogisticsNetwork.settings.rangeToPathHeuristic + distance + ticksUntilFree;
+        // Keep direct delivery available even if a detour to collect more cannot finish.
+        if (
+          refill &&
+          ticksUntilFree + Math.max(0, range - 1) + distance + 2 >=
+            (transporter.ticksToLive ?? CREEP_LIFE_TIME)
+        )
+          continue;
         choices.push({
           dQ: dQ_buffer,
           dt: dt_buffer,
@@ -868,11 +878,31 @@ export class LogisticsNetwork {
         roomPositionGetMultiRoomRangeTo(newPos, request.target.pos) *
           LogisticsNetwork.settings.rangeToPathHeuristic +
         ticksUntilFree;
-      choices.push({
-        dQ: dQ_direct,
-        dt: dt_direct,
-        targetRef: getRoomObjectRef(request.target),
-      });
+      // Loose cargo has no MineRequest. Budget its trip home before committing a truck.
+      const home = this.colony.storage?.pos;
+      let pickupDeadline = Infinity;
+      if (
+        home &&
+        request.target.pos.roomName !== home.roomName &&
+        (isTombstone(request.target) || isRuin(request.target) || isResource(request.target))
+      ) {
+        const returnTicks = Math.ceil(
+          roomPositionGetMultiRoomRangeTo(request.target.pos, home) *
+            LogisticsNetwork.settings.rangeToPathHeuristic,
+        );
+        pickupDeadline =
+          haulLifetime(transporter.ticksToLive ?? CREEP_LIFE_TIME, returnTicks, true) -
+          returnTicks -
+          2;
+      }
+      if (pickupDeadline <= ticksUntilFree) return choices;
+      if (Math.ceil(dt_direct) < pickupDeadline) {
+        choices.push({
+          dQ: dQ_direct,
+          dt: dt_direct,
+          targetRef: getRoomObjectRef(request.target),
+        });
+      }
       if (
         remainingCarryCapacity >= Math.abs(amount) ||
         remainingCarryCapacity == transporter.store.getCapacity()
@@ -891,6 +921,7 @@ export class LogisticsNetwork {
             LogisticsNetwork.settings.rangeToPathHeuristic +
           (Pathing.distance(buffer.pos, request.target.pos) || Infinity) +
           ticksUntilFree;
+        if (Math.ceil(dt_buffer) + 1 >= pickupDeadline) continue;
         choices.push({
           dQ: dQ_buffer,
           dt: dt_buffer,

@@ -374,3 +374,59 @@ test("only heavy transport paths with automatic terrain costs reduce heuristic b
   first.memory.role = "worker";
   assert.equal(go(1600).heuristicWeight, undefined);
 });
+
+test("decline a dying truck's warehouse detour while keeping direct delivery available", () => {
+  const { network, logistics, first, battery, Tasks, storage } = scenario();
+  const request = network.requests[0];
+  first.ticksToLive = 3;
+  const choices = () => network.bufferChoices(first, request);
+  assert.equal(
+    choices().some((c: TestScope) => c.targetRef === storage.id),
+    false,
+  );
+  first.task = Tasks.transfer(battery).fork(Tasks.withdraw(storage, "energy", 1300));
+  logistics.checkRemoteTrip(first);
+  assert.equal(first.task, null);
+  first.store.energy = 1300;
+  network.invalidateCache(first, request);
+  assert.equal(choices()[0].dQ, 1300);
+  first.store.energy = 0;
+  first.ticksToLive = 20;
+  network.invalidateCache(first, request);
+  assert.equal(
+    choices().some((c: TestScope) => c.targetRef === storage.id),
+    true,
+  );
+  first.task = Tasks.transfer(battery).fork(Tasks.withdraw(storage, "energy", 1300));
+  logistics.checkRemoteTrip(first);
+  assert.equal(first.task.name, "withdraw");
+});
+
+test("remote tombstone recovery includes the return leg even on the first pickup", () => {
+  const { network, first, pos, Pathing } = scenario();
+  const tomb = {
+    id: "cargo",
+    pos: pos(7, 13, "E36N45"),
+    deathTime: 990,
+    ticksToDecay: 200,
+    store: createStore({ energy: 621 }, null),
+  };
+  network.requestOutput(tomb, { resourceType: "all", multiplier: 2 });
+  const request = network.requests.at(-1);
+  first.pos = pos(22, 24, "E37N46");
+  network.colony.name = "E37N46";
+  network.colony.storage.pos = pos(23, 23, "E37N46");
+  Pathing.distance = (from: RoomPosition, to: RoomPosition) =>
+    from.roomName === to.roomName ? 2 : 69;
+  const choices = () => network.bufferChoices(first, request);
+  first.ticksToLive = 104;
+  assert.equal(choices().length, 0);
+  first.ticksToLive = 200;
+  assert.equal(choices()[0].dQ, 621);
+  first.ticksToLive = 104;
+  first.store.energy = 1300;
+  network.invalidateCache(first, request);
+  assert.equal(choices().length, 0);
+  tomb.pos = pos(24, 25, "E37N46");
+  assert.equal(choices()[0].dQ, 300);
+});

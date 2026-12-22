@@ -507,8 +507,36 @@ export class TransportOverlord extends Overlord {
   }
 
   private checkRemoteTrip(transporter: Zerg): void {
+    const task = transporter.memory.task;
+    const target = task?._target._pos;
+    const life = transporter.ticksToLive ?? CREEP_LIFE_TIME;
+    // A delayed battery refill may no longer fit even at one tile per tick.
+    // At most 49 tiles separate two local positions, plus the withdrawal tick.
+    if (
+      life < 50 &&
+      task?.name === "withdraw" &&
+      task.data.resourceType === RESOURCE_ENERGY &&
+      task._parent?.name === "transfer" &&
+      target?.roomName === this.colony.name &&
+      transporter.pos.roomName === this.colony.name &&
+      (task._target.ref === this.colony.storage?.id ||
+        task._target.ref === this.colony.terminal?.id)
+    ) {
+      const { ref, _pos: dest } = task._parent._target;
+      const range = Math.max(
+        Math.abs(dest.x - transporter.pos.x),
+        Math.abs(dest.y - transporter.pos.y),
+      );
+      if (
+        dest.roomName === this.colony.name &&
+        life < Math.max(2, range + 1) &&
+        (this.colony.upgradeSite.battery?.id === ref ||
+          this.colony.hatchery?.batteries.some((battery) => battery.id === ref))
+      ) {
+        transporter.task = null;
+      }
+    }
     // A pickup can outlive the patrol that made it safe. Keep any cargo already aboard.
-    const target = transporter.memory.task?._target._pos;
     if (
       target &&
       isSharedKeeperRoom(target.roomName) &&
