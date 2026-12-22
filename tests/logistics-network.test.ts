@@ -68,19 +68,25 @@ test("a singleton logistics request can be assigned without a precomputed rate c
   const net = Object.assign(new Network(), {
     requests: [request],
     cache: {
-      nextAvailability: { transport_1: [5, {}] },
-      predictedTransporterCarry: { transport_1: { energy: 500 } },
-      resourceChangeRate: {},
+      nextAvailability: new Map([["transport_1", [5, {}]]]),
+      predictedTransporterCarry: new Map([["transport_1", { energy: 500 }]]),
+      resourceChangeRate: new Map(),
     },
     resourceChangeRate: () => 1,
   });
   assert.equal(net.transporterPreferences(transport)[0], request);
   assert.doesNotThrow(() => net.invalidateCache(transport, request));
-  assert.deepEqual(net.cache.nextAvailability, {});
-  assert.deepEqual(net.cache.predictedTransporterCarry, {});
-  net.cache.resourceChangeRate["0"] = { transport_1: 12, transport_2: 5 };
+  assert.equal(net.cache.nextAvailability.size, 0);
+  assert.equal(net.cache.predictedTransporterCarry.size, 0);
+  net.cache.resourceChangeRate.set(
+    "0",
+    new Map([
+      ["transport_1", 12],
+      ["transport_2", 5],
+    ]),
+  );
   net.invalidateCache(transport, request);
-  assert.deepEqual(net.cache.resourceChangeRate["0"], { transport_2: 5 });
+  assert.deepEqual(net.cache.resourceChangeRate.get("0"), new Map([["transport_2", 5]]));
 });
 
 function transporterHarness(
@@ -888,4 +894,51 @@ test("equally efficient pickup buffers prefer the last choice and leave the inpu
     assert.equal(h.transporter.task.name, original.at(-1) === direct ? "withdraw" : "transferAll");
     assert.deepEqual(choices, original);
   }
+});
+
+test("logistics scores recheck zero rates and expire after assignment or refresh", () => {
+  const Network = load(
+    `export class Network {${classMembers("src/logistics/LogisticsNetwork.ts", "LogisticsNetwork", [
+      "cache",
+      "resourceChangeRate",
+      "nextAvailability",
+      "predictedTransporterCarry",
+      "invalidateCache",
+      "refresh",
+    ])}}`,
+    { ...helpers, Mem: { wrap: () => ({}) }, getDefaultLogisticsMemory: () => ({}) },
+  ).Network;
+  const transport = { name: "constructor" };
+  const request = { id: "__proto__", multiplier: 2 };
+  const choices = vi
+    .fn()
+    .mockReturnValueOnce([{ dQ: 0, dt: 1 }])
+    .mockReturnValue([
+      { dQ: 5, dt: 1 },
+      { dQ: 2, dt: 0 },
+    ]);
+  const net = Object.assign(new Network(), {
+    colony: { memory: {} },
+    bufferChoices: choices,
+    computeNextAvailability: vi.fn(() => [1, {}]),
+    computePredictedTransporterCarry: vi.fn(() => ({ energy: 50 })),
+  });
+  function checkScores(count: number) {
+    assert.equal(net.resourceChangeRate(transport, request), 40);
+    assert.equal(net.resourceChangeRate(transport, request), 40);
+    assert.equal(net.nextAvailability(transport), net.nextAvailability(transport));
+    assert.equal(
+      net.predictedTransporterCarry(transport),
+      net.predictedTransporterCarry(transport),
+    );
+    assert.equal(choices.mock.calls.length, count + 1);
+    assert.equal(net.computeNextAvailability.mock.calls.length, count);
+    assert.equal(net.computePredictedTransporterCarry.mock.calls.length, count);
+  }
+  assert.equal(net.resourceChangeRate(transport, request), 0);
+  checkScores(1);
+  net.invalidateCache(transport, request);
+  checkScores(2);
+  net.refresh();
+  checkScores(3);
 });

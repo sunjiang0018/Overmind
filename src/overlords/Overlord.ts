@@ -14,8 +14,8 @@ import { Tasks } from "../tasks/Tasks";
 import { getOverlord, setOverlord } from "../zerg/AnyZerg";
 import { CombatZerg } from "../zerg/CombatZerg";
 import { Zerg } from "../zerg/Zerg";
-import { getNameLookup } from "../utilities/creepUtils";
-import { flatten, mapValues, partition, remove, sum } from "es-toolkit";
+import { synchronizeUnits } from "../utilities/creepUtils";
+import { flatten, mapValues, partition, sum } from "es-toolkit";
 import { defaults, sortBy } from "es-toolkit/compat";
 
 export interface OverlordInitializer {
@@ -278,23 +278,13 @@ export abstract class Overlord {
   }
 
   private synchronizeZerg(role: string, notifyWhenAttacked?: boolean): void {
-    // Synchronize the corresponding sets of Zerg
-    const zergNames = getNameLookup(this._zerg[role]);
-    const creepNames = getNameLookup(this._creeps[role]);
-    // Add new creeps which aren't in the _zerg record
-    for (const creep of this._creeps[role] || []) {
-      if (!zergNames[creep.name]) {
-        this._zerg[role].push(Overmind.zerg[creep.name] || new Zerg(creep, notifyWhenAttacked));
-      }
-    }
-    // Remove dead/reassigned creeps from the _zerg record
-    const removeZergNames: string[] = [];
-    for (const zerg of this._zerg[role]) {
-      if (!creepNames[zerg.name]) {
-        removeZergNames.push(zerg.name);
-      }
-    }
-    remove(this._zerg[role], (deadZerg) => removeZergNames.includes(deadZerg.name));
+    const registry = Overmind.zerg;
+    synchronizeUnits(this._zerg[role], this._creeps[role], (creep) => {
+      const current = registry[creep.name];
+      return current && Object.hasOwn(registry, creep.name)
+        ? current
+        : new Zerg(creep, notifyWhenAttacked);
+    });
   }
 
   getAllZerg(): Zerg[] {
@@ -319,27 +309,11 @@ export abstract class Overlord {
   }
 
   private synchronizeCombatZerg(role: string, notifyWhenAttacked?: boolean): void {
-    // Synchronize the corresponding sets of CombatZerg
-    const zergNames = getNameLookup(this._combatZerg[role]);
-    const creepNames = getNameLookup(this._creeps[role]);
-    // Add new creeps which aren't in the _combatZerg record
-    for (const creep of this._creeps[role] || []) {
-      if (!zergNames[creep.name]) {
-        if (Overmind.zerg[creep.name] && (<CombatZerg>Overmind.zerg[creep.name]).isCombatZerg) {
-          this._combatZerg[role].push(Overmind.zerg[creep.name]);
-        } else {
-          this._combatZerg[role].push(new CombatZerg(creep, notifyWhenAttacked));
-        }
-      }
-    }
-    // Remove dead/reassigned creeps from the _combatZerg record
-    const removeZergNames: string[] = [];
-    for (const zerg of this._combatZerg[role]) {
-      if (!creepNames[zerg.name]) {
-        removeZergNames.push(zerg.name);
-      }
-    }
-    remove(this._combatZerg[role], (deadZerg) => removeZergNames.includes(deadZerg.name));
+    const registry = Overmind.zerg;
+    synchronizeUnits(this._combatZerg[role], this._creeps[role], (creep) => {
+      const current = registry[creep.name] as CombatZerg | undefined;
+      return current?.isCombatZerg ? current : new CombatZerg(creep, notifyWhenAttacked);
+    });
   }
 
   getAllCombatZerg(): CombatZerg[] {

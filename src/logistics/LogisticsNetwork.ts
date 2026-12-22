@@ -34,7 +34,7 @@ import { canWorkKeeperSite } from "../strategy/keeperMining";
 import { isRemoteMiningPaused } from "../~settings";
 import { Zerg } from "../zerg/Zerg";
 import { clamp, compact, mapValues, remove, sum, sumBy } from "es-toolkit";
-import { defaults, max, sortBy } from "es-toolkit/compat";
+import { defaults, sortBy } from "es-toolkit/compat";
 
 export type LogisticsTarget =
   | StructureContainer
@@ -112,10 +112,10 @@ export class LogisticsNetwork {
   private targetToRequest: { [targetRef: string]: number };
   private _matching: { [creepName: string]: LogisticsRequest | undefined } | undefined;
   // private logisticPositions: { [roomName: string]: RoomPosition[] };
-  private cache: {
-    nextAvailability: { [transporterName: string]: [number, RoomPosition] };
-    predictedTransporterCarry: { [transporterName: string]: ResourceAmounts };
-    resourceChangeRate: { [requestID: string]: { [transporterName: string]: number } };
+  private readonly cache = {
+    nextAvailability: new Map<string, [number, RoomPosition]>(),
+    predictedTransporterCarry: new Map<string, ResourceAmounts>(),
+    resourceChangeRate: new Map<string, Map<string, number>>(),
   };
   static settings = {
     flagDropAmount: 1000,
@@ -133,11 +133,6 @@ export class LogisticsNetwork {
     // 							 creep => !creep.spawning &&
     // 									  creep.carryCapacity >= LogisticsNetwork.settings.carryThreshold);
     this.buffers = compact([colony.storage!, colony.terminal!]);
-    this.cache = {
-      nextAvailability: {},
-      predictedTransporterCarry: {},
-      resourceChangeRate: {},
-    };
     // this.logisticPositions = {};
     // for (let room of this.colony.rooms) {
     // 	this.logisticPositions[room.name] = _.map([...room.storageUnits, ...room.links], s => s.pos);
@@ -150,11 +145,9 @@ export class LogisticsNetwork {
     this.requests = [];
     this.targetToRequest = {};
     this._matching = undefined;
-    this.cache = {
-      nextAvailability: {},
-      predictedTransporterCarry: {},
-      resourceChangeRate: {},
-    };
+    this.cache.nextAvailability.clear();
+    this.cache.predictedTransporterCarry.clear();
+    this.cache.resourceChangeRate.clear();
   }
 
   // Request and provide functions ===================================================================================
@@ -387,10 +380,9 @@ export class LogisticsNetwork {
    * Number of ticks until the transporter is available and where it will be
    */
   private nextAvailability(transporter: Zerg): [number, RoomPosition] {
-    if (!this.cache.nextAvailability[transporter.name]) {
-      this.cache.nextAvailability[transporter.name] = this.computeNextAvailability(transporter);
-    }
-    return this.cache.nextAvailability[transporter.name];
+    return this.cache.nextAvailability.getOrInsertComputed(transporter.name, () =>
+      this.computeNextAvailability(transporter),
+    );
   }
 
   static targetingTransporters(target: LogisticsTarget, excludedTransporter?: Zerg): Zerg[] {
@@ -452,11 +444,9 @@ export class LogisticsNetwork {
    * Returns the predicted state of the transporter's carry after completing its task
    */
   private predictedTransporterCarry(transporter: Zerg): ResourceAmounts {
-    if (!this.cache.predictedTransporterCarry[transporter.name]) {
-      this.cache.predictedTransporterCarry[transporter.name] =
-        this.computePredictedTransporterCarry(transporter);
-    }
-    return this.cache.predictedTransporterCarry[transporter.name];
+    return this.cache.predictedTransporterCarry.getOrInsertComputed(transporter.name, () =>
+      this.computePredictedTransporterCarry(transporter),
+    );
   }
 
   /**
@@ -841,17 +831,17 @@ export class LogisticsNetwork {
       // Compare time to overflow with time to arrival. Urgent mines should compete with nearby work.
       return request.multiplier * minePickupPriority(choice.dQ, choice.fullAt, choice.dt);
     }
-    if (!this.cache.resourceChangeRate[request.id]) {
-      this.cache.resourceChangeRate[request.id] = {};
+    const rates = this.cache.resourceChangeRate.getOrInsertComputed(request.id, () => new Map());
+    const cached = rates.get(transporter.name);
+    if (cached !== undefined) return cached;
+    let best = -Infinity;
+    for (const { dQ, dt } of this.bufferChoices(transporter, request)) {
+      const rate = (request.multiplier * dQ) / Math.max(dt, 0.1);
+      if (rate > best) best = rate;
     }
-    if (!this.cache.resourceChangeRate[request.id][transporter.name]) {
-      const choices = this.bufferChoices(transporter, request);
-      const dQ_dt = choices.map(
-        (choice) => (request.multiplier * choice.dQ) / Math.max(choice.dt, 0.1),
-      );
-      this.cache.resourceChangeRate[request.id][transporter.name] = max(dQ_dt) ?? -Infinity;
-    }
-    return this.cache.resourceChangeRate[request.id][transporter.name];
+    // A covered request can become available again after another assignment.
+    if (best !== 0) rates.set(transporter.name, best);
+    return best;
   }
 
   /**
@@ -877,10 +867,10 @@ export class LogisticsNetwork {
    * Invalidates relevant portions of the cache once a transporter is assigned to a task
    */
   invalidateCache(transporter: Zerg, request: LogisticsRequest): void {
-    delete this.cache.nextAvailability[transporter.name];
-    delete this.cache.predictedTransporterCarry[transporter.name];
+    this.cache.nextAvailability.delete(transporter.name);
+    this.cache.predictedTransporterCarry.delete(transporter.name);
     // A singleton preference list need not score its request, so its rate cache may not exist yet.
-    delete this.cache.resourceChangeRate[request.id]?.[transporter.name];
+    this.cache.resourceChangeRate.get(request.id)?.delete(transporter.name);
   }
 
   /**

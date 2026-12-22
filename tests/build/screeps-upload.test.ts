@@ -9,8 +9,9 @@ import { spawnSync } from "node:child_process";
 const { upload } = require("../../scripts/upload.cjs");
 
 function fixture(t: TestContext, config: Record<string, string | number | undefined> = {}) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "overmind-upload-test-"));
-  t.onTestFinished(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const temp = fs.mkdtempDisposableSync(path.join(os.tmpdir(), "overmind-upload-test-"));
+  t.onTestFinished(() => temp.remove());
+  const directory = temp.path;
   const outputFile = path.join(directory, "main.js");
   const configFile = path.join(directory, "screeps.json");
   fs.writeFileSync(outputFile, "exports.loop = () => 24;");

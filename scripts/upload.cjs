@@ -16,7 +16,7 @@ function collectModules(outputFile) {
       .map((file) => {
         const content = fs.readFileSync(path.join(path.dirname(outputFile), file.name));
         return file.name.endsWith(".wasm")
-          ? [file.name, { binary: content.toString("base64") }]
+          ? [file.name, { binary: content.toBase64() }]
           : [file.name.slice(0, -3), content.toString("utf8")];
       }),
   );

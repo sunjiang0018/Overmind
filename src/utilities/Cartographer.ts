@@ -1,3 +1,4 @@
+import { createTickCache } from "../game/cache";
 import { profile } from "../profiler/decorator";
 import { flatten } from "es-toolkit";
 
@@ -9,7 +10,29 @@ export const ROOMTYPE_CROSSROAD = "CROSSROAD";
 
 export type RoomType = "SK" | "CORE" | "CTRL" | "ALLEY" | "CROSSROAD";
 
-PERMACACHE.cartographerRoomTypes = PERMACACHE.cartographerRoomTypes || {};
+const roomTypes: Map<string, RoomType> = (PERMACACHE.cartographerRoomTypes ??= new Map());
+const coordinates = new Map<string, RoomCoord>();
+const exitsByMap = createTickCache((map: GameMap) => {
+  const exits = new Map<string, string[]>();
+  const describe = (room: string) => Object.values(map.describeExits(room) ?? {}) as string[];
+  return (room: string) => exits.getOrInsertComputed(room, describe);
+});
+
+function parseCoordinates(roomName: string): RoomCoord {
+  const [, xDir, x, yDir, y] = /([EW])(\d+)([NS])(\d+)/.exec(roomName)!;
+  return { x: Number(x), y: Number(y), xDir, yDir };
+}
+
+function classifyRoom(roomName: string): RoomType {
+  const coords = coordinates.getOrInsertComputed(roomName, parseCoordinates);
+  const x = coords.x % 10;
+  const y = coords.y % 10;
+  if (x === 0 && y === 0) return ROOMTYPE_CROSSROAD;
+  if (x === 0 || y === 0) return ROOMTYPE_ALLEY;
+  if (x === 5 && y === 5) return ROOMTYPE_CORE;
+  if (x >= 4 && x <= 6 && y >= 4 && y <= 6) return ROOMTYPE_SOURCEKEEPER;
+  return ROOMTYPE_CONTROLLER;
+}
 
 /**
  * Cartographer: provides helper methods related to Game.map. A few of these methods have been modified from BonzAI
@@ -35,7 +58,7 @@ export class Cartographer {
    * Recursively enumerate all rooms from a root node using depth first search to a maximum depth
    */
   static recursiveRoomSearch(roomName: string, maxDepth: number): { [depth: number]: string[] } {
-    const visitedRooms = this._recursiveRoomSearch(roomName, 0, maxDepth, {});
+    const visitedRooms = this._recursiveRoomSearch(roomName, 0, maxDepth, {}, exitsByMap(Game.map));
     const roomDepths: { [depth: number]: string[] } = {};
     for (const room in visitedRooms) {
       const depth = visitedRooms[room];
@@ -55,18 +78,18 @@ export class Cartographer {
     depth: number,
     maxDepth: number,
     visited: { [roomName: string]: number },
+    exits: (room: string) => string[],
   ): { [roomName: string]: number } {
     if (visited[roomName] == undefined) {
       visited[roomName] = depth;
     } else {
       visited[roomName] = Math.min(depth, visited[roomName]);
     }
-    const neighbors = Object.values(Game.map.describeExits(roomName) ?? {}) as string[];
     if (depth < maxDepth) {
-      for (const neighbor of neighbors) {
+      for (const neighbor of exits(roomName)) {
         // Visit the neighbor if not already done or if this would be a more direct route
         if (visited[neighbor] == undefined || depth + 1 < visited[neighbor]) {
-          this._recursiveRoomSearch(neighbor, depth + 1, maxDepth, visited);
+          this._recursiveRoomSearch(neighbor, depth + 1, maxDepth, visited, exits);
         }
       }
     }
@@ -77,33 +100,7 @@ export class Cartographer {
    * Get the type of the room
    */
   static roomType(roomName: string): RoomType {
-    if (!PERMACACHE.cartographerRoomTypes[roomName]) {
-      let roomType: RoomType;
-      const coords = Cartographer.getRoomCoordinates(roomName);
-      if (coords.x % 10 === 0 && coords.y % 10 === 0) {
-        roomType = ROOMTYPE_CROSSROAD;
-      } else if (coords.x % 10 === 0 || coords.y % 10 === 0) {
-        roomType = ROOMTYPE_ALLEY;
-      } else if (
-        coords.x % 10 != 0 &&
-        coords.x % 5 === 0 &&
-        coords.y % 10 != 0 &&
-        coords.y % 5 === 0
-      ) {
-        roomType = ROOMTYPE_CORE;
-      } else if (
-        coords.x % 10 <= 6 &&
-        coords.x % 10 >= 4 &&
-        coords.y % 10 <= 6 &&
-        coords.y % 10 >= 4
-      ) {
-        roomType = ROOMTYPE_SOURCEKEEPER;
-      } else {
-        roomType = ROOMTYPE_CONTROLLER;
-      }
-      PERMACACHE.cartographerRoomTypes[roomName] = roomType;
-    }
-    return PERMACACHE.cartographerRoomTypes[roomName];
+    return roomTypes.getOrInsertComputed(roomName, classifyRoom);
   }
 
   /**
@@ -224,20 +221,8 @@ export class Cartographer {
    * Get the coordinates from a room name
    */
   static getRoomCoordinates(roomName: string): RoomCoord {
-    const coordinateRegex = /(E|W)(\d+)(N|S)(\d+)/g;
-    const match = coordinateRegex.exec(roomName)!;
-
-    const xDir = match[1];
-    const x = match[2];
-    const yDir = match[3];
-    const y = match[4];
-
-    return {
-      x: Number(x),
-      y: Number(y),
-      xDir: xDir,
-      yDir: yDir,
-    };
+    // Return a copy so callers can adjust offsets without changing the cache.
+    return { ...coordinates.getOrInsertComputed(roomName, parseCoordinates) };
   }
 
   // static isNoviceRoom(roomName: string): boolean {

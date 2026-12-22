@@ -77,21 +77,20 @@ export function getRoomPositionRangeToEdge(position: RoomPosition): number {
   return Math.min(position.x, 49 - position.x, position.y, 49 - position.y);
 }
 
+const roomCoords: Map<string, Coord> = (PERMACACHE.roomCoords ??= new Map());
+
+function parseRoomCoords(roomName: string): Coord {
+  const parsed = /^([WE])([0-9]+)([NS])([0-9]+)$/.exec(roomName);
+  if (!parsed) return { x: 0, y: 0 }; // Non-standard rooms such as sim.
+  return {
+    x: (parsed[1] === "W" ? -1 : 1) * Number(parsed[2]),
+    y: (parsed[3] === "N" ? -1 : 1) * Number(parsed[4]),
+  };
+}
+
 export function getRoomPositionRoomCoords(position: RoomPosition): Coord {
-  PERMACACHE.roomCoords = PERMACACHE.roomCoords || {};
-  const cached = PERMACACHE.roomCoords[position.roomName];
-  if (cached) {
-    return { x: cached.x, y: cached.y } as Coord;
-  }
-  const parsed = /^([WE])([0-9]+)([NS])([0-9]+)$/.exec(position.roomName);
-  const coords: Coord = parsed
-    ? {
-        x: (parsed[1] === "W" ? -1 : 1) * parseInt(parsed[2], 10),
-        y: (parsed[3] === "N" ? -1 : 1) * parseInt(parsed[4], 10),
-      }
-    : { x: 0, y: 0 }; // non-standard room names (arena/sim) must not crash the caller
-  PERMACACHE.roomCoords[position.roomName] = coords;
-  return { x: coords.x, y: coords.y };
+  const { x, y } = roomCoords.getOrInsertComputed(position.roomName, parseRoomCoords);
+  return { x, y };
 }
 
 export function getRoomPositionNeighbors(position: RoomPosition): RoomPosition[] {

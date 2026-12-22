@@ -71,7 +71,7 @@ export interface VolatileMatrixOptions {
   blockCreeps?: boolean; // Whether to block creeps (default is undefined -> false)
 }
 
-PERMACACHE.terrainMatrices = PERMACACHE.terrainMatrices || {};
+const terrainMatrices: Map<string, CostMatrix> = (PERMACACHE.terrainMatrices ??= new Map());
 
 const MatrixCache: {
   [hash: string]: {
@@ -805,7 +805,7 @@ export class MatrixLib {
     skipClone = false,
   ): CostMatrix {
     const key = `${roomName}_${terrainCosts.plainCost}_${terrainCosts.swampCost}`;
-    if (PERMACACHE.terrainMatrices[key] === undefined) {
+    const cached = terrainMatrices.getOrInsertComputed(key, () => {
       // This takes about 0.2 to 0.4 CPU to generate
       const matrix = new PathFinder.CostMatrix();
       const terrain = Game.map.getRoomTerrain(roomName);
@@ -824,13 +824,9 @@ export class MatrixLib {
           }
         }
       }
-      PERMACACHE.terrainMatrices[key] = matrix;
-    }
-    if (skipClone) {
-      // be careful with this!
-      return PERMACACHE.terrainMatrices[key];
-    }
-    return PERMACACHE.terrainMatrices[key].clone();
+      return matrix;
+    });
+    return skipClone ? cached : cached.clone();
   }
 
   /**
@@ -845,16 +841,13 @@ export class MatrixLib {
     skipClone = false,
   ): CostMatrix {
     const key = `s_${roomName}_${terrainCosts.plainCost}_${terrainCosts.swampCost}_${width}_${height}_${exitCost}`;
-    if (PERMACACHE.terrainMatrices[key] === undefined) {
+    const cached = terrainMatrices.getOrInsertComputed(key, () => {
       const terrainMatrix = MatrixLib.getTerrainMatrix(roomName, terrainCosts);
       MatrixLib.setExitCosts(terrainMatrix, roomName, exitCost);
       MatrixLib.applyMovingMaxPool(terrainMatrix, width, height);
-      PERMACACHE.terrainMatrices[key] = terrainMatrix;
-    }
-    if (skipClone) {
-      return PERMACACHE.terrainMatrices[key];
-    }
-    return PERMACACHE.terrainMatrices[key].clone();
+      return terrainMatrix;
+    });
+    return skipClone ? cached : cached.clone();
   }
 
   /**

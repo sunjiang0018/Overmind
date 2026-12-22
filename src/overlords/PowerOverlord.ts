@@ -8,8 +8,8 @@ import { PowerZerg } from "../zerg/PowerZerg";
 import { PowerZergOperator } from "../zerg/PowerZergOperator";
 import { Zerg } from "../zerg/Zerg";
 import { Overlord, OverlordInitializer, OverlordMemory, ZergOptions } from "./Overlord";
-import { getNameLookup } from "../utilities/creepUtils";
-import { mapValues, remove } from "es-toolkit";
+import { synchronizeUnits } from "../utilities/creepUtils";
+import { mapValues } from "es-toolkit";
 
 export interface PowerOverlordMemory extends OverlordMemory {
   [MEM.TICK]: number;
@@ -99,34 +99,15 @@ export abstract class PowerOverlord extends Overlord {
   }
 
   private synchronizePowerZerg(role: string, notifyWhenAttacked?: boolean): void {
-    // Synchronize the corresponding sets of Zerg
-    const zergNames = getNameLookup(this._powerZerg[role]);
-    const creepNames = getNameLookup(this._powerCreeps[role]);
-    // Add new creeps which aren't in the _zerg record
-    for (const creep of this._powerCreeps[role] || []) {
-      if (!zergNames[creep.name]) {
-        if (Overmind.powerZerg[creep.name]) {
-          this._powerZerg[role].push(Overmind.powerZerg[creep.name]);
-        } else {
-          switch (creep.className) {
-            case POWER_CLASS.OPERATOR:
-              this._powerZerg[role].push(new PowerZergOperator(creep, notifyWhenAttacked));
-              break;
-            default:
-              log.error(`NOT IMPLEMENTED`);
-              break;
-          }
-        }
-      }
-    }
-    // Remove dead/reassigned creeps from the _zerg record
-    const removeZergNames: string[] = [];
-    for (const powerZerg of this._powerZerg[role]) {
-      if (!creepNames[powerZerg.name]) {
-        removeZergNames.push(powerZerg.name);
-      }
-    }
-    remove(this._powerZerg[role], (deadZerg) => removeZergNames.includes(deadZerg.name));
+    const registry = Overmind.powerZerg;
+    synchronizeUnits(this._powerZerg[role], this._powerCreeps[role], (creep) => {
+      const current = registry[creep.name];
+      if (current && Object.hasOwn(registry, creep.name)) return current;
+      if (creep.className === POWER_CLASS.OPERATOR)
+        return new PowerZergOperator(creep, notifyWhenAttacked);
+      log.error(`NOT IMPLEMENTED`);
+      return undefined;
+    });
   }
 
   /**

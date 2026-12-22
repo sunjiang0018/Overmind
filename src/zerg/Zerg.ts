@@ -1,5 +1,5 @@
 import { getRoomObjectRef, getTargetedBy } from "../game/RoomObject";
-import { getCreepBodypartCounts } from "../game/Creep";
+import { getCreepBodypartCounts, getCreepBoostCounts } from "../game/Creep";
 import { getRoomHostiles } from "../game/Room";
 import { getRoomPositionPrint, roomPositionLookForStructure } from "../game/RoomPosition";
 import { log } from "../console/log";
@@ -12,7 +12,7 @@ import { initializeTask } from "../tasks/initializer";
 import { MIN_LIFETIME_FOR_BOOST } from "../tasks/instances/getBoosted";
 import { Task } from "../tasks/Task";
 import { AnyZerg } from "./AnyZerg";
-import { clone, countBy, pull, remove } from "es-toolkit";
+import { clone, pull, remove } from "es-toolkit";
 import { isEmpty } from "es-toolkit/compat";
 
 export function normalizeStandardZerg(creep: Zerg | Creep): Zerg | Creep {
@@ -441,7 +441,7 @@ export class Zerg extends AnyZerg {
   // Boosting logic --------------------------------------------------------------------------------------------------
 
   get boostCounts(): { [boostType: string]: number } {
-    return countBy(this.body, (bodyPart) => String(bodyPart.boost));
+    return getCreepBoostCounts(this.creep);
   }
 
   get bodypartCounts(): { [bodypart in BodyPartConstant]: number } {

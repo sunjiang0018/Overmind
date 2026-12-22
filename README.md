@@ -41,7 +41,7 @@ If you just want to run Overmind without modification, you can copy the compiled
 
 ### Compiling from source
 
-Use Node.js 26.x and pnpm 12.16.1. The workspace pins Vite+ in [`pnpm-workspace.yaml`](pnpm-workspace.yaml). The Screeps runtime also needs ES2026 collection methods, including `WeakMap.prototype.getOrInsertComputed`.
+Use Node.js 26.x and pnpm 12.16.1. The workspace pins Vite+ in [`pnpm-workspace.yaml`](pnpm-workspace.yaml). The Screeps runtime must support `getOrInsertComputed` on `Map` and `WeakMap`, `Set.prototype.isSubsetOf`, and the `Uint8Array` methods `setFromHex` and `toHex` used to store and restore IDs.
 
 ```sh
 nvm use

@@ -128,7 +128,7 @@ test("product labs unload full or incorrect minerals while empty labs keep loadi
   assert.deepEqual(requests, [partial]);
 });
 
-test("packed IDs and position lists preserve persisted encodings after moving to slice", () => {
+test("packed IDs and position lists preserve persisted encodings across global resets", () => {
   class Position {
     constructor(
       public x: number,
@@ -137,10 +137,25 @@ test("packed IDs and position lists preserve persisted encodings after moving to
     ) {}
   }
   const code = transpile(fs.readFileSync("src/utilities/packrat.ts", "utf8"));
-  const exports: TestScope = {};
-  new Function("exports", "RoomPosition", "PERMACACHE", code)(exports, Position, {});
+  function freshCodec(): TestScope {
+    const exports: TestScope = {};
+    new Function("exports", "RoomPosition", "PERMACACHE", "global", code)(
+      exports,
+      Position,
+      {},
+      {},
+    );
+    return exports;
+  }
+  const exports = freshCodec();
   const { packId, unpackId, packIdList, unpackIdList } = exports;
-  const ids = ["000000000000000000000000", "0123456789abcdef01234567", "ffffffffffffffffffffffff"];
+  const ids = [
+    "000000000000000000000000",
+    "0123456789abcdef01234567",
+    "ffffffffffffffffffffffff",
+    "d800dc000000dfff0102d800",
+    "000000ffffff0000000000aa",
+  ];
   assert.deepEqual(
     Array.from(packId(ids[1]) as string, (char) => char.charCodeAt(0)),
     [0x0123, 0x4567, 0x89ab, 0xcdef, 0x0123, 0x4567],
@@ -148,7 +163,23 @@ test("packed IDs and position lists preserve persisted encodings after moving to
   for (const id of ids) assert.equal(unpackId(packId(id)), id);
   assert.deepEqual(unpackIdList(packIdList(ids)), ids);
   assert.deepEqual(unpackIdList(""), []);
-  const positions = [new Position(0, 0, "W1N1"), new Position(49, 49, "W1N1")];
-  assert.deepEqual(exports.unpackPosList(exports.packPosList(positions)), positions);
+  assert.equal(unpackId(packId(ids[1].toUpperCase())), ids[1]);
+  assert.equal(unpackIdList("\u0123")[0], "012300000000000000000000");
+  // Legacy short or non-hex IDs retain parseInt's per-word behavior and zero padding.
+  assert.equal(packId("1fXX000A"), String.fromCharCode(31, 10, 0, 0, 0, 0));
+  assert.equal(packId("z".repeat(24)), "\0".repeat(6));
+  assert.equal(unpackId(packId(ids[2])), ids[2]);
+  const positions = ["W0N0", "W1S2", "E3N4", "E63S63"].map(
+    (room, i) => new Position(i, 49 - i, room),
+  );
+  const packed = exports.packPosList(positions);
+  assert.deepEqual(
+    [1, 3, 5, 7].map((i) => packed.charCodeAt(i)),
+    [65, 65 + 4096 + 66, 65 + 8192 + 196, 65 + 16383],
+  );
+  const fresh = freshCodec();
+  assert.deepEqual(fresh.unpackPosList(packed), positions);
+  assert.equal(fresh.packPosList(positions), packed);
+  assert.deepEqual(fresh.unpackIdList(JSON.parse(JSON.stringify(packIdList(ids)))), ids);
   assert.deepEqual(exports.unpackPosList(""), []);
 });

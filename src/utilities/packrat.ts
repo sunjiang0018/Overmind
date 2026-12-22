@@ -31,67 +31,58 @@
  * | unpackCoordListAsPosList | unpacks string + room name into a list of pos  | 500ns/coord     |                    |
  * +--------------------------+------------------------------------------------+-----------------+--------------------+
  *
- *  * Execution time measured on shard2 public servers and may vary on different machines or shards.
+ *  * Historical measurements from the original shard2 implementation, before the native hex codec.
  * ** Memory reduction for list functions is the asymptotic limit of lists containing many entries. Lower reductions
  *    can be expected for smaller lists.
  *
  */
 
-/**
- * Convert a standard 24-character hex id in screeps to a compressed UTF-16 encoded string of length 6.
- *
- * Benchmarking: average of 500ns to execute on shard2 public server, reduce stringified size by 75%
- */
+// The persisted format uses six big-endian UTF-16 code units, including possible surrogates.
+// These synchronous conversions never expose the scratch buffer.
+const idBytes = new Uint8Array(12);
+const idWords = new DataView(idBytes.buffer);
+
+/** Pack a 24-digit hex ID into the existing six-code-unit Memory format. */
 export function packId(id: string): string {
-  return (
-    String.fromCharCode(parseInt(id.slice(0, 4), 16)) +
-    String.fromCharCode(parseInt(id.slice(4, 8), 16)) +
-    String.fromCharCode(parseInt(id.slice(8, 12), 16)) +
-    String.fromCharCode(parseInt(id.slice(12, 16), 16)) +
-    String.fromCharCode(parseInt(id.slice(16, 20), 16)) +
-    String.fromCharCode(parseInt(id.slice(20, 24), 16))
+  if (id.length !== 24 || !/^[0-9a-f]+$/i.test(id)) {
+    // Preserve the previous per-word parsing of nonstandard private-server IDs.
+    let packed = "";
+    for (let i = 0; i < 24; i += 4) {
+      packed += String.fromCharCode(parseInt(id.slice(i, i + 4), 16));
+    }
+    return packed;
+  }
+  idBytes.setFromHex(id);
+  return String.fromCharCode(
+    idWords.getUint16(0),
+    idWords.getUint16(2),
+    idWords.getUint16(4),
+    idWords.getUint16(6),
+    idWords.getUint16(8),
+    idWords.getUint16(10),
   );
 }
 
-/**
- * Convert a compressed six-character UTF-encoded id back into the original 24-character format.
- *
- * Benchmarking: average of 1.3us to execute on shard2 public server
- */
-export function unpackId(packedId: string): string {
-  let id = "";
-  let current: number;
-  for (let i = 0; i < 6; ++i) {
-    current = packedId.charCodeAt(i);
-    id += (current >>> 8).toString(16).padStart(2, "0");
-    id += (current & 0xff).toString(16).padStart(2, "0");
-  }
-  return id;
+function unpackIdAt(packed: string, offset: number): string {
+  for (let i = 0; i < 6; i++) idWords.setUint16(i * 2, packed.charCodeAt(offset + i));
+  return idBytes.toHex();
 }
 
-/**
- * Packs a list of ids as a utf-16 string. This is better than having a list of packed coords, as it avoids
- * extra commas and "" when memroy gets stringified.
- *
- * Benchmarking: average of 500ns per id to execute on shard2 public server, reduce stringified size by 81%
- */
+/** Restore a packed ID, including leading zeros. */
+export function unpackId(packedId: string): string {
+  return unpackIdAt(packedId, 0);
+}
+
 export function packIdList(ids: string[]): string {
   let str = "";
-  for (let i = 0; i < ids.length; ++i) {
-    str += packId(ids[i]);
-  }
+  for (const id of ids) str += packId(id);
   return str;
 }
 
-/**
- * Unpacks a list of ids stored as a utf-16 string.
- *
- * Benchmarking: average of 1.2us per id to execute on shard2 public server.
- */
 export function unpackIdList(packedIds: string): string[] {
   const ids: string[] = [];
   for (let i = 0; i < packedIds.length; i += 6) {
-    ids.push(unpackId(packedIds.slice(i, i + 6)));
+    ids.push(unpackIdAt(packedIds, i));
   }
   return ids;
 }
@@ -178,79 +169,33 @@ export function unpackCoordListAsPosList(packedCoords: string, roomName: string)
   return positions;
 }
 
-PERMACACHE._packedRoomNames = PERMACACHE._packedRoomNames || {};
-PERMACACHE._unpackedRoomNames = PERMACACHE._unpackedRoomNames || {};
+const packedRoomNames: Map<string, string> = (PERMACACHE._packedRoomNames ??= new Map());
+const unpackedRoomNames: Map<string, string> = (PERMACACHE._unpackedRoomNames ??= new Map());
 
-/**
- * Packs a roomName as a single utf-16 character. Character values are stored on permacache.
- */
-function packRoomName(roomName: string): string {
-  if (PERMACACHE._packedRoomNames[roomName] === undefined) {
-    const coordinateRegex = /(E|W)(\d+)(N|S)(\d+)/g;
-    const match = coordinateRegex.exec(roomName)!;
-
-    const xDir = match[1];
-    const x = Number(match[2]);
-    const yDir = match[3];
-    const y = Number(match[4]);
-
-    let quadrant;
-    if (xDir == "W") {
-      if (yDir == "N") {
-        quadrant = 0;
-      } else {
-        quadrant = 1;
-      }
-    } else {
-      if (yDir == "N") {
-        quadrant = 2;
-      } else {
-        quadrant = 3;
-      }
-    }
-
-    // y is 6 bits, x is 6 bits, quadrant is 2 bits
-    const num = ((quadrant << 12) | (x << 6) | y) + 65;
-    const char = String.fromCharCode(num);
-
-    PERMACACHE._packedRoomNames[roomName] = char;
-    PERMACACHE._unpackedRoomNames[char] = roomName;
-  }
-  return PERMACACHE._packedRoomNames[roomName];
+function encodeRoomName(roomName: string): string {
+  const [, horizontal, x, vertical, y] = /([EW])(\d+)([NS])(\d+)/.exec(roomName)!;
+  const quadrant = (horizontal === "E" ? 2 : 0) | (vertical === "S" ? 1 : 0);
+  const char = String.fromCharCode(((quadrant << 12) | (Number(x) << 6) | Number(y)) + 65);
+  unpackedRoomNames.set(char, roomName);
+  return char;
 }
 
-/**
- * Packs a roomName as a single utf-16 character. Character values are stored on permacache.
- */
+function packRoomName(roomName: string): string {
+  return packedRoomNames.getOrInsertComputed(roomName, encodeRoomName);
+}
+
+function decodeRoomName(char: string): string {
+  const num = char.charCodeAt(0) - 65;
+  const quadrant = num >>> 12;
+  const x = (num >>> 6) & 63;
+  const y = num & 63;
+  const roomName = `${quadrant & 2 ? "E" : "W"}${x}${quadrant & 1 ? "S" : "N"}${y}`;
+  packedRoomNames.set(roomName, char);
+  return roomName;
+}
+
 function unpackRoomName(char: string): string {
-  if (PERMACACHE._unpackedRoomNames[char] === undefined) {
-    const num = char.charCodeAt(0) - 65;
-    const q = (num & 0b11000000111111) >>> 12;
-    const x = (num & 0b00111111000000) >>> 6;
-    const y = num & 0b00000000111111;
-
-    let roomName: string;
-    switch (q) {
-      case 0:
-        roomName = `W${x}N${y}`;
-        break;
-      case 1:
-        roomName = `W${x}S${y}`;
-        break;
-      case 2:
-        roomName = `E${x}N${y}`;
-        break;
-      case 3:
-        roomName = `E${x}S${y}`;
-        break;
-      default:
-        roomName = "ERROR";
-    }
-
-    PERMACACHE._packedRoomNames[roomName] = char;
-    PERMACACHE._unpackedRoomNames[char] = roomName;
-  }
-  return PERMACACHE._unpackedRoomNames[char];
+  return unpackedRoomNames.getOrInsertComputed(char, decodeRoomName);
 }
 
 /**
@@ -296,7 +241,7 @@ export function packPosList(posList: RoomPosition[]): string {
 export function unpackPosList(chars: string): RoomPosition[] {
   const posList: RoomPosition[] = [];
   for (let i = 0; i < chars.length; i += 2) {
-    posList.push(unpackPos(chars.slice(i, i + 2)));
+    posList.push(unpackCoordAsPos(chars[i], unpackRoomName(chars[i + 1])));
   }
   return posList;
 }

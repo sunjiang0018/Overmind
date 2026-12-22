@@ -1,3 +1,8 @@
+import {
+  synchronizeUnits,
+  calculateFormationStrength,
+  getBodyBoosts,
+} from "../src/utilities/creepUtils";
 import { createStore } from "./helpers/store";
 import type { TestScope } from "./helpers/types";
 import { test } from "vite-plus/test";
@@ -474,4 +479,58 @@ test("drop lookups expire each tick and combined totals leave live stores untouc
   delete scope.Game.rooms.W1N1;
   assert.deepEqual(storeWithDrops(getPositionDrops(pos), live), live);
   assert.equal(lookups, 2);
+});
+
+test("role synchronization keeps wrapper identity and order when assignments change", () => {
+  const a = { name: "first" },
+    b = { name: "constructor" },
+    c = { name: "last" };
+  const wrappers = [a, b, c];
+  const added: string[] = [];
+  const wrap = (unit: { name: string }) => {
+    added.push(unit.name);
+    return unit.name === "unsupported" ? undefined : { name: unit.name };
+  };
+  synchronizeUnits(wrappers, [c, b, a], wrap);
+  assert.deepEqual(wrappers, [a, b, c]);
+  assert.deepEqual(added, []);
+  synchronizeUnits(wrappers, [c, { name: "__proto__" }, a, { name: "unsupported" }], wrap);
+  assert.equal(wrappers[0], a);
+  assert.equal(wrappers[1], c);
+  assert.equal(wrappers[2].name, "__proto__");
+  assert.deepEqual(added, ["__proto__", "unsupported"]);
+  synchronizeUnits(wrappers, undefined, wrap);
+  assert.equal(wrappers.length, 0);
+});
+
+test("body layout follows the creep ID, while boosts refresh with each tick", () => {
+  const { scope, load } = createGameRuntime();
+  const { getCreepBodypartCounts, getCreepBoostCounts } = load("Creep");
+  const body: BodyPartDefinition[] = [
+    { type: "move", hits: 0, boost: "ZO" },
+    { type: "work", hits: 100, boost: "UO" },
+    { type: "move", hits: 100, boost: "ZO" },
+  ];
+  const creep = { id: "constructor", body };
+  const counts = getCreepBodypartCounts(creep);
+  assert.deepEqual(counts, {
+    move: 2,
+    work: 1,
+    carry: 0,
+    attack: 0,
+    ranged_attack: 0,
+    tough: 0,
+    heal: 0,
+    claim: 0,
+  });
+  assert.deepEqual(getBodyBoosts(body), ["ZO", "UO"]);
+  assert.equal(getCreepBoostCounts(creep).ZO, 2);
+  scope.Game.time++;
+  creep.body = body.map(({ type, hits }) => ({ type, hits }));
+  assert.equal(getCreepBodypartCounts(creep), counts);
+  assert.equal(getCreepBoostCounts(creep).ZO, undefined);
+  assert.equal(getCreepBodypartCounts({ id: "other", body: [] }).move, 0);
+  const formation = calculateFormationStrength([{ body }, creep] as Creep[]);
+  assert.equal(formation.move, 4);
+  assert.equal(formation.work, 2);
 });

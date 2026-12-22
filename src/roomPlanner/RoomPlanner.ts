@@ -45,7 +45,7 @@ import { commandCenterLayout } from "./layouts/commandCenter";
 import { hatcheryLayout } from "./layouts/hatchery";
 import { RoadPlanner } from "./RoadPlanner";
 import { isBarrierDeferred, isColonyDefenseActive } from "../strategy/colonyDefense";
-import { compact, flatten, mapValues, sum, sumBy, uniq, uniqBy } from "es-toolkit";
+import { compact, flatten, mapValues, sum, sumBy, uniq } from "es-toolkit";
 import { isEmpty, maxBy, sortBy } from "es-toolkit/compat";
 
 export interface BuildingPlannerOutput {
@@ -101,11 +101,13 @@ export function getAllStructureCoordsFromLayout(layout: StructureLayout, rcl: nu
     return [];
   }
   const positionsByType = layout[rcl]!.buildings;
-  let coords: Coord[] = [];
+  const coords = new Map<number, Coord>();
   for (const structureType in positionsByType) {
-    coords = coords.concat(positionsByType[structureType].pos);
+    for (const coord of positionsByType[structureType].pos) {
+      coords.getOrInsert(coord.x + 50 * coord.y, coord);
+    }
   }
-  return uniqBy(coords, (coord) => coord.x + 50 * coord.y);
+  return Array.from(coords.values());
 }
 
 export function translatePositions(positions: RoomPosition[], fromAnchor: Coord, toAnchor: Coord) {

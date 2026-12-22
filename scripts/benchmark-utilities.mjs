@@ -11,9 +11,7 @@ const baselineSource = execFileSync("git", ["show", `${revision}:src/utilities/n
 const { outputText } = ts.transpileModule(baselineSource, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext },
 });
-const before = await import(
-  `data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`
-);
+const before = await import(`data:text/javascript;base64,${Buffer.from(outputText).toBase64()}`);
 
 const scenarios = Array.from({ length: 32 }, (_, shift) => {
   const creeps = Array.from({ length: 64 }, (_, i) => ({

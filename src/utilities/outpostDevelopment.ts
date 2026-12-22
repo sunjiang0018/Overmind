@@ -1,13 +1,10 @@
-import { sortBy } from "es-toolkit/compat";
-
 export const developmentPositionKey = (p: ProtoPos): string => `${p.roomName}:${p.x}:${p.y}`;
 
 export function orderOutposts(rooms: string[], order?: string[]): string[] {
   if (!order?.length) return rooms;
-  return sortBy(rooms, (room) => {
-    const rank = order.indexOf(room);
-    return rank >= 0 ? rank : order.length;
-  });
+  const ranks = new Map<string, number>();
+  for (let i = 0; i < order.length; i++) ranks.getOrInsert(order[i], i);
+  return rooms.toSorted((a, b) => (ranks.get(a) ?? order.length) - (ranks.get(b) ?? order.length));
 }
 
 export function orderDevelopmentRoads<T extends ProtoPos>(
@@ -15,9 +12,13 @@ export function orderDevelopmentRoads<T extends ProtoPos>(
   priorities?: ProtoPos[],
 ): T[] {
   if (!priorities?.length) return positions;
-  const ranks = new Map(priorities.map((p, i) => [developmentPositionKey(p), i]));
-  return sortBy(
-    positions,
-    (position) => ranks.get(developmentPositionKey(position)) ?? priorities.length,
-  );
+  const ranks = new Map<string, number>();
+  for (let i = 0; i < priorities.length; i++) ranks.set(developmentPositionKey(priorities[i]), i);
+  // Keep equal ranks in input order, with ordinary roads following all priority groups.
+  const groups: T[][] = [];
+  for (const position of positions) {
+    const rank = ranks.get(developmentPositionKey(position)) ?? priorities.length;
+    (groups[rank] ??= []).push(position);
+  }
+  return groups.flat();
 }

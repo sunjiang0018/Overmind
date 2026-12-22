@@ -631,14 +631,6 @@ export class RoomIntel {
     return creep.pos; // no data
   }
 
-  private static recordCreepPositions(room: Room): void {
-    const positions: { [packedCreepId: string]: string } = {};
-    for (const creep of room.find(FIND_CREEPS)) {
-      positions[packId(creep.id)] = packCoord(creep.pos);
-    }
-    room.memory[RMEM.PREV_POSITIONS] = {};
-  }
-
   // private static recordCreepOccupancies(room: Room): void {
   // 	if (!room.memory[RMEM.CREEPS_IN_ROOM]) {
   // 		room.memory[RMEM.CREEPS_IN_ROOM] = {};
@@ -981,8 +973,8 @@ export class RoomIntel {
         // this.updateCasualtyData(room);
       }
 
-      // Record previous creep positions (RoomIntel.run() is executed at end of each tick)
-      this.recordCreepPositions(room);
+      // Combat falls back to each creep's current position. Clear legacy entries without scanning the room.
+      room.memory[RMEM.PREV_POSITIONS] = {};
       // if (room.my) {
       // 	this.recordCreepOccupancies(room);
       // }

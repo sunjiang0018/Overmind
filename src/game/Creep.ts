@@ -1,8 +1,7 @@
 import { roomPositionLookForStructure } from "./RoomPosition";
 import { createTickCache } from "./cache";
-import { getBodyBoosts } from "../utilities/creepUtils";
+import { calculateBodyPotential, getBodyBoosts } from "../utilities/creepUtils";
 import { countBy } from "es-toolkit";
-import { defaults } from "es-toolkit/compat";
 
 class CreepCache {
   boosts: ResourceConstant[] | undefined = undefined;
@@ -59,26 +58,14 @@ export function isCreepInRampart(creep: Creep | PowerCreep): boolean {
   return !!roomPositionLookForStructure(creep.pos, STRUCTURE_RAMPART); // this assumes hostile creeps can't stand in my ramparts
 }
 
-// Body layout is immutable for an existing creep ID.
-export function getCreepBodypartCounts(creep: Creep): { [bodypart in BodyPartConstant]: number } {
-  PERMACACHE.bodypartCounts = PERMACACHE.bodypartCounts || {};
-  if (PERMACACHE.bodypartCounts[creep.id] === undefined) {
-    PERMACACHE.bodypartCounts[creep.id] = countBy(
-      creep.body,
-      (part: BodyPartDefinition) => part.type,
-    );
-    defaults(PERMACACHE.bodypartCounts[creep.id], {
-      [MOVE]: 0,
-      [WORK]: 0,
-      [CARRY]: 0,
-      [ATTACK]: 0,
-      [RANGED_ATTACK]: 0,
-      [TOUGH]: 0,
-      [HEAL]: 0,
-      [CLAIM]: 0,
-    });
-  }
-  return PERMACACHE.bodypartCounts[creep.id];
+// The engine can replace the body array every tick. Its layout is fixed for the creep ID.
+const bodypartCounts: Map<
+  Id<Creep>,
+  Record<BodyPartConstant, number>
+> = (PERMACACHE.bodypartCounts ??= new Map());
+
+export function getCreepBodypartCounts(creep: Creep): Record<BodyPartConstant, number> {
+  return bodypartCounts.getOrInsertComputed(creep.id, () => calculateBodyPotential(creep.body));
 }
 
 export function isPlayerCreep(creep: Creep): boolean {
