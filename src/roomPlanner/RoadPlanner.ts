@@ -325,7 +325,9 @@ export class RoadPlanner {
     );
 
     if (ret.incomplete) {
-      log.warning(`Roadplanner for ${this.colony.print}: could not plan road path!`);
+      log.warning(
+        `Roadplanner for ${this.colony.print}: could not plan road path from ${getRoomPositionPrint(origin)} to ${getRoomPositionPrint(destination)} (ops ${ret.ops}/40000, partial length ${ret.path.length})`,
+      );
       return;
     }
 

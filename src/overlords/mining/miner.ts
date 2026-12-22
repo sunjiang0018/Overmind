@@ -105,7 +105,6 @@ export class MiningOverlord extends Overlord {
         this.dismantlePositions = this.getDismantlePositions();
         if (this.dismantlePositions.length > 0) {
           this.memory.dismantleNeeded = true;
-          this.dismantlePositions = this.getDismantlePositions();
         } else {
           this.memory[DISMANTLE_CHECK] = getCacheExpiration(
             DISMANTLE_CHECK_FREQUENCY,
@@ -180,9 +179,14 @@ export class MiningOverlord extends Overlord {
     const dismantleStructures: Structure[] = [];
     if (this.room) {
       const targets = compact([...getRoomSources(this.room), this.room.controller]) as RoomObject[];
+      // findBlockingPos only supports a local origin. Remote sites still need
+      // the existing proximity check around each source and controller.
+      const obstacles =
+        this.colony.pos.roomName === this.room.name
+          ? getRoomStructures(this.room).filter((s) => !isStructureWalkable(s))
+          : undefined;
       for (const target of targets) {
-        // Add blocking structures
-        const blockingStructure = this.findBlockingStructure(target);
+        const blockingStructure = obstacles && this.findBlockingStructure(target, obstacles);
         if (blockingStructure) {
           dismantleStructures.push(blockingStructure);
         }
@@ -207,13 +211,8 @@ export class MiningOverlord extends Overlord {
   /**
    * Finds the structure which is blocking access to a source or controller
    */
-  private findBlockingStructure(target: RoomObject): Structure | undefined {
-    if (!this.room) return;
-    const pos = Pathing.findBlockingPos(
-      this.colony.pos,
-      target.pos,
-      getRoomStructures(this.room).filter((s) => !isStructureWalkable(s)),
-    );
+  private findBlockingStructure(target: RoomObject, obstacles: Structure[]): Structure | undefined {
+    const pos = Pathing.findBlockingPos(this.colony.pos, target.pos, obstacles);
     if (pos) {
       const structure = pos.lookFor(LOOK_STRUCTURES).find((s) => !isStructureWalkable(s));
       return (
@@ -811,12 +810,9 @@ export class MiningOverlord extends Overlord {
     }
 
     // Find the first reachable position to dismantle stuff
+    const obstacles = getRoomStructures(miner.room).filter((s) => !isStructureWalkable(s));
     const dismantlePos = this.dismantlePositions.find((pos) =>
-      Pathing.isReachable(
-        miner.pos,
-        pos,
-        getRoomStructures(miner.room).filter((s) => !isStructureWalkable(s)),
-      ),
+      Pathing.isReachable(miner.pos, pos, obstacles),
     );
     if (dismantlePos) {
       // Find the first blocking structure on the target position

@@ -1,7 +1,5 @@
-import { getStoreContents } from "../../game/Structures";
 import { profile } from "../../profiler/decorator";
 import { Task } from "../Task";
-import { sum } from "es-toolkit";
 
 export type transferAllTargetType = StructureStorage | StructureTerminal | StructureContainer;
 
@@ -20,30 +18,24 @@ export class TaskTransferAll extends Task<transferAllTargetType> {
   }
 
   isValidTask() {
-    for (const [resourceType, amount] of getStoreContents(this.creep.store)) {
-      if (this.data.skipEnergy && resourceType == RESOURCE_ENERGY) {
-        continue;
-      }
-      if (amount > 0) {
-        return true;
-      }
-    }
-    return false;
+    const creep = this.creep;
+    return this.data.skipEnergy ? creep.hasMineralsInCarry : creep.store.getUsedCapacity() > 0;
   }
 
   isValidTarget() {
-    return !!this.target && sum(Object.values(this.target.store)) < this.target.store.getCapacity();
+    const target = this.target;
+    return !!target && target.store.getFreeCapacity() > 0;
   }
 
   work() {
-    if (!this.target) return ERR_INVALID_TARGET;
-    for (const [resourceType, amount] of getStoreContents(this.creep.store)) {
-      if (this.data.skipEnergy && resourceType == RESOURCE_ENERGY) {
-        continue;
-      }
-      if (amount > 0) {
-        return this.creep.transfer(this.target, resourceType);
-      }
+    const target = this.target;
+    if (!target) return ERR_INVALID_TARGET;
+    const creep = this.creep;
+    for (const key in creep.store) {
+      const resource = key as ResourceConstant;
+      if (this.data.skipEnergy && resource === RESOURCE_ENERGY) continue;
+      if (Object.hasOwn(creep.store, resource) && creep.store[resource] > 0)
+        return creep.transfer(target, resource);
     }
     return -1;
   }

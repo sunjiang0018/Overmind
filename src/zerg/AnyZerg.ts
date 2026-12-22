@@ -323,10 +323,13 @@ export abstract class AnyZerg {
   // Carry methods
 
   get hasMineralsInCarry(): boolean {
-    for (const [resourceType, amount] of getStoreContents(this.store)) {
-      if (resourceType != RESOURCE_ENERGY && amount > 0) {
+    for (const key in this.store) {
+      if (
+        key !== RESOURCE_ENERGY &&
+        Object.hasOwn(this.store, key) &&
+        this.store[key as ResourceConstant] > 0
+      )
         return true;
-      }
     }
     return false;
   }

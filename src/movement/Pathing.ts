@@ -139,6 +139,11 @@ function pathOptsToMatrixAndVolatileOpts(
   ];
 }
 
+// Successes are symmetric in Memory. A failed search is directional and only
+// reusable while the current tick's room avoidance policy stays unchanged.
+const failedDistances = new Set<string>();
+let failureTick: number | undefined;
+
 const shouldAvoidVisibleRoom = createTickCache(
   (room: Room) =>
     !isRoomMine(room) && getRoomTowers(room).length > 0 && !isAlly(getRoomOwner(room) || ""),
@@ -167,8 +172,10 @@ export class Pathing {
       return;
     }
     if (shouldAvoidVisibleRoom(room)) {
+      if (!room.memory[RMEM.AVOID]) failedDistances.clear();
       room.memory[RMEM.AVOID] = true;
     } else if (room.memory[RMEM.AVOID] !== undefined) {
+      failedDistances.clear();
       delete room.memory[RMEM.AVOID];
     }
   }
@@ -1198,17 +1205,27 @@ export class Pathing {
     const b = packPos(pos2);
     const first = a < b ? a : b;
     const second = a < b ? b : a;
-    const distances = (Memory.pathing.distances[first] ??= {});
-    const cached = distances[second];
+    const cached = Memory.pathing.distances[first]?.[second];
     if (cached !== undefined) return cached;
+    if (failureTick !== Game.time) {
+      failedDistances.clear();
+      failureTick = Game.time;
+    }
+    if (failedDistances.has(a + b)) return undefined;
+    // Only the default distance search uses this shortcut. Never suppress an actual move.
+    if (pos1.roomName !== pos2.roomName && MatrixLib.keeperBlocksGoal(pos2)) {
+      failedDistances.add(a + b);
+      return undefined;
+    }
     const result = this.findPath(pos1, pos2);
     if (result.incomplete) {
+      failedDistances.add(a + b);
       log.error(
-        `PATHING: could not compute distance from ${getRoomPositionPrint(pos1)} to ${getRoomPositionPrint(pos2)}!`,
+        `PATHING: could not compute distance from ${getRoomPositionPrint(pos1)} to ${getRoomPositionPrint(pos2)} (ops ${result.ops}/${DEFAULT_MAXOPS}, partial length ${result.path.length})`,
       );
       return undefined;
     }
-    distances[second] = result.path.length;
+    (Memory.pathing.distances[first] ??= {})[second] = result.path.length;
     return result.path.length;
   }
 

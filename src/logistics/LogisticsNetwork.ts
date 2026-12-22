@@ -65,6 +65,20 @@ interface MineRequest {
   drop?: Resource;
 }
 
+export interface MineRoute {
+  dQ: number;
+  dt: number;
+  targetRef: string;
+  fullAt: number;
+}
+
+// Valid for one synchronous choice only. The very next truck can change every reservation.
+interface MineScan {
+  reservations?: { truck: Zerg; target: RoomObject | string; amount?: number }[];
+  storageDistance?: number;
+  capacity?: { warehouseSpace: number; space: number; cargo: number; canUnload: boolean };
+}
+
 export interface LogisticsRequest {
   mine?: MineRequest;
   id: string; // ID of the request; used for matching purposes
@@ -565,66 +579,100 @@ export class LogisticsNetwork {
     return waiting;
   }
 
-  private mineChoice(transporter: Zerg, mine: MineRequest, directOnly = false) {
-    const storage = this.colony.storage;
-    const warehouseSpace = storage?.store.getFreeCapacity(RESOURCE_ENERGY) ?? 0;
-    if (!storage || !warehouseSpace) return;
+  private mineReservations(transporter: Zerg, storage: StructureStorage) {
+    const reservations: NonNullable<MineScan["reservations"]> = [];
+    for (const truck of this.colony.overlords.logistics.transporters) {
+      if (truck === transporter) continue;
+      const task = truck.task;
+      if (!task || (task.data.collectedAt !== undefined && task.data.collectedAt < Game.time))
+        continue;
+      if (task.name === "transferAll") {
+        // A trip via storage still reserves the parent mine.
+        if (task._parent?.name === "collectMine" && task.target === storage)
+          reservations.push({ truck, target: task._parent._target.ref });
+      } else if (
+        task.name === "collectMine" ||
+        task.name === "withdraw" ||
+        task.name === "withdrawAll" ||
+        task.name === "pickup"
+      ) {
+        const target = task.target;
+        if (target) reservations.push({ truck, target, amount: task.data.amount });
+      }
+    }
+    return reservations;
+  }
+
+  private distanceToStorage(truck: Zerg, storage: StructureStorage): number {
+    return truck.pos.isNearTo(storage.pos)
+      ? 0
+      : (Pathing.distance(truck.pos, storage.pos) ?? Infinity);
+  }
+
+  private mineCapacity(transporter: Zerg, storage: StructureStorage, directOnly: boolean) {
+    const warehouseSpace = storage.store.getFreeCapacity(RESOURCE_ENERGY) ?? 0;
     const space = transporter.store.getFreeCapacity();
     const cargo = transporter.store.energy;
     const canUnload =
       !directOnly &&
       cargo > 0 &&
-      !transporter.hasMineralsInCarry &&
-      transporter.pos.roomName == storage.pos.roomName &&
-      warehouseSpace >= cargo + transporter.store.getCapacity();
-    if (!space && !canUnload) return;
-    const etaViaStorage = (truck: Zerg) => {
-      const toStorage = truck.pos.isNearTo(storage.pos)
-        ? 0
-        : (Pathing.distance(truck.pos, storage.pos) ?? Infinity);
-      return toStorage + 1 + mine.homeDistance;
-    };
+      transporter.pos.roomName === storage.pos.roomName &&
+      warehouseSpace >= cargo + transporter.store.getCapacity() &&
+      !transporter.hasMineralsInCarry;
+    return { warehouseSpace, space, cargo, canUnload };
+  }
+
+  private mineChoice(
+    transporter: Zerg,
+    mine: MineRequest,
+    directOnly = false,
+    scan: MineScan = {},
+  ): MineRoute | undefined {
+    const storage = this.colony.storage;
+    const life = transporter.ticksToLive ?? CREEP_LIFE_TIME;
+    // Even a truck already at the mine needs time to collect, return and unload.
+    if (!storage || mine.homeDistance + 2 >= life) return;
+    const { warehouseSpace, space, cargo, canUnload } = (scan.capacity ??= this.mineCapacity(
+      transporter,
+      storage,
+      directOnly,
+    ));
+    if (!warehouseSpace || (!space && !canUnload)) return;
     const bookings: MineArrival[] = [];
-    for (const other of this.colony.overlords.logistics.transporters) {
-      if (other === transporter) continue;
-      const task = other.task;
-      if (!task || (task.data.collectedAt !== undefined && task.data.collectedAt < Game.time))
-        continue;
-      // The mine remains booked while this truck is still unloading its previous cargo.
-      if (
-        task.name == "transferAll" &&
-        task._parent?.name == "collectMine" &&
-        task._parent._target.ref == mine.container.id &&
-        task.target === storage
-      ) {
-        const arrival = etaViaStorage(other);
-        if (arrival < (other.ticksToLive ?? CREEP_LIFE_TIME)) {
-          bookings.push({
-            eta: arrival,
-            capacity: other.store.getFreeCapacity() + Math.min(other.store.energy, warehouseSpace),
-          });
-        }
-        continue;
-      }
-      if (!["collectMine", "withdraw", "withdrawAll", "pickup"].includes(task.name)) continue;
-      const target = task.target;
-      if (target !== mine.container && (!mine.drop || target !== mine.drop)) continue;
-      const arrival = this.mineTravelTime(other, mine);
-      if (arrival >= (other.ticksToLive ?? CREEP_LIFE_TIME)) continue;
+    const reservations = (scan.reservations ??= this.mineReservations(transporter, storage));
+    // Keep the fleet order for simultaneous arrivals at a container and its dropped pile.
+    for (const { truck, target, amount } of reservations) {
+      const viaStorage = target === mine.container.id;
+      if (!viaStorage && target !== mine.container && target !== mine.drop) continue;
+      const eta = viaStorage
+        ? this.distanceToStorage(truck, storage) + 1 + mine.homeDistance
+        : this.mineTravelTime(truck, mine);
+      if (eta >= (truck.ticksToLive ?? CREEP_LIFE_TIME)) continue;
+      const free = truck.store.getFreeCapacity();
       bookings.push({
-        eta: arrival,
-        capacity: Math.min(other.store.getFreeCapacity(), task.data.amount ?? Infinity),
+        eta,
+        capacity: viaStorage
+          ? free + Math.min(truck.store.energy, warehouseSpace)
+          : Math.min(free, amount ?? Infinity),
       });
     }
     // A collecting truck can take a partial load, but only from stock already on hand.
     const plan = chooseMineTrip(
       directOnly ? { ...mine.stock, harvestRate: 0 } : mine.stock,
       bookings,
-      this.mineTravelTime(transporter, mine),
+      space ? this.mineTravelTime(transporter, mine) : Infinity,
       space,
       mine.homeDistance,
-      transporter.ticksToLive ?? CREEP_LIFE_TIME,
-      canUnload ? { eta: etaViaStorage(transporter), capacity: space + cargo } : undefined,
+      life,
+      canUnload
+        ? {
+            eta:
+              (scan.storageDistance ??= this.distanceToStorage(transporter, storage)) +
+              1 +
+              mine.homeDistance,
+            capacity: space + cargo,
+          }
+        : undefined,
     );
     if (!plan) return;
     return {
@@ -647,6 +695,7 @@ export class LogisticsNetwork {
     let best:
       | { target: AnyStoreStructure | Resource; mine?: MineRequest; score: number; local: boolean }
       | undefined;
+    const scan: MineScan = {};
     const consider = (target: AnyStoreStructure | Resource, request?: LogisticsRequest) => {
       const local = target.pos.roomName === truck.pos.roomName;
       if (!local && best?.local) return;
@@ -661,7 +710,7 @@ export class LogisticsNetwork {
 
       let available: number;
       if (request?.mine) {
-        available = this.mineChoice(truck, request.mine, true)?.dQ ?? 0;
+        available = this.mineChoice(truck, request.mine, true, scan)?.dQ ?? 0;
       } else if (request) {
         available = -this.predictedRequestAmount(truck, request);
       } else {
@@ -824,17 +873,14 @@ export class LogisticsNetwork {
     return choices;
   }
 
-  /**
-   * Compute the best possible value of |dResource / dt|
-   */
+  private mineRate(request: LogisticsRequest, route: MineRoute | undefined): number {
+    // Compare time to overflow with time to arrival. Urgent mines should compete with nearby work.
+    return route ? request.multiplier * minePickupPriority(route.dQ, route.fullAt, route.dt) : 0;
+  }
+
+  /** Compute the best possible value of |dResource / dt|. */
   private resourceChangeRate(transporter: Zerg, request: LogisticsRequest): number {
-    if (request.mine) {
-      // Re-evaluate against current tasks after each assignment in this tick.
-      const choice = this.mineChoice(transporter, request.mine);
-      if (!choice) return 0;
-      // Compare time to overflow with time to arrival. Urgent mines should compete with nearby work.
-      return request.multiplier * minePickupPriority(choice.dQ, choice.fullAt, choice.dt);
-    }
+    if (request.mine) return this.mineRate(request, this.mineChoice(transporter, request.mine));
     const rates = this.cache.resourceChangeRate.getOrInsertComputed(request.id, () => new Map());
     const cached = rates.get(transporter.name);
     if (cached !== undefined) return cached;
@@ -859,18 +905,30 @@ export class LogisticsNetwork {
     ); // -1 -> desc
   }
 
-  /** Match the stable ranking's first result, including ties and non-numeric scores. */
-  bestRequest(transporter: Zerg): LogisticsRequest | undefined {
+  /** Keep both the stable ranking's winner and the exact route that earned its score. */
+  bestDispatch(transporter: Zerg) {
     let best: LogisticsRequest | undefined;
+    let mineRoute: MineRoute | undefined;
     let bestRate = NaN;
+    const scan: MineScan = {};
     for (const request of this.requests) {
-      const rate = this.resourceChangeRate(transporter, request);
+      const route = request.mine
+        ? this.mineChoice(transporter, request.mine, false, scan)
+        : undefined;
+      const rate = request.mine
+        ? this.mineRate(request, route)
+        : this.resourceChangeRate(transporter, request);
       if (!best || rate > bestRate || (Number.isNaN(bestRate) && !Number.isNaN(rate))) {
         best = request;
         bestRate = rate;
+        mineRoute = route;
       }
     }
-    return best;
+    return { request: best, mineRoute };
+  }
+
+  bestRequest(transporter: Zerg): LogisticsRequest | undefined {
+    return this.bestDispatch(transporter).request;
   }
 
   /**

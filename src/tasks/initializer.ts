@@ -1,4 +1,5 @@
 // Reinstantiation of a task object from ProtoTask data
+import { resolveTaskTarget } from "../game/RoomObject";
 import { log } from "../console/log";
 import profiler from "../profiler/screeps-profiler";
 import { attackTargetType, attackTaskName, TaskAttack } from "./instances/attack";
@@ -60,7 +61,7 @@ import { Task } from "./Task";
 export function initializeTask(protoTask: ProtoTask): Task<any> {
   // Retrieve name and target data from the ProtoTask
   const taskName = protoTask.name;
-  const target = deref(protoTask._target.ref);
+  const target = resolveTaskTarget(protoTask._target.ref);
   let task: any;
   // Create a task object of the correct type
   switch (taskName) {

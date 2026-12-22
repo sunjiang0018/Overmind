@@ -165,7 +165,7 @@ function transporterHarness(
     extensions: [],
     creeps: [],
     logisticsNetwork: {
-      bestRequest: () => request,
+      bestDispatch: () => ({ request, mineRoute: choices[0] }),
       bufferChoices: () => choices,
       predictedRequestAmount: () => predicted,
       invalidateCache: () => calls.invalidate++,
@@ -806,10 +806,15 @@ test("remote dispatch sees a same-tick booking, partially loaded trucks and the 
     vi.stubGlobal(key, constants[key]);
   const Network = load(
     `export class Network {${classMembers("src/logistics/LogisticsNetwork.ts", "LogisticsNetwork", [
+      "mineRate",
+      "mineCapacity",
+      "mineReservations",
+      "distanceToStorage",
       "mineChoice",
       "mineWaitTime",
       "mineTravelTime",
       "resourceChangeRate",
+      "bestDispatch",
       "bestRequest",
       "transporterPreferences",
     ])}}`,
@@ -884,6 +889,23 @@ test("remote dispatch sees a same-tick booking, partially loaded trucks and the 
   assert.ok(net.mineWaitTime(first, b.mine.container, 1000) > 0);
   second.ticksToLive = 120;
   assert.equal(net.mineChoice(second, b.mine), undefined);
+  const reservations = vi.spyOn(net, "mineReservations");
+  const travel = vi.spyOn(net, "mineTravelTime");
+  const storage = vi.spyOn(net, "distanceToStorage");
+  second.ticksToLive = 91;
+  assert.equal(net.bestDispatch(second).mineRoute, undefined);
+  assert.equal(travel.mock.calls.length, 0);
+  second.ticksToLive = 1000;
+  const decision = net.bestDispatch(second);
+  assert.equal(reservations.mock.calls.length, 1);
+  assert.equal(storage.mock.calls.length, 1);
+  assert.equal(travel.mock.calls.length, 3, "two direct trips and one existing reservation");
+  assert.deepEqual(decision.mineRoute, net.mineChoice(second, decision.request.mine));
+  second.store.energy = 1500;
+  travel.mockClear();
+  assert.equal(net.bestDispatch(second).mineRoute.targetRef, "warehouse");
+  assert.equal(travel.mock.calls.length, 1, "a full truck only needs the existing reservation");
+  assert.equal(travel.mock.calls[0][0], first);
 });
 
 test("equally efficient pickup buffers prefer the last choice and leave the input unchanged", () => {
@@ -950,7 +972,7 @@ test("logistics scores recheck zero rates and expire after assignment or refresh
 
 test("single-pass dispatch matches the full ranking and evaluates each request once", () => {
   const Network = load(
-    `export class Network {${classMembers("src/logistics/LogisticsNetwork.ts", "LogisticsNetwork", ["bestRequest", "transporterPreferences"])}}`,
+    `export class Network {${classMembers("src/logistics/LogisticsNetwork.ts", "LogisticsNetwork", ["bestDispatch", "bestRequest", "transporterPreferences"])}}`,
     helpers,
   ).Network;
   const truck = { name: "truck" };

@@ -18,6 +18,7 @@ import {
   ALL_RESOURCE_TYPE_ERROR,
   BufferTarget,
   LogisticsRequest,
+  type MineRoute,
 } from "../../logistics/LogisticsNetwork";
 import { Pathing } from "../../movement/Pathing";
 import { OverlordPriority } from "../../priorities/priorities_overlords";
@@ -183,19 +184,20 @@ export class TransportOverlord extends Overlord {
       }
     }
     const orders = this.ruinOrders;
-    const spareCapacityOrders = orders.filter(
-      (order) => order.colony !== this.colony && order.memory.energyAssist?.useSpareSpawnCapacity,
-    );
-    const numTransporters = Math.max(
-      normalFleet,
-      ...orders
-        .filter((order) => !spareCapacityOrders.includes(order))
-        .map((order) =>
-          order.colony === this.colony
-            ? order.memory.roomRuinHaulers!
-            : normalFleet + order.memory.energyAssist!.extraTransporters,
-        ),
-    );
+    let numTransporters = normalFleet;
+    const spareCapacityOrders: DirectiveHaul[] = [];
+    for (const order of orders) {
+      if (order.colony === this.colony) {
+        numTransporters = Math.max(numTransporters, order.memory.roomRuinHaulers!);
+      } else if (order.memory.energyAssist?.useSpareSpawnCapacity) {
+        spareCapacityOrders.push(order);
+      } else {
+        numTransporters = Math.max(
+          numTransporters,
+          normalFleet + order.memory.energyAssist!.extraTransporters,
+        );
+      }
+    }
 
     if (this.transporters.length == 0) {
       this.wishlist(numTransporters, setup, {
@@ -272,7 +274,11 @@ export class TransportOverlord extends Overlord {
     return true;
   }
 
-  private handleTransporter(transporter: Zerg, request: LogisticsRequest | undefined) {
+  private handleTransporter(
+    transporter: Zerg,
+    request: LogisticsRequest | undefined,
+    route?: MineRoute,
+  ) {
     if ((!request || request.resourceType == RESOURCE_ENERGY) && transporter.hasMineralsInCarry) {
       const buffers = compact([this.colony.storage, this.colony.terminal]).filter(
         (buffer) => buffer.store.getFreeCapacity() > 0,
@@ -289,7 +295,6 @@ export class TransportOverlord extends Overlord {
     }
     if (request?.mine) {
       const storage = this.colony.storage;
-      const [route] = this.colony.logisticsNetwork.bufferChoices(transporter, request);
       if (route && storage) {
         const pickup = Tasks.transferAll(storage).fork(
           new TaskCollectMine(request.mine.container, route.dQ),
@@ -409,7 +414,7 @@ export class TransportOverlord extends Overlord {
     } else {
       if (this.supplyWithoutStorage(transporter)) return;
       // If nothing to do, put everything in a store structure
-      if (sum(Object.values(transporter.store)) > 0) {
+      if (transporter.store.getUsedCapacity() > 0) {
         const storage = this.colony.storage;
         if (storage && transporter.store.energy > 0 && storage.store.getFreeCapacity() > 0) {
           transporter.task = Tasks.transfer(storage);
@@ -454,7 +459,7 @@ export class TransportOverlord extends Overlord {
         return;
       }
     }
-    const bestRequest = network.bestRequest(smolTransporter);
+    const { request: bestRequest, mineRoute } = network.bestDispatch(smolTransporter);
     const orderName = smolTransporter.memory.ruinHaul;
     if (orderName) {
       const order = this.ruinOrders.find((directive) => directive.name === orderName);
@@ -472,7 +477,7 @@ export class TransportOverlord extends Overlord {
       }
       delete smolTransporter.memory.ruinHaul;
     }
-    this.handleTransporter(smolTransporter, bestRequest);
+    this.handleTransporter(smolTransporter, bestRequest, mineRoute);
   }
 
   private checkRemoteTrip(transporter: Zerg): void {

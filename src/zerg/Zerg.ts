@@ -541,9 +541,10 @@ export class Zerg extends AnyZerg {
     // Set the new task
     this.memory.task = task ? task.proto : null;
     if (task) {
-      if (task.target) {
+      const target = task.target;
+      if (target) {
         // Register task target in cache if it is actively targeting something (excludes goTo and similar)
-        const targetRef = getRoomObjectRef(task.target);
+        const targetRef = getRoomObjectRef(target);
         if (!Overmind.cache.targets[targetRef]) {
           Overmind.cache.targets[targetRef] = [];
         }
@@ -560,23 +561,22 @@ export class Zerg extends AnyZerg {
    * Does the creep have a valid task at the moment?
    */
   get hasValidTask(): boolean {
-    return !!this.task && this.task.isValid();
+    return this.task?.isValid() ?? false;
   }
 
   /**
    * Creeps are idle if they don't have a valid task.
    */
   get isIdle(): boolean {
-    return !this.task || !this.task.isValid();
+    const task = this.task;
+    return !task || !task.isValid();
   }
 
   /**
    * Execute the task you currently have.
    */
   run(): number | undefined {
-    if (this.task) {
-      return this.task.run();
-    }
+    return this.task?.run();
   }
 
   // Colony association ----------------------------------------------------------------------------------------------

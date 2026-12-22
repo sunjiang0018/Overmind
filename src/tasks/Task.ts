@@ -1,4 +1,4 @@
-import { getRoomObjectRef } from "../game/RoomObject";
+import { getRoomObjectRef, resolveTaskTarget } from "../game/RoomObject";
 import {
   getRoomPositionPrint,
   isPositionOnEdge,
@@ -165,7 +165,7 @@ export abstract class Task<TargetType extends targetType> {
    * Dereferences the Task's target
    */
   get target(): TargetType | null {
-    return deref(this._target.ref) as TargetType | null;
+    return resolveTaskTarget(this._target.ref) as TargetType | null;
   }
 
   /**
@@ -174,9 +174,8 @@ export abstract class Task<TargetType extends targetType> {
   get targetPos(): RoomPosition {
     // refresh if you have visibility of the target
     if (!this._targetPos) {
-      if (this.target) {
-        this._target._pos = this.target.pos;
-      }
+      const target = this.target;
+      if (target) this._target._pos = target.pos;
       this._targetPos = derefRoomPosition(this._target._pos);
     }
     return this._targetPos;
@@ -223,7 +222,7 @@ export abstract class Task<TargetType extends targetType> {
       targetRefs.push(parent._target.ref);
       parent = parent._parent;
     }
-    return targetRefs.map((ref) => deref(ref));
+    return targetRefs.map(resolveTaskTarget);
   }
 
   /**
@@ -284,8 +283,7 @@ export abstract class Task<TargetType extends targetType> {
     } else {
       // Switch to parent task if there is one
       this.finish();
-      const isValid = this.parent ? this.parent.isValid() : false;
-      return isValid;
+      return this.parent?.isValid() ?? false;
     }
   }
 
@@ -310,9 +308,8 @@ export abstract class Task<TargetType extends targetType> {
    * Return expected number of ticks until creep arrives at its first destination
    */
   get eta(): number | undefined {
-    if (this.creep && this.creep.memory._go && this.creep.memory._go.path) {
-      return this.creep.memory._go.path.length;
-    }
+    const path = this.creep?.memory._go?.path;
+    return path ? path.length : undefined;
   }
 
   /**

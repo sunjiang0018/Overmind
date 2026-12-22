@@ -26,7 +26,7 @@ import { normalizePos } from "../movement/helpers";
 import { TerrainCosts } from "../movement/Pathing";
 import { profile } from "../profiler/decorator";
 import { Cartographer, ROOMTYPE_SOURCEKEEPER } from "../utilities/Cartographer";
-import { unpackPosList } from "../utilities/packrat";
+import { packCoordList, unpackPosList } from "../utilities/packrat";
 import { color, isAlly, rgbToHex } from "../utilities/utils";
 import { isSharedKeeperRoom } from "../~settings";
 import { max } from "es-toolkit/compat";
@@ -88,10 +88,35 @@ const matrixDefaults = getDefaultMatrixOptions();
 const roomCreeps = createTickCache((room: Room) => room.find(FIND_CREEPS));
 const volatileMatrices = createTickCache((_matrix: CostMatrix) => new Map<boolean, CostMatrix>());
 
+const KEEPER_RADIUS = 3;
+
+// Compare only the tiles that affect the matrix, not a lair's changing countdown.
+// The per-tick snapshot owns live positions. Longer-lived entries keep only the packed key.
+const keeperObstacles = createTickCache((room: Room) => {
+  const directive = Overmind.overseer
+    .getDirectivesInRoom(room.name)
+    .find((dir) => dir.directiveName === "outpostSK");
+  const patrolled = directive && isSharedKeeperRoom(room.name);
+  const positions: RoomPosition[] = [];
+  if (patrolled || !(directive && directive.age > 2500)) {
+    for (const keeper of getRoomSourceKeepers(room)) positions.push(keeper.pos);
+    for (const lair of getRoomKeeperLairs(room)) {
+      if ((lair.ticksToSpawn ?? Infinity) < (patrolled ? 11 : 100)) positions.push(lair.pos);
+    }
+    if (!patrolled) {
+      for (const info of RoomIntel.getKeeperLairInfo(room.name) || []) {
+        if (info.chillPos) positions.push(info.chillPos);
+      }
+    }
+  }
+  return { positions, key: packCoordList(positions) };
+});
+
 const MatrixCache: {
   [hash: string]: {
     matrix: CostMatrix;
     generated: number;
+    keeperKey?: string;
     expiration: number;
     invalidateCondition?: () => boolean;
   };
@@ -107,6 +132,26 @@ export class MatrixLib {
   static settings = {
     portalCost: 20, // if portals are not blocked, we still want to avoid accidentally stepping on them
   };
+
+  /** A single avoidance zone covers every range-one tile around this interior goal. */
+  static keeperBlocksGoal(pos: RoomPosition): boolean {
+    const room = Game.rooms[pos.roomName];
+    if (
+      !room ||
+      !isSharedKeeperRoom(pos.roomName) ||
+      Cartographer.roomType(pos.roomName) !== ROOMTYPE_SOURCEKEEPER ||
+      pos.x === 0 ||
+      pos.y === 0 ||
+      pos.x === 49 ||
+      pos.y === 49
+    )
+      return false;
+    for (const threat of keeperObstacles(room).positions) {
+      if (Math.abs(threat.x - pos.x) < KEEPER_RADIUS && Math.abs(threat.y - pos.y) < KEEPER_RADIUS)
+        return true;
+    }
+    return false;
+  }
 
   static getMatrix(
     roomName: string,
@@ -131,8 +176,17 @@ export class MatrixLib {
       swarmHeight: opts.swarmHeight ?? matrixDefaults.swarmHeight,
     };
     const key = MatrixLib.generateMatrixOptionsHash(options);
+    const keeperKey =
+      room && options.avoidSK && isSharedKeeperRoom(roomName)
+        ? keeperObstacles(room).key
+        : undefined;
     let entry = MatrixCache[key];
-    if (!entry || Game.time >= entry.expiration || entry.invalidateCondition?.()) {
+    if (
+      !entry ||
+      entry.keeperKey !== keeperKey ||
+      Game.time >= entry.expiration ||
+      entry.invalidateCondition?.()
+    ) {
       const matrix = room
         ? MatrixLib.generateCostMatrixForRoom(room, options)
         : MatrixLib.generateCostMatrixForInvisibleRoom(roomName, options);
@@ -140,6 +194,7 @@ export class MatrixLib {
       entry = MatrixCache[key] = {
         matrix,
         generated: Game.time,
+        keeperKey,
         expiration: Game.time + matrixLifetime(roomName, !!room),
         invalidateCondition:
           count === undefined
@@ -236,28 +291,7 @@ export class MatrixLib {
 
     // Avoid source keepers
     if (opts.avoidSK && Cartographer.roomType(room.name) == ROOMTYPE_SOURCEKEEPER) {
-      // Skip this step if we've been harvesting from the room for a while
-      const skDirective = Overmind.overseer
-        .getDirectivesInRoom(room.name)
-        .find((dir) => dir.directiveName == "outpostSK"); // had to do this ungly thing due to circular dependency problems :(
-      // const skDirective = _.first(DirectiveSKOutpost.findInRoom(roomName));
-
-      // A patrolled site is accessible between spawns. Keep avoiding live threats even after startup.
-      const patrolled = skDirective && isSharedKeeperRoom(room.name);
-      if (patrolled || !(skDirective && skDirective.age > 2500)) {
-        const keeperLairInfo = patrolled ? [] : RoomIntel.getKeeperLairInfo(room.name);
-        const chillPositions = compact(
-          (keeperLairInfo || []).map((info) => info.chillPos),
-        ) as RoomPosition[];
-        const blockPositions: RoomPosition[] = [
-          ...getRoomSourceKeepers(room).map((keeper) => keeper.pos),
-          ...getRoomKeeperLairs(room)
-            .filter((lair) => (lair.ticksToSpawn ?? Infinity) < (patrolled ? 11 : 100))
-            .map((lair) => lair.pos),
-          ...chillPositions,
-        ];
-        MatrixLib.blockWithinRange(matrix, blockPositions, 3);
-      }
+      MatrixLib.blockWithinRange(matrix, keeperObstacles(room).positions, KEEPER_RADIUS);
     }
 
     // Block or soft-block portals

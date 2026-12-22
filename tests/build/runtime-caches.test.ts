@@ -200,3 +200,150 @@ test("symmetric path distances cache zero lengths and retry incomplete searches"
   const [from, to] = [context.packPos(a), context.packPos(b)].sort();
   assert.equal(Memory.pathing.distances[from][to], 0);
 });
+
+test("failed distance searches are directional, expire next tick and respect room avoidance changes", () => {
+  const { context } = loadBundle(bundle);
+  const { Game, Memory, Pathing, RoomPosition } = context;
+  const a = new RoomPosition(32, 18, "E37N46");
+  const b = new RoomPosition(4, 36, "E36N45");
+  const other = new RoomPosition(5, 36, "E36N45");
+  Memory.pathing.distances = {};
+  let calls = 0;
+  Pathing.findPath = () => ({ incomplete: ++calls < 5, ops: 20000, path: [{}, {}] });
+  assert.equal(Pathing.distance(a, b), undefined);
+  assert.equal(Pathing.distance(new RoomPosition(32, 18, a.roomName), b), undefined);
+  assert.equal(calls, 1);
+  assert.equal(Pathing.distance(b, a), undefined);
+  assert.equal(Pathing.distance(a, other), undefined);
+  assert.equal(calls, 3);
+  assert.equal(Object.keys(Memory.pathing.distances).length, 0);
+  const key = "a";
+  const room = { name: "E36N46", memory: { [key]: true }, find: () => [] };
+  Pathing.updateRoomStatus(room);
+  assert.equal(Pathing.distance(a, b), undefined);
+  assert.equal(calls, 4);
+  Game.time++;
+  assert.equal(Pathing.distance(a, b), 2);
+  assert.equal(Pathing.distance(b, a), 2);
+  assert.equal(calls, 5);
+});
+
+test("keeper death reopens a patrolled mine without waiting for matrix expiry", () => {
+  const { context } = loadBundle(bundle);
+  const { Game, Overmind, Memory, MatrixLib, Pathing, RoomPosition } = context;
+  const name = "E36N45";
+  const a = new RoomPosition(32, 18, "E37N46"),
+    b = new RoomPosition(4, 36, name);
+  const keeper = { owner: { username: "Source Keeper" }, pos: new RoomPosition(6, 37, name) };
+  const lair = {
+    id: "lair",
+    structureType: context.STRUCTURE_KEEPER_LAIR,
+    pos: new RoomPosition(7, 38, name),
+    ticksToSpawn: 11,
+  };
+  let hostiles: unknown[] = [];
+  const room = (Game.rooms[name] = {
+    name,
+    find(type: number) {
+      if (type === context.FIND_STRUCTURES) return [lair];
+      if (type === context.FIND_HOSTILE_CREEPS) return hostiles;
+      return [];
+    },
+  });
+  Game.getObjectById = (id: string) => (id === "lair" ? lair : null);
+  Overmind.overseer.getDirectivesInRoom = () => [{ directiveName: "outpostSK", age: 5000 }];
+  Memory.pathing.distances = {};
+  const matrix = () => MatrixLib.getMatrix(name, { allowPortals: true });
+  const base = matrix();
+  const combat = MatrixLib.getMatrix(name, { avoidSK: false });
+  assert.equal(base.get(4, 36), 0);
+  Game.time++;
+  lair.ticksToSpawn = 10;
+  const imminent = matrix();
+  assert.equal(imminent.get(4, 36), 255);
+  assert.equal(imminent.get(3, 36), 0);
+  assert.equal(MatrixLib.keeperBlocksGoal(b), false);
+  Game.time++;
+  lair.ticksToSpawn = 9;
+  assert.equal(matrix(), imminent);
+  Game.time++;
+  hostiles = [keeper];
+  lair.ticksToSpawn = 300;
+  const occupied = matrix();
+  for (let x = 3; x <= 5; x++) for (let y = 35; y <= 37; y++) assert.equal(occupied.get(x, y), 255);
+  assert.equal(occupied.get(2, 36), 0);
+  assert.equal(MatrixLib.getMatrix(name, { avoidSK: false }), combat);
+  assert.equal(MatrixLib.keeperBlocksGoal(new RoomPosition(3, 36, name)), false);
+  let searches = 0;
+  Pathing.findPath = () => {
+    searches++;
+    return { path: Array(89), incomplete: false };
+  };
+  assert.equal(Pathing.distance(a, b), undefined);
+  assert.equal(Pathing.distance(a, b), undefined);
+  assert.equal(searches, 0);
+  assert.equal(
+    MatrixLib.getMatrix(name, { allowPortals: true }, { blockCreeps: true }).get(4, 36),
+    255,
+  );
+  Game.time++;
+  hostiles = [];
+  assert.equal(
+    MatrixLib.getMatrix(name, { allowPortals: true }, { blockCreeps: true }).get(4, 36),
+    0,
+  );
+  assert.notEqual(matrix(), occupied);
+  assert.equal(matrix().get(4, 36), 0);
+  assert.equal(occupied.get(4, 36), 255);
+  assert.equal(Pathing.distance(a, b), 89);
+  assert.equal(searches, 1);
+  Game.time++;
+  hostiles = [keeper];
+  assert.equal(matrix().get(4, 36), 255);
+  assert.equal(
+    Pathing.distance(a, b),
+    89,
+    "existing distance estimates are independent of travel safety",
+  );
+  delete Game.rooms[name];
+  assert.equal(MatrixLib.keeperBlocksGoal(b), false);
+  Game.rooms[name] = room;
+});
+
+test("remote mine checks preserve nearby obstacles without sending cross-room positions to the local search", () => {
+  const { context } = loadBundle(bundle);
+  const { Game, RoomPosition, Pathing } = context;
+  const MiningOverlord = vm.runInContext("MiningOverlord", context);
+  const remote = "E37N47",
+    home = "E37N46";
+  const obstacle = { structureType: context.STRUCTURE_WALL, pos: new RoomPosition(11, 11, remote) };
+  const sources = [
+    { pos: new RoomPosition(10, 10, remote) },
+    { pos: new RoomPosition(25, 25, remote) },
+  ];
+  const room = {
+    name: remote,
+    controller: { pos: new RoomPosition(30, 30, remote) },
+    find: (type: number) =>
+      type === context.FIND_SOURCES ? sources : type === context.FIND_STRUCTURES ? [obstacle] : [],
+  };
+  Game.rooms[remote] = room;
+  RoomPosition.prototype.lookFor = function () {
+    return this.x === 11 && this.y === 11 ? [obstacle] : [];
+  };
+  const colony = { pos: new RoomPosition(25, 25, home) };
+  const site = Object.assign(Object.create(MiningOverlord.prototype), { room, colony });
+  let calls = 0;
+  Pathing.findBlockingPos = (from: RoomPosition, to: RoomPosition, blocked: Structure[]) => {
+    assert.equal(from.roomName, to.roomName);
+    assert.equal(blocked[0], obstacle);
+    calls++;
+  };
+  const targets = site.getDismantlePositions();
+  assert.equal(calls, 0);
+  assert.equal(targets.length, 1);
+  assert.equal(targets[0], obstacle.pos);
+  colony.pos = new RoomPosition(32, 18, remote);
+  assert.equal(site.getDismantlePositions()[0], obstacle.pos);
+  assert.equal(calls, 3);
+});

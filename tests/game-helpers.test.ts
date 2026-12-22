@@ -408,7 +408,7 @@ test("task serialization and Zerg task assignment keep real target IDs without a
     Game: { time: 42 },
     Overmind: { cache: { targets: { old: ["worker", "other"] } } },
   });
-  const { getRoomObjectRef } = runtime.load("RoomObject");
+  const { getRoomObjectRef, resolveTaskTarget } = runtime.load("RoomObject");
 
   const members = classMembers;
   const target = Object.freeze({ id: "new", pos: { x: 3, y: 4, roomName: "W1N1" } });
@@ -430,11 +430,17 @@ test("task serialization and Zerg task assignment keep real target IDs without a
     "Overmind",
     "getRoomObjectRef",
     "remove",
-    "deref",
+    "resolveTaskTarget",
     transpile(source),
-  )(output, runtime.scope.Game, runtime.scope.Overmind, getRoomObjectRef, remove, (ref: string) =>
-    ref === "new" ? target : null,
+  )(
+    output,
+    runtime.scope.Game,
+    runtime.scope.Overmind,
+    getRoomObjectRef,
+    remove,
+    resolveTaskTarget,
   );
+  runtime.scope.deref = (ref: string) => (ref === "new" ? target : null);
   const task = new output.Task("build", target);
   assert.deepEqual(task._target, { ref: "new", _pos: target.pos });
   assert.equal(task.target, target);
@@ -533,4 +539,29 @@ test("body layout follows the creep ID, while boosts refresh with each tick", ()
   const formation = calculateFormationStrength([{ body }, creep] as Creep[]);
   assert.equal(formation.move, 4);
   assert.equal(formation.work, 2);
+});
+
+test("task lookups reuse live IDs, retry missing references and resolve names and new ticks afresh", () => {
+  let calls = 0;
+  const objects: TestScope = { a: { id: "a" }, flag: { name: "flag" } };
+  const { scope, load } = createGameRuntime({
+    deref: (ref: string) => {
+      calls++;
+      return objects[ref] ?? null;
+    },
+  });
+  const { resolveTaskTarget } = load("RoomObject");
+  assert.equal(resolveTaskTarget("a"), objects.a);
+  assert.equal(resolveTaskTarget("a"), objects.a);
+  assert.equal(calls, 1);
+  assert.equal(resolveTaskTarget("b"), null);
+  objects.b = { id: "b" };
+  assert.equal(resolveTaskTarget("b"), objects.b);
+  assert.equal(resolveTaskTarget("flag"), objects.flag);
+  delete objects.flag;
+  assert.equal(resolveTaskTarget("flag"), null);
+  scope.Game.time++;
+  objects.a = { id: "a" };
+  assert.equal(resolveTaskTarget("a"), objects.a);
+  assert.equal(calls, 6);
 });

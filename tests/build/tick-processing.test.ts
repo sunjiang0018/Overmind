@@ -3,6 +3,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { test } from "vite-plus/test";
 import { loadBundle } from "../helpers/screeps-runtime";
+import { createStore } from "../helpers/store";
 
 function runtime() {
   const { context } = loadBundle(path.resolve("dist/main.js"));
@@ -411,4 +412,47 @@ test("predicted positions are used only after a successful move and never bypass
   assert.equal(zerg.nextPos, next);
   assert.equal(zerg.actionLog.move, true);
   assert.deepEqual(calls, [context.RIGHT, context.RIGHT]);
+});
+
+test("transferAll preserves resource order, skipped energy and full storage across ticks", () => {
+  const { context, read } = runtime();
+  const { Game, Overmind, RoomPosition } = context;
+  const { Zerg, TaskTransferAll } = read("({Zerg,TaskTransferAll})");
+  const storage = {
+    id: "storage",
+    pos: new RoomPosition(12, 12, "E37N46"),
+    store: createStore({ energy: 900 }, 1000),
+  };
+  let lookups = 0;
+  Game.getObjectById = () => {
+    lookups++;
+    return storage;
+  };
+  const delivered: string[] = [];
+  const truck = (Overmind.zerg.truck = Object.assign(Object.create(Zerg.prototype), {
+    name: "truck",
+    store: createStore({ energy: 100, H: 0, O: 20 }, 500),
+    transfer(target: unknown, resource: string) {
+      assert.equal(target, storage);
+      delivered.push(resource);
+      return context.OK;
+    },
+  }));
+  for (const skipEnergy of [false, true]) {
+    const task = new TaskTransferAll(storage, skipEnergy);
+    task.creep = truck;
+    assert.equal(task.isValidTask(), true);
+    assert.equal(task.isValidTarget(), true);
+    assert.equal(task.work(), context.OK);
+  }
+  assert.deepEqual(delivered, ["energy", "O"]);
+  assert.equal(lookups, 1);
+  Game.time++;
+  truck.store.O = 0;
+  storage.store.energy = 1000;
+  const task = new TaskTransferAll(storage, true);
+  task.creep = truck;
+  assert.equal(task.isValidTask(), false);
+  assert.equal(task.isValidTarget(), false);
+  assert.equal(lookups, 2);
 });

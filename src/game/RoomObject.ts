@@ -21,3 +21,19 @@ export function roomObjectSerialize(object: RoomObject): ProtoRoomObject {
     ref: getRoomObjectRef(object),
   };
 }
+
+const taskTargets = new Map<string, RoomObject>();
+let taskTargetTick: number | undefined;
+
+/** Only resolved engine IDs are stable during a tick. Keep names and missing targets live. */
+export function resolveTaskTarget(ref: string): RoomObject | null {
+  if (taskTargetTick !== Game.time) {
+    taskTargets.clear();
+    taskTargetTick = Game.time;
+  }
+  const cached = taskTargets.get(ref);
+  if (cached) return cached;
+  const target = deref(ref);
+  if (target && "id" in target && target.id === ref) taskTargets.set(ref, target);
+  return target;
+}
