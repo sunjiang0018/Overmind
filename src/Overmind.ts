@@ -17,7 +17,7 @@ import { Segmenter } from "./memory/Segmenter";
 import { Overlord } from "./overlords/Overlord";
 import { Overseer } from "./Overseer";
 import { profile } from "./profiler/decorator";
-import { Stats } from "./stats/stats";
+import { LOG_STATS_INTERVAL, Stats } from "./stats/stats";
 import { ExpansionPlanner } from "./strategy/ExpansionPlanner";
 import { advanceMineralRotation } from "./strategy/keeperMining";
 import {
@@ -290,10 +290,11 @@ export default class Overmind implements IOvermind {
     this.try(() => this.tradeNetwork.init());
     this.try(() => this.terminalNetwork.init());
     this.try(() => this.overseer.init(), "overseer.init()");
+    const recordCPU = Game.time % LOG_STATS_INTERVAL === 0;
     for (const name in this.colonies) {
-      const start = Game.cpu.getUsed();
+      const start = recordCPU ? Game.cpu.getUsed() : 0;
       this.try(() => this.colonies[name].init(), name);
-      Stats.log(`cpu.usage.${name}.init`, Game.cpu.getUsed() - start);
+      if (recordCPU) Stats.log(`cpu.usage.${name}.init`, Game.cpu.getUsed() - start);
     }
     for (const name in this.spawnGroups) {
       this.try(() => this.spawnGroups[name].init(), name);

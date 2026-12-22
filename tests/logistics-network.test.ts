@@ -165,7 +165,7 @@ function transporterHarness(
     extensions: [],
     creeps: [],
     logisticsNetwork: {
-      transporterPreferences: () => [request],
+      bestRequest: () => request,
       bufferChoices: () => choices,
       predictedRequestAmount: () => predicted,
       invalidateCache: () => calls.invalidate++,
@@ -810,6 +810,7 @@ test("remote dispatch sees a same-tick booking, partially loaded trucks and the 
       "mineWaitTime",
       "mineTravelTime",
       "resourceChangeRate",
+      "bestRequest",
       "transporterPreferences",
     ])}}`,
     {
@@ -863,8 +864,10 @@ test("remote dispatch sees a same-tick booking, partially loaded trucks and the 
     },
   });
   assert.equal(net.transporterPreferences(second)[0], a);
+  assert.equal(net.bestRequest(second), a);
   first.task = { name: "collectMine", target: a.mine.container, tick: 10, data: {} };
   assert.equal(net.transporterPreferences(second)[0], b);
+  assert.equal(net.bestRequest(second), b);
   second.store.energy = 536;
   assert.equal(net.mineChoice(second, b.mine).dQ, 964);
   second.pos.roomName = "E58S42";
@@ -943,4 +946,39 @@ test("logistics scores recheck zero rates and expire after assignment or refresh
   checkScores(2);
   net.refresh();
   checkScores(3);
+});
+
+test("single-pass dispatch matches the full ranking and evaluates each request once", () => {
+  const Network = load(
+    `export class Network {${classMembers("src/logistics/LogisticsNetwork.ts", "LogisticsNetwork", ["bestRequest", "transporterPreferences"])}}`,
+    helpers,
+  ).Network;
+  const truck = { name: "truck" };
+  for (const rates of [
+    [],
+    [0],
+    [3, 3, 1],
+    [0, 0, 0],
+    [-Infinity, 0, Infinity, Infinity],
+    [NaN, 2, NaN, 2],
+    [NaN, NaN],
+  ]) {
+    const requests = rates.map((rate, id) => ({ id, rate }));
+    const scored: number[] = [];
+    const net = Object.assign(new Network(), {
+      requests,
+      resourceChangeRate(t: unknown, r: (typeof requests)[number]) {
+        assert.equal(t, truck);
+        scored.push(r.id);
+        return r.rate;
+      },
+    });
+    const expected = net.transporterPreferences(truck)[0];
+    scored.length = 0;
+    assert.equal(net.bestRequest(truck), expected);
+    assert.deepEqual(
+      scored,
+      rates.map((_, i) => i),
+    );
+  }
 });

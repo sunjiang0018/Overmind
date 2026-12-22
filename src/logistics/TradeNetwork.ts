@@ -10,7 +10,7 @@ import { Abathur } from "../resources/Abathur";
 import { alignedNewline, bullet, leftArrow, rightArrow } from "../utilities/stringConstants";
 import { printRoomName } from "../utilities/utils";
 import { RESERVE_CREDITS } from "../~settings";
-import { defaults, maxBy, minBy, sortBy } from "es-toolkit/compat";
+import { defaults, maxBy, minBy } from "es-toolkit/compat";
 import { sumBy } from "es-toolkit";
 
 interface DirectDeal {
@@ -205,12 +205,11 @@ export class TraderJoe implements ITradeNetwork {
     for (const order of Object.values(Game.market.orders ?? {})) {
       if (order.active) myActiveOrderIDs.add(order.id);
     }
-    const allOrders = Game.market.getAllOrders(
-      (order) => order.amount >= orderThreshold && !myActiveOrderIDs.has(order.id),
-    );
     const { buy, sell } = this.memory.cache;
     const sides = { [ORDER_BUY]: buy, [ORDER_SELL]: sell };
-    for (const { type, resourceType, price } of allOrders) {
+    for (const order of Game.market.getAllOrders()) {
+      if (!(order.amount >= orderThreshold) || myActiveOrderIDs.has(order.id)) continue;
+      const { type, resourceType, price } = order;
       const quotes = sides[type];
       if (!quotes) continue;
       const range = quotes[resourceType];
@@ -237,19 +236,21 @@ export class TraderJoe implements ITradeNetwork {
     const historyByResource = Map.groupBy(Game.market.getHistory(), (hist) => hist.resourceType);
     // Compute stats for each resource
     for (const [resource, history] of historyByResource) {
-      const resourceHistory = sortBy(history, (hist) => hist.date); // oldest to newest
-
-      // Get average price and standard deviation for today
-      const { avgPrice: avg, stddevPrice: std } = resourceHistory.at(-1)!;
-
-      // Compute average price over last 14 days
-      const volume = sumBy(resourceHistory, (hist) => hist.volume);
-      const avg14 = sumBy(resourceHistory, (hist) => hist.avgPrice * hist.volume) / volume; // this could be Infinity
-      // Compute average standard deviation over last 14 days using Bessel-corrected variance summation
-      const std14 = Math.sqrt(
-        sumBy(resourceHistory, (h) => h.volume * (h.avgPrice - avg14) ** 2 + h.stddevPrice ** 2) /
-          volume,
-      ); // this could be Infinity
+      // Map.groupBy owns these arrays. Keep chronological accumulation and stable date ties.
+      history.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+      const { avgPrice: avg, stddevPrice: std } = history.at(-1)!;
+      let volume = 0;
+      let value = 0;
+      for (const day of history) {
+        volume += day.volume;
+        value += day.avgPrice * day.volume;
+      }
+      const avg14 = value / volume;
+      let variance = 0;
+      for (const day of history) {
+        variance += day.volume * (day.avgPrice - avg14) ** 2 + day.stddevPrice ** 2;
+      }
+      const std14 = Math.sqrt(variance / volume);
       this.memory.cache.history[resource] = {
         avg,
         std,

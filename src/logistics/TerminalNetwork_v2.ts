@@ -235,10 +235,14 @@ export const RESOURCE_EXCHANGE_ORDER: ResourceConstant[] = [
   ..._resourcePrioritiesEverythingElse,
 ];
 
-const _resourceExchangePrioritiesLookup: { [resource: string]: number } = zipObject(
-  RESOURCE_EXCHANGE_ORDER,
-  RESOURCE_EXCHANGE_ORDER.map((res) => RESOURCE_EXCHANGE_ORDER.indexOf(res)),
-);
+const resourcePriority: Record<string, number> = {};
+for (const [index, resource] of RESOURCE_EXCHANGE_ORDER.entries()) {
+  resourcePriority[resource] ??= index;
+}
+
+function byExchangePriority(a: string, b: string): number {
+  return resourcePriority[a] - resourcePriority[b];
+}
 
 interface RequestOpts {
   allowDivvying?: boolean;
@@ -314,6 +318,7 @@ export class TerminalNetworkV2 implements ITerminalNetwork {
   private colonyThresholds: { [colName: string]: { [resourceType: string]: Thresholds } };
   private colonyLockedAmounts: { [colName: string]: { [resourceType: string]: number } };
   private energyThresholds: Record<string, Thresholds>;
+  private remainingSpace: Record<string, number>;
 
   private colonyStates: { [colName: string]: { [resourceType: string]: TN_STATE } };
   private _colonyStatesAssigned: boolean;
@@ -354,6 +359,7 @@ export class TerminalNetworkV2 implements ITerminalNetwork {
     this.colonyThresholds = {};
     this.colonyLockedAmounts = {};
     this.energyThresholds = {};
+    this.remainingSpace = {};
 
     this.colonyStates = {};
     this._colonyStatesAssigned = false;
@@ -461,18 +467,20 @@ export class TerminalNetworkV2 implements ITerminalNetwork {
    * colony would be near capacity if additionalAssets amount of resources were added.
    */
   private getRemainingSpace(colony: Colony, includeFactoryCapacity = false): number {
-    let totalAssets = sum(Object.values(colony.assets));
-    // Overfilled storage gets counted as just 100% full
-    if (colony.storage && sum(Object.values(colony.storage.store)) > STORAGE_CAPACITY) {
-      totalAssets -= sum(Object.values(colony.storage.store)) - STORAGE_CAPACITY;
+    // Colony assets and structure stores are snapshots for the entire tick.
+    let space = this.remainingSpace[colony.name];
+    if (space === undefined) {
+      const storage = colony.storage;
+      const excess = storage
+        ? Math.max(0, sum(Object.values(storage.store)) - STORAGE_CAPACITY)
+        : 0;
+      space =
+        (colony.terminal ? TERMINAL_CAPACITY : 0) +
+        (storage ? STORAGE_CAPACITY : 0) -
+        (sum(Object.values(colony.assets)) - excess);
+      this.remainingSpace[colony.name] = space;
     }
-
-    const roomCapacity =
-      (colony.terminal ? TERMINAL_CAPACITY : 0) +
-      (colony.storage ? STORAGE_CAPACITY : 0) +
-      (colony.factory && includeFactoryCapacity ? FACTORY_CAPACITY : 0);
-
-    return roomCapacity - totalAssets;
+    return space + (includeFactoryCapacity && colony.factory ? FACTORY_CAPACITY : 0);
   }
 
   /**
@@ -540,15 +548,10 @@ export class TerminalNetworkV2 implements ITerminalNetwork {
    * Gets the thresholds for a given resource for a specific colony
    */
   thresholds(colony: Colony, resource: ResourceConstant): Thresholds {
-    if (this.colonyThresholds[colony.name] && this.colonyThresholds[colony.name][resource]) {
-      return this.colonyThresholds[colony.name][resource];
-    } else {
-      if (resource == RESOURCE_ENERGY) {
-        return this.getEnergyThresholds(colony);
-      } else {
-        return ALL_THRESHOLDS[resource];
-      }
-    }
+    return (
+      this.colonyThresholds[colony.name]?.[resource] ??
+      (resource === RESOURCE_ENERGY ? this.getEnergyThresholds(colony) : ALL_THRESHOLDS[resource])
+    );
   }
 
   isLocallyProduced(colony: Colony, resource: ResourceConstant): boolean {
@@ -738,42 +741,28 @@ export class TerminalNetworkV2 implements ITerminalNetwork {
     }
     // Assign a state to each colony whose state isn't already specified
     for (const colony of this.colonies) {
+      const thresholds = (this.colonyThresholds[colony.name] ??= {});
+      const states = this.colonyStates[colony.name];
       for (const resource of RESOURCE_EXCHANGE_ORDER) {
-        if (!this.colonyThresholds[colony.name]) {
-          this.colonyThresholds[colony.name] = {};
-        }
         // Keep this room's energy out of automatic trading and inter-room balancing.
-        if (
-          resource === RESOURCE_ENERGY &&
-          colony.prioritizesController &&
-          !this.colonyThresholds[colony.name][resource]
-        )
+        if (resource === RESOURCE_ENERGY && colony.prioritizesController && !thresholds[resource])
           continue;
-        if (!this.colonyStates[colony.name][resource]) {
-          this.colonyStates[colony.name][resource] = this.getColonyState(colony, resource);
-        }
-        // Populate the entry in the tier lists
-        switch (this.colonyStates[colony.name][resource]) {
+        const state = (states[resource] ||= this.getColonyState(colony, resource));
+        switch (state) {
           case TN_STATE.activeProvider:
-            if (this.activeProviders[resource] == undefined) this.activeProviders[resource] = [];
-            this.activeProviders[resource].push(colony);
+            (this.activeProviders[resource] ??= []).push(colony);
             break;
           case TN_STATE.passiveProvider:
-            if (this.passiveProviders[resource] == undefined) this.passiveProviders[resource] = [];
-            this.passiveProviders[resource].push(colony);
+            (this.passiveProviders[resource] ??= []).push(colony);
             break;
           case TN_STATE.equilibrium:
-            if (this.equilibriumNodes[resource] == undefined) this.equilibriumNodes[resource] = [];
-            this.equilibriumNodes[resource].push(colony);
+            (this.equilibriumNodes[resource] ??= []).push(colony);
             break;
           case TN_STATE.passiveRequestor:
-            if (this.passiveRequestors[resource] == undefined)
-              this.passiveRequestors[resource] = [];
-            this.passiveRequestors[resource].push(colony);
+            (this.passiveRequestors[resource] ??= []).push(colony);
             break;
           case TN_STATE.activeRequestor:
-            if (this.activeRequestors[resource] == undefined) this.activeRequestors[resource] = [];
-            this.activeRequestors[resource].push(colony);
+            (this.activeRequestors[resource] ??= []).push(colony);
             break;
           case TN_STATE.error:
             log.error(`TN_STATE.error type encountered!`);
@@ -786,21 +775,22 @@ export class TerminalNetworkV2 implements ITerminalNetwork {
         }
       }
     }
-    // Shuffle all the colony orders in each tier - this helps prevent jams
-    for (const resource of Object.keys(this.activeRequestors)) {
-      this.activeRequestors[resource] = shuffle(this.activeRequestors[resource]);
-    }
-    for (const resource of Object.keys(this.passiveRequestors)) {
-      this.passiveRequestors[resource] = shuffle(this.passiveRequestors[resource]);
-    }
-    for (const resource of Object.keys(this.equilibriumNodes)) {
-      this.equilibriumNodes[resource] = shuffle(this.equilibriumNodes[resource]);
-    }
-    for (const resource of Object.keys(this.passiveProviders)) {
-      this.passiveProviders[resource] = shuffle(this.passiveProviders[resource]);
-    }
-    for (const resource of Object.keys(this.activeProviders)) {
-      this.activeProviders[resource] = shuffle(this.activeProviders[resource]);
+    // Preserve the tier order and Fisher-Yates draws, without copying singleton or two-colony lists.
+    for (const tier of [
+      this.activeRequestors,
+      this.passiveRequestors,
+      this.equilibriumNodes,
+      this.passiveProviders,
+      this.activeProviders,
+    ]) {
+      for (const resource in tier) {
+        const partners = tier[resource];
+        if (partners.length === 2) {
+          if (Math.random() < 0.5) partners.reverse();
+        } else if (partners.length > 2) {
+          tier[resource] = shuffle(partners);
+        }
+      }
     }
     // Mark the states as being assigned
     this._colonyStatesAssigned = true;
@@ -1159,7 +1149,9 @@ export class TerminalNetworkV2 implements ITerminalNetwork {
       dryRun: false,
     });
     for (const resource of RESOURCE_EXCHANGE_ORDER) {
-      for (const colony of requestors[resource] || []) {
+      const participants = requestors[resource];
+      if (!participants) continue;
+      for (const colony of participants) {
         // Skip if the terminal if it has received in this tick if option is specified
         if (
           opts.receiveOnlyOncePerTick &&
@@ -1215,7 +1207,9 @@ export class TerminalNetworkV2 implements ITerminalNetwork {
       dryRun: false,
     });
     for (const resource of RESOURCE_EXCHANGE_ORDER) {
-      for (const colony of providers[resource] || []) {
+      const participants = providers[resource];
+      if (!participants) continue;
+      for (const colony of participants) {
         // Skip if the terminal is not ready -  prevents trying to send twice in a single tick
         if (colony.terminal && !isTerminalReady(colony.terminal)) {
           continue;
@@ -1321,6 +1315,23 @@ export class TerminalNetworkV2 implements ITerminalNetwork {
     );
   }
 
+  private resourcesByColony(tier: Record<string, Colony[]>): Record<string, string[]> {
+    const resources: Record<string, string[]> = {};
+    // Preserve first-seen colony order after shuffling. A single-colony tier is already sorted.
+    let lastPriority = -1;
+    let needsSort = false;
+    for (const resource in tier) {
+      const priority = resourcePriority[resource];
+      if (priority < lastPriority) needsSort = true;
+      lastPriority = priority;
+      for (const colony of tier[resource]) (resources[colony.name] ??= []).push(resource);
+    }
+    if (needsSort) {
+      for (const name in resources) resources[name].sort(byExchangePriority);
+    }
+    return resources;
+  }
+
   private recordStats(): void {
     // Record terminal stats
     for (const colony of this.colonies) {
@@ -1338,44 +1349,13 @@ export class TerminalNetworkV2 implements ITerminalNetwork {
       }
     }
 
-    // Rearrange and populate the states entries of stats
-    const activeRequestors: { [colony: string]: string[] } = {};
-    const passiveRequestors: { [colony: string]: string[] } = {};
-    const equilibriumNodes: { [colony: string]: string[] } = {};
-    const passiveProviders: { [colony: string]: string[] } = {};
-    const activeProviders: { [colony: string]: string[] } = {};
-
-    for (const [statsTier, thisTier] of [
-      [activeRequestors, this.activeRequestors],
-      [passiveRequestors, this.passiveRequestors],
-      [equilibriumNodes, this.equilibriumNodes],
-      [passiveProviders, this.passiveProviders],
-      [activeProviders, this.activeProviders],
-    ]) {
-      for (const resource in thisTier) {
-        for (const colony of <Colony[]>thisTier[resource]) {
-          if (!statsTier[colony.name]) {
-            statsTier[colony.name] = [resource];
-          } else {
-            (<string[]>statsTier[colony.name]).push(resource);
-          }
-        }
-      }
-      for (const colName in statsTier) {
-        // sort the resources by the priority of exchange for consistency
-        statsTier[colName] = sortBy(
-          <string[]>statsTier[colName],
-          (resource) => _resourceExchangePrioritiesLookup[resource],
-        );
-      }
-    }
-
-    // Assign the transformed object to stats // TODO: graphite doesn't allow string values; need to rewrite this
-    this.stats.states.activeRequestors = activeRequestors;
-    this.stats.states.passiveRequestors = passiveRequestors;
-    this.stats.states.equilibriumNodes = equilibriumNodes;
-    this.stats.states.passiveProviders = passiveProviders;
-    this.stats.states.activeProviders = activeProviders;
+    // Group resources by colony in exchange priority order.
+    const states = this.stats.states;
+    states.activeRequestors = this.resourcesByColony(this.activeRequestors);
+    states.passiveRequestors = this.resourcesByColony(this.passiveRequestors);
+    states.equilibriumNodes = this.resourcesByColony(this.equilibriumNodes);
+    states.passiveProviders = this.resourcesByColony(this.passiveProviders);
+    states.activeProviders = this.resourcesByColony(this.activeProviders);
 
     // Record internal incoming/outgoing resource stats
     const lastTick = Game.time - 1;

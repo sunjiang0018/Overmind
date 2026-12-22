@@ -109,31 +109,17 @@ export class Zerg extends AnyZerg {
   /**
    * Refresh all changeable properties of the creep or delete from Overmind and global when dead
    */
-  refresh(): void {
-    super.refresh();
-    const creep = Game.creeps[this.name];
+  refresh(creep = Game.creeps[this.name]): void {
+    super.refresh(creep);
     if (creep) {
-      // this.creep = creep;
-      // this.pos = creep.pos;
-      // this.nextPos = creep.pos;
       this.body = creep.body;
-      // this.store = creep.store;
       this.fatigue = creep.fatigue;
-      // this.hits = creep.hits;
-      // this.memory = creep.memory;
-      this.roleName = creep.memory.role;
-      // this.room = creep.room;
-      // this.saying = creep.saying;
+      this.roleName = this.memory.role;
       this.spawning = creep.spawning;
-      // this.ticksToLive = creep.ticksToLive;
-      // this.actionLog = {};
-      // this.blockMovement = false;
-      this._task = null; // todo
+      this._task = null;
       this._neededBoosts = undefined;
     } else {
-      // log.debug(`Deleting from global`);
       delete Overmind.zerg[this.name];
-      // delete global[this.name];
     }
   }
 

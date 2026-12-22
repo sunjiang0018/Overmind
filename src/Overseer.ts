@@ -125,25 +125,23 @@ export class Overseer implements IOverseer {
     this.notifier.clear();
   }
 
-  private try(callback: () => any, identifier?: string): void {
+  private runOverlord(overlord: Overlord, phase: "init" | "run"): void {
+    if (overlord.isSuspended) return;
+    const profiling = overlord.profilingActive;
+    const start = profiling ? Game.cpu.getUsed() : 0;
+    if (phase === "init") overlord.preInit();
     if (USE_TRY_CATCH) {
       try {
-        callback();
+        overlord[phase]();
       } catch (e: any) {
-        if (identifier) {
-          e.name =
-            `Caught unhandled exception at ${"" + callback} (identifier: ${identifier}): \n` +
-            e.name +
-            "\n" +
-            e.stack;
-        } else {
-          e.name = `Caught unhandled exception at ${"" + callback}: \n` + e.name + "\n" + e.stack;
-        }
+        e.name =
+          `Caught unhandled exception at ${overlord.ref}.${phase}(): \n` + e.name + "\n" + e.stack;
         Overmind.exceptions.push(e);
       }
     } else {
-      callback();
+      overlord[phase]();
     }
+    if (profiling) overlord.memory[MEM.STATS]!.cpu += Game.cpu.getUsed() - start;
   }
 
   registerDirective(directive: Directive): void {
@@ -218,35 +216,36 @@ export class Overseer implements IOverseer {
     for (const room of colony.rooms) {
       if (mineralOutpost(room.name)) continue; // Dedicated carrier also collects loose minerals.
       // Pick up all nontrivial dropped resources
-      for (const resourceType in getRoomDrops(room)) {
-        for (const drop of getRoomDrops(room)[resourceType]) {
-          if (colony.logisticsNetwork.requests.some((request) => request.mine?.drop == drop))
+      const drops = getRoomDrops(room);
+      for (const resourceType in drops) {
+        for (const drop of drops[resourceType]) {
+          if (
+            drop.resourceType === RESOURCE_ENERGY &&
+            drop.amount <= LogisticsNetwork.settings.droppedEnergyThreshold
+          )
             continue;
           // A designated early-game stockpile is an intentional drop. Other input requests
           // (e.g. a tower refilling) must not suppress collection throughout the colony.
           if (
             colony.logisticsNetwork.requests.some(
               (request) =>
-                request.amount > 0 &&
-                request.resourceType === drop.resourceType &&
-                isDirective(request.target) &&
-                drop.pos.isEqualTo(request.target.pos),
+                request.mine?.drop === drop ||
+                (request.amount > 0 &&
+                  request.resourceType === drop.resourceType &&
+                  isDirective(request.target) &&
+                  drop.pos.isEqualTo(request.target.pos)),
             )
           )
             continue;
-          if (
-            drop.amount > LogisticsNetwork.settings.droppedEnergyThreshold ||
-            drop.resourceType != RESOURCE_ENERGY
-          ) {
-            colony.logisticsNetwork.requestOutput(drop, { resourceType: drop.resourceType });
-          }
+          colony.logisticsNetwork.requestOutput(drop, { resourceType: drop.resourceType });
         }
       }
     }
     this.registerTombstoneRequests(colony, colony.tombstones);
 
     // A haul order and its route can extend beyond the colony's outposts.
-    const haulRooms = new Set(colony.getCreepsByRole(Roles.transport).map((creep) => creep.room));
+    const haulRooms = new Set<Room>();
+    for (const creep of colony.getCreepsByRole(Roles.transport)) haulRooms.add(creep.room);
     for (const order of this.getDirectivesOfType("haul")) {
       if (order.colony === colony && order.room && !order.overlords.haul.isSuspended)
         haulRooms.add(order.room);
@@ -297,20 +296,7 @@ export class Overseer implements IOverseer {
       directive.init();
     }
 
-    // Initialize overlords
-    for (const overlord of this.overlords) {
-      if (!overlord.isSuspended) {
-        if (overlord.profilingActive) {
-          const start = Game.cpu.getUsed();
-          overlord.preInit();
-          this.try(() => overlord.init());
-          overlord.memory[MEM.STATS]!.cpu += Game.cpu.getUsed() - start;
-        } else {
-          overlord.preInit();
-          this.try(() => overlord.init());
-        }
-      }
-    }
+    for (const overlord of this.overlords) this.runOverlord(overlord, "init");
 
     // Register cleanup requests to logistics network
     for (const colony of getAllColonies()) {
@@ -742,17 +728,7 @@ export class Overseer implements IOverseer {
     for (const directive of this.directives) {
       directive.run();
     }
-    for (const overlord of this.overlords) {
-      if (!overlord.isSuspended) {
-        if (overlord.profilingActive) {
-          const start = Game.cpu.getUsed();
-          this.try(() => overlord.run());
-          overlord.memory[MEM.STATS]!.cpu += Game.cpu.getUsed() - start;
-        } else {
-          this.try(() => overlord.run());
-        }
-      }
-    }
+    for (const overlord of this.overlords) this.runOverlord(overlord, "run");
     for (const colony of getAllColonies()) {
       this.handleSafeMode(colony);
     }

@@ -304,3 +304,111 @@ test("asset totals include manager and queen cargo and retain zero resources wit
   assert.equal(assets.Z, 0);
   assert.deepEqual(storage.store, { energy: 50, H: 1 });
 });
+
+test("quick GC depends on heap pressure while explicit full collection and missing metrics still work", () => {
+  const { context, read } = runtime();
+  const mem = read("Mem");
+  const calls: boolean[] = [];
+  context.gc = (quick: boolean) => calls.push(quick);
+  const heap = { used_heap_size: 25, externally_allocated_size: 24, heap_size_limit: 100 };
+  context.Game.cpu.getHeapStatistics = () => heap;
+  mem.garbageCollect(true);
+  assert.equal(calls.length, 0);
+  mem.garbageCollect(false);
+  heap.externally_allocated_size++;
+  mem.garbageCollect(true);
+  delete context.Game.cpu.getHeapStatistics;
+  mem.garbageCollect(true);
+  delete context.gc;
+  mem.garbageCollect(true);
+  assert.deepEqual(calls, [false, true, true]);
+});
+
+test("overlord dispatch preserves pre-init order, method receiver, suspension, profiling and exceptions", () => {
+  const { context } = runtime();
+  const { Overmind, Game } = context;
+  const events: string[] = [];
+  let time = 0;
+  Game.cpu.getUsed = () => ++time;
+  const job = {
+    ref: "mine",
+    memory: { S: { cpu: 0 } },
+    profilingActive: true,
+    isSuspended: false,
+    preInit() {
+      events.push("pre");
+    },
+    init() {
+      assert.equal(this, job);
+      events.push("init");
+    },
+    run() {
+      events.push("run");
+      throw new Error("expected");
+    },
+  };
+  const os = Overmind.overseer;
+  os.runOverlord(job, "init");
+  os.runOverlord(job, "run");
+  job.isSuspended = true;
+  os.runOverlord(job, "init");
+  assert.deepEqual(events, ["pre", "init", "run"]);
+  assert.equal(job.memory.S.cpu, 2);
+  assert.equal(Overmind.exceptions.length, 1);
+  assert.match(Overmind.exceptions[0].name, /mine.run/);
+  job.isSuspended = false;
+  job.profilingActive = false;
+  os.runOverlord(job, "init");
+  assert.equal(time, 4);
+  assert.equal(events.length, 5);
+});
+
+test("cached paths reuse only identical goals and keep the position recorded for pushes", () => {
+  const { context, read } = runtime();
+  const movement = read("Movement");
+  const pos = new context.RoomPosition(0, 20, "W1N1");
+  const data = { state: [1, 20, 1, 3, 0, 20, "W1N1", 0, 20] };
+  const state = movement.deserializeState(data, pos);
+  assert.equal(state.destination, pos);
+  const moved = movement.deserializeState(data, new context.RoomPosition(0, 20, "W2N1"));
+  assert.equal(moved.destination.roomName, "W1N1");
+  assert.equal(moved.destination.x, 0);
+  movement.serializeState({ pos }, pos, state, data, { x: 0, y: 21 });
+  assert.deepEqual(Array.from(data.state), [0, 20, 1, 3, 0, 20, "W1N1", 0, 21]);
+  movement.updateStateNextCoord(data, { x: 1, y: 21 });
+  assert.deepEqual(Array.from(data.state).slice(-2), [1, 21]);
+});
+
+test("predicted positions are used only after a successful move and never bypass blocking", () => {
+  const { context, read } = runtime();
+  const zerg = Object.create(read("Zerg").prototype);
+  const pos = new context.RoomPosition(49, 17, "W1N1");
+  const next = new context.RoomPosition(0, 17, "W0N1");
+  const calls: number[] = [];
+  let result = context.ERR_TIRED;
+  Object.assign(zerg, {
+    pos,
+    nextPos: pos,
+    actionLog: {},
+    creep: {
+      move(direction: number) {
+        calls.push(direction);
+        return result;
+      },
+    },
+  });
+  assert.equal(zerg.move(context.RIGHT, false, next), context.ERR_TIRED);
+  assert.equal(zerg.nextPos, pos);
+  assert.equal(zerg.actionLog.move, undefined);
+  result = context.OK;
+  zerg.blockMovement = true;
+  assert.equal(zerg.move(context.RIGHT, false, next), context.ERR_BUSY);
+  assert.equal(zerg.nextPos, pos);
+  // Keep the existing force handling separate from the prediction optimization.
+  assert.equal(zerg.move(context.RIGHT, true, next), context.ERR_BUSY);
+  zerg.blockMovement = false;
+  assert.equal(zerg.move(context.RIGHT, false, next), context.OK);
+  assert.equal(zerg.nextPos, next);
+  assert.equal(zerg.actionLog.move, true);
+  assert.deepEqual(calls, [context.RIGHT, context.RIGHT]);
+});

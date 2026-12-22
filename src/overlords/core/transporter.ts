@@ -454,7 +454,7 @@ export class TransportOverlord extends Overlord {
         return;
       }
     }
-    const bestRequest = network.transporterPreferences(smolTransporter)[0];
+    const bestRequest = network.bestRequest(smolTransporter);
     const orderName = smolTransporter.memory.ruinHaul;
     if (orderName) {
       const order = this.ruinOrders.find((directive) => directive.name === orderName);

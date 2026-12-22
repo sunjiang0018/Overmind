@@ -17,6 +17,7 @@ export interface MineArrival {
 function production(stock: MineStock, ticks: number): number {
   const beforeRegen = Math.min(ticks, stock.regeneration);
   const current = Math.min(stock.sourceEnergy, beforeRegen * stock.harvestRate);
+  if (ticks === beforeRegen) return current;
   const after = ticks - beforeRegen;
   const perCycle = Math.min(stock.sourceCapacity, ENERGY_REGEN_TIME * stock.harvestRate);
   return (
@@ -54,7 +55,7 @@ export function planMinePickup(
     return ground + box;
   }
 
-  const arrivals = bookings.toSorted((a, b) => a.eta - b.eta);
+  const arrivals = bookings.length < 2 ? bookings : bookings.toSorted((a, b) => a.eta - b.eta);
   const inventory = { stored: stock.stored, dropped: stock.dropped };
   let last = 0;
   let index = 0;
@@ -66,16 +67,16 @@ export function planMinePickup(
   }
 
   // First tick the box would fill after the preceding pickup, including a regeneration pause.
-  let low = last;
-  let high = last + CREEP_LIFE_TIME;
-  const needed = Math.max(0, stock.capacity - inventory.stored);
-  const targetProduction = production(stock, last) + needed;
-  while (low < high) {
-    const mid = Math.floor((low + high) / 2);
-    if (production(stock, mid) >= targetProduction) high = mid;
-    else low = mid + 1;
+  let fullAt = last;
+  if (inventory.dropped <= 0 && inventory.stored < stock.capacity) {
+    let high = last + CREEP_LIFE_TIME;
+    const targetProduction = production(stock, last) + (stock.capacity - inventory.stored);
+    while (fullAt < high) {
+      const mid = Math.floor((fullAt + high) / 2);
+      if (production(stock, mid) >= targetProduction) high = mid;
+      else fullAt = mid + 1;
+    }
   }
-  const fullAt = inventory.dropped > 0 ? last : low;
   advance(inventory, last, eta);
   const afterPickup = { ...inventory };
   const load = take(afterPickup, space);

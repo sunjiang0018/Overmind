@@ -162,7 +162,7 @@ export abstract class Overlord {
       for (const creep of this._creeps[role]) {
         const zerg = Overmind.zerg[creep.name];
         if (zerg) {
-          zerg.refresh();
+          zerg.refresh(creep);
         } else {
           log.warning(`${this.print}: could not find and refresh zerg with name ${creep.name}!`);
         }

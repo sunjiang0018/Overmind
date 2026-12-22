@@ -281,7 +281,8 @@ test("market cache retains price extrema per side and resource and excludes smal
     { id: "e", type: "sell", resourceType: "O", amount: 2000, price: 7 },
     { id: "inactive", type: "sell", resourceType: "H", amount: 1000, price: 8 },
   ];
-  market.getAllOrders = (filter: (order: (typeof book)[number]) => boolean) => book.filter(filter);
+  market.getAllOrders = (filter?: (order: (typeof book)[number]) => boolean) =>
+    filter ? book.filter(filter) : book;
   trader.buildMarketCache();
   const cache = trader.memory.cache;
   assert.deepEqual({ ...cache.buy.H }, { high: 5, low: 3 });
@@ -306,4 +307,66 @@ test("market history uses the newest quote and volume-weighted prices within eac
   const { H, O } = trader.memory.cache.history;
   assert.deepEqual({ ...H }, { avg: 6, std: 2, avg14: 5, std14: 2 });
   assert.equal(O.avg14, 10);
+});
+
+test("market snapshots refresh together after 250 ticks and leave the order book intact", () => {
+  const { context, trader } = scenario();
+  const { Game } = context;
+  const order = Object.freeze({
+    id: "mine",
+    type: "buy",
+    amount: 1000,
+    price: 8,
+    resourceType: "O",
+  });
+  const history = Object.freeze([
+    { resourceType: "O", date: "2026-12-04", volume: 1, avgPrice: 10, stddevPrice: 0 },
+    { resourceType: "O", date: "2026-12-03", volume: 2, avgPrice: 4, stddevPrice: 0 },
+    { resourceType: "O", date: "2026-12-04", volume: 1, avgPrice: 6, stddevPrice: 1 },
+  ]);
+  const calls: string[] = [];
+  Game.market.getAllOrders = () => {
+    calls.push("orders");
+    return Object.freeze([order]);
+  };
+  Game.market.getHistory = () => {
+    calls.push("history");
+    return history;
+  };
+  trader.memory.cache.tick = Game.time - 250;
+  trader.init();
+  assert.equal(calls.length, 0);
+  Game.time++;
+  trader.init();
+  assert.deepEqual(calls, ["orders", "history"]);
+  assert.equal(trader.memory.cache.tick, Game.time);
+  assert.equal(trader.memory.cache.buy.O.low, 8);
+  assert.equal(trader.memory.cache.history.O.avg, 6);
+  assert.equal(trader.memory.cache.history.O.avg14, 6);
+  assert.equal(trader.memory.cache.history.O.std14, 2.5);
+  trader.init();
+  assert.equal(calls.length, 2);
+});
+
+test("terminal space is shared within a tick and recomputed on refresh, including storage overflow", () => {
+  const { network, colony, context } = scenario();
+  const c = colony(home, 100, 20000);
+  let reads = 0;
+  Object.defineProperty(c.assets, "H", {
+    enumerable: true,
+    get() {
+      reads++;
+      return 100;
+    },
+  });
+  Object.assign(c, { storage: { store: { energy: context.STORAGE_CAPACITY + 300 } }, factory: {} });
+  const space = context.TERMINAL_CAPACITY + context.STORAGE_CAPACITY - 20100 + 300;
+  assert.equal(network.getRemainingSpace(c), space);
+  assert.equal(network.getRemainingSpace(c, true), space + context.FACTORY_CAPACITY);
+  assert.equal(reads, 1);
+  context.Game.time++;
+  c.assets.energy += 100;
+  network.refresh();
+  assert.equal(network.getRemainingSpace(c), space - 100);
+  assert.equal(reads, 2);
 });

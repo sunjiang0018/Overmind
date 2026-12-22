@@ -31,11 +31,18 @@ export function synchronizeUnits<Unit extends { name: string }, Wrapper extends 
     wrappers.length = 0;
     return;
   }
-  if (
-    wrappers.length === units.length &&
-    wrappers.every((wrapper, i) => wrapper.name === units[i].name)
-  )
+  if (!wrappers.length) {
+    for (const unit of units) {
+      const wrapper = wrap(unit);
+      if (wrapper) wrappers.push(wrapper);
+    }
     return;
+  }
+  if (wrappers.length === units.length) {
+    let i = 0;
+    while (i < units.length && wrappers[i].name === units[i].name) i++;
+    if (i === units.length) return;
+  }
 
   const existing = new Set<string>();
   const assigned = new Set<string>();

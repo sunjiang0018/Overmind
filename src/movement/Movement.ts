@@ -120,7 +120,6 @@ export interface MoveState {
   lastCoord: Coord;
   destination: RoomPosition;
   cpu: number;
-  currentXY?: Coord;
 }
 
 /**
@@ -240,15 +239,6 @@ export class Movement {
 
     const state = this.deserializeState(moveData, destination);
 
-    // // verify creep is in the location it thinks it should be in
-    // if (state.currentXY) {
-    // 	let {x, y} = state.currentXY;
-    // 	if (!(creep.pos.x == x && creep.pos.y == y)) { // creep thought it would move last tick but didn't
-    // 		log.debug(`${creep.print} has gotten off track; deleting path!`);
-    // 		delete moveData.path;
-    // 	}
-    // }
-
     // check if creep is stuck
     if (this.isStuck(creep, state)) {
       state.stuckCount++;
@@ -331,14 +321,6 @@ export class Movement {
       }
       moveData.path = Pathing.serializePath(creep.pos, ret.path);
 
-      const visibility = (moveData.roomVisibility ??= {});
-      let lastRoom: string | undefined;
-      for (const { roomName } of ret.path) {
-        if (roomName !== lastRoom) {
-          visibility[roomName] = !!Game.rooms[roomName];
-          lastRoom = roomName;
-        }
-      }
       state.stuckCount = 0;
     }
 
@@ -368,9 +350,9 @@ export class Movement {
     // predict next coordinate (for verification)
     const nextPos = roomPositionGetPositionAtDirection(creep.pos, nextDirection);
 
-    this.serializeState(creep, destination, state, moveData, { x: nextPos.x, y: nextPos.y });
+    this.serializeState(creep, destination, state, moveData, nextPos);
 
-    return creep.move(nextDirection, !!opts.force);
+    return creep.move(nextDirection, !!opts.force, nextPos);
   }
 
   // /**
@@ -1398,17 +1380,14 @@ export class Movement {
       state.lastCoord = { x: moveData.state[STATE_PREV_X], y: moveData.state[STATE_PREV_Y] };
       state.cpu = moveData.state[STATE_CPU];
       state.stuckCount = moveData.state[STATE_STUCK];
-      state.destination = new RoomPosition(
-        moveData.state[STATE_DEST_X],
-        moveData.state[STATE_DEST_Y],
-        moveData.state[STATE_DEST_ROOMNAME],
-      );
-      if (moveData.state[STATE_CURRENT_X] && moveData.state[STATE_CURRENT_Y]) {
-        state.currentXY = {
-          x: moveData.state[STATE_CURRENT_X],
-          y: moveData.state[STATE_CURRENT_Y],
-        };
-      }
+      const x = moveData.state[STATE_DEST_X];
+      const y = moveData.state[STATE_DEST_Y];
+      const room = moveData.state[STATE_DEST_ROOMNAME];
+      // Only reconstruct the previous goal when the creep has changed destinations.
+      state.destination =
+        x === destination.x && y === destination.y && room === destination.roomName
+          ? destination
+          : new RoomPosition(x, y, room);
     } else {
       state.cpu = 0;
       state.destination = destination;

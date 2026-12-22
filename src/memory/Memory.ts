@@ -43,6 +43,7 @@ let lastTime: number = 0;
 
 const BUCKET_RECOVERY_THRESHOLD = 100;
 const HEAP_CLEAN_FREQUENCY = 200;
+const QUICK_GC_HEAP_FRACTION = 0.5;
 const BUCKET_CLEAR_CACHE = 7000;
 
 /**
@@ -101,7 +102,17 @@ export class Mem {
 
   static garbageCollect(quick?: boolean) {
     if (global.gc) {
-      // sometimes garbage collection isn't available
+      // Leave routine collection to V8 when a rebuild has plenty of heap headroom.
+      // Keep explicit full collections and the old fallback when telemetry is unavailable.
+      if (quick) {
+        const heap = Game.cpu.getHeapStatistics?.();
+        if (
+          heap &&
+          heap.used_heap_size + heap.externally_allocated_size <
+            heap.heap_size_limit * QUICK_GC_HEAP_FRACTION
+        )
+          return;
+      }
       const start = Game.cpu.getUsed();
       global.gc(quick);
       log.debug(

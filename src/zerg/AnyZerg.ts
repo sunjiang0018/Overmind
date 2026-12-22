@@ -163,8 +163,7 @@ export abstract class AnyZerg {
   /**
    * Refresh all changeable properties of the creep or delete from Overmind and global when dead
    */
-  refresh(): void {
-    const creep = Game.creeps[this.name];
+  refresh(creep = Game.creeps[this.name]): void {
     if (creep) {
       this.creep = creep;
       this.pos = creep.pos;
@@ -225,12 +224,12 @@ export abstract class AnyZerg {
     }
   }
 
-  move(direction: DirectionConstant, force = false) {
+  move(direction: DirectionConstant, force = false, predictedPos?: RoomPosition) {
     if (!this.blockMovement && !force) {
       const result = this.creep.move(direction);
       if (result == OK) {
         if (!this.actionLog.move) this.actionLog.move = true;
-        this.nextPos = roomPositionGetPositionAtDirection(this.pos, direction);
+        this.nextPos = predictedPos ?? roomPositionGetPositionAtDirection(this.pos, direction);
       }
       return result;
     } else {

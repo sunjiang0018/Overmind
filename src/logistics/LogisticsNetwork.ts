@@ -386,10 +386,12 @@ export class LogisticsNetwork {
   }
 
   static targetingTransporters(target: LogisticsTarget, excludedTransporter?: Zerg): Zerg[] {
-    const targetingZerg = (getTargetedBy(target) || []).map((name) => Overmind.zerg[name]);
-    const targetingTransporters = targetingZerg.filter((zerg) => zerg.roleName == Roles.transport);
-    if (excludedTransporter) {
-      remove(targetingTransporters, (transporter) => transporter.name == excludedTransporter.name);
+    const targetingTransporters: Zerg[] = [];
+    for (const name of getTargetedBy(target)) {
+      const zerg = Overmind.zerg[name];
+      if (zerg.roleName === Roles.transport && zerg.name !== excludedTransporter?.name) {
+        targetingTransporters.push(zerg);
+      }
     }
     return targetingTransporters;
   }
@@ -523,10 +525,14 @@ export class LogisticsNetwork {
   }
 
   private mineTravelTime(transporter: Zerg, mine: MineRequest): number {
-    const task = transporter.task;
     if (transporter.pos.isNearTo(mine.container.pos)) return 0;
-    if (task && (task.target == mine.container || (mine.drop && task.target == mine.drop))) {
-      if (task.tick < Game.time && task.eta !== undefined) return task.eta;
+    const task = transporter.task;
+    if (task && task.tick < Game.time) {
+      const target = task.target;
+      if (target === mine.container || (mine.drop && target === mine.drop)) {
+        const eta = task.eta;
+        if (eta !== undefined) return eta;
+      }
     }
     // Idle vehicles usually depart from the same storage or service tiles. Pathing caches these pairs.
     return Pathing.distance(transporter.pos, mine.container.pos) ?? Infinity;
@@ -580,19 +586,16 @@ export class LogisticsNetwork {
     };
     const bookings: MineArrival[] = [];
     for (const other of this.colony.overlords.logistics.transporters) {
+      if (other === transporter) continue;
       const task = other.task;
-      if (
-        other == transporter ||
-        !task ||
-        (task.data.collectedAt !== undefined && task.data.collectedAt < Game.time)
-      )
+      if (!task || (task.data.collectedAt !== undefined && task.data.collectedAt < Game.time))
         continue;
       // The mine remains booked while this truck is still unloading its previous cargo.
       if (
         task.name == "transferAll" &&
-        task.target == storage &&
         task._parent?.name == "collectMine" &&
-        task._parent._target.ref == mine.container.id
+        task._parent._target.ref == mine.container.id &&
+        task.target === storage
       ) {
         const arrival = etaViaStorage(other);
         if (arrival < (other.ticksToLive ?? CREEP_LIFE_TIME)) {
@@ -603,8 +606,9 @@ export class LogisticsNetwork {
         }
         continue;
       }
-      if (task.target != mine.container && (!mine.drop || task.target != mine.drop)) continue;
       if (!["collectMine", "withdraw", "withdrawAll", "pickup"].includes(task.name)) continue;
+      const target = task.target;
+      if (target !== mine.container && (!mine.drop || target !== mine.drop)) continue;
       const arrival = this.mineTravelTime(other, mine);
       if (arrival >= (other.ticksToLive ?? CREEP_LIFE_TIME)) continue;
       bookings.push({
@@ -853,6 +857,20 @@ export class LogisticsNetwork {
       transporters,
       (transporter) => -1 * this.resourceChangeRate(transporter, request),
     ); // -1 -> desc
+  }
+
+  /** Match the stable ranking's first result, including ties and non-numeric scores. */
+  bestRequest(transporter: Zerg): LogisticsRequest | undefined {
+    let best: LogisticsRequest | undefined;
+    let bestRate = NaN;
+    for (const request of this.requests) {
+      const rate = this.resourceChangeRate(transporter, request);
+      if (!best || rate > bestRate || (Number.isNaN(bestRate) && !Number.isNaN(rate))) {
+        best = request;
+        bestRate = rate;
+      }
+    }
+    return best;
   }
 
   /**
