@@ -124,9 +124,14 @@ export function advanceKeeperMining(colony: Colony): void {
 }
 
 /** Open each site independently as the patrol clears it, including after a loss of vision. */
-export function canWorkKeeperSite(pos: RoomPosition): boolean {
+export function canWorkKeeperSite(pos: RoomPosition, screenedMelee?: Creep): boolean {
   if (!isSharedKeeperRoom(pos.roomName)) return true;
   if (isRemoteMiningPaused(pos.roomName)) return false;
+  if (
+    screenedMelee &&
+    (pos.roomName !== KEANIUM_OUTPOST.room || screenedMelee.getActiveBodyparts(RANGED_ATTACK))
+  )
+    return false;
   const room = Game.rooms[pos.roomName];
   return (
     !!room &&
@@ -139,12 +144,15 @@ export function canWorkKeeperSite(pos: RoomPosition): boolean {
       return (
         flag &&
         (flag.memory.setPos ?? flag.pos).roomName === pos.roomName &&
+        (!screenedMelee || pos.inRangeTo(creep, 5)) &&
         creep.getActiveBodyparts(ATTACK) > 0
       );
     }) &&
     !getRoomInvaders(room).length &&
-    !getRoomDangerousPlayerHostiles(room).length &&
-    !getRoomFleeDefaults(room).some((threat) => pos.inRangeTo(threat, 5))
+    !getRoomDangerousPlayerHostiles(room).some((enemy) => enemy !== screenedMelee) &&
+    !getRoomFleeDefaults(room).some(
+      (threat) => threat !== screenedMelee && pos.inRangeTo(threat, 5),
+    )
   );
 }
 

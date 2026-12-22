@@ -2,10 +2,15 @@ import { Roles, Setups } from "../../creepSetups/setups";
 import {
   getRoomConstructionSites,
   getRoomDangerousHostiles,
+  getRoomDangerousPlayerHostiles,
   getRoomDrops,
   getRoomRuins,
   getRoomTombstones,
 } from "../../game/Room";
+import {
+  roomPositionAvailableNeighbors,
+  roomPositionGetPositionsInRange,
+} from "../../game/RoomPosition";
 import { isTerminalReady, sendTerminalResources } from "../../game/Structures";
 import { OverlordPriority } from "../../priorities/priorities_overlords";
 import { canWorkKeeperSite } from "../../strategy/keeperMining";
@@ -21,6 +26,7 @@ import { ExtractorOverlord } from "./extractor";
 // Allow for traffic and replacement spawns on the longer K route.
 const unboostedTripTicks = 525;
 const boostWaitTicks = 35;
+type GuardedAccess = { mine: RoomPosition; haul: RoomPosition; obstacles: RoomPosition[] };
 type Pickup = StructureContainer | Resource | Tombstone | Ruin;
 
 /** One mining post and a dedicated carrier. Keep the patrol until the final delivery settles. */
@@ -264,7 +270,32 @@ export class RotatingMineralOverlord extends ExtractorOverlord {
       unit.goToRoom(stagingRoom, { pathOpts: { avoidSK: true } });
   }
 
-  private mine(unit: Zerg, safe: boolean) {
+  /** Use a neighboring tile when the patrol is holding a melee creep beside the container. */
+  private guardedAccess(): GuardedAccess | undefined {
+    if (this.site !== KEANIUM_OUTPOST || !this.room || !this.container) return;
+    const [enemy] = getRoomDangerousPlayerHostiles(this.room);
+    if (!enemy || !canWorkKeeperSite(this.pos, enemy)) return;
+    if (
+      this.drones.some((d) => d.pos.isNearTo(enemy)) ||
+      this.carriers.some((c) => c.pos.isNearTo(enemy))
+    )
+      return;
+
+    const box = this.container.pos;
+    const mine = !box.isNearTo(enemy)
+      ? box
+      : roomPositionAvailableNeighbors(this.pos, true).find(
+          (tile) => tile.isNearTo(box) && !tile.isNearTo(enemy),
+        );
+    if (!mine) return;
+    const haul = roomPositionAvailableNeighbors(box, true).find(
+      (tile) => !tile.isEqualTo(mine) && !tile.isEqualTo(this.pos) && !tile.isNearTo(enemy),
+    );
+    if (!haul) return;
+    return { mine, haul, obstacles: roomPositionGetPositionsInRange(enemy.pos, 1, true, true) };
+  }
+
+  private mine(unit: Zerg, safe: boolean, access?: GuardedAccess) {
     if (unit.spawning) return;
     const { container, mineral, extractor } = this;
     if (unit.store[this.site.resource] && container && unit.pos.isNearTo(container)) {
@@ -286,13 +317,17 @@ export class RotatingMineralOverlord extends ExtractorOverlord {
     if (!container || !mineral || !extractor || unit.store[this.site.resource]) {
       return this.returnHome(unit);
     }
+    const destination = access?.mine ?? container.pos;
     if (this.closing || !mineral.mineralAmount) {
       this.returnHome(unit, true);
-    } else if (!unit.pos.isEqualTo(container.pos)) {
+    } else if (!unit.pos.isEqualTo(destination)) {
       const occupied = this.drones.some(
-        (other) => other !== unit && other.pos.isEqualTo(container.pos),
+        (other) => other !== unit && other.pos.isEqualTo(destination),
       );
-      unit.goTo(container, { range: occupied ? 1 : 0, pathOpts: { avoidSK: true } });
+      unit.goTo(destination, {
+        range: occupied ? 1 : 0,
+        pathOpts: { avoidSK: true, obstacles: access?.obstacles },
+      });
     } else if (
       this.site === KEANIUM_OUTPOST &&
       (unit.store.energy || (extractor.cooldown && container.hits < container.hitsMax))
@@ -309,7 +344,7 @@ export class RotatingMineralOverlord extends ExtractorOverlord {
     }
   }
 
-  private haul(unit: Zerg, safe: boolean) {
+  private haul(unit: Zerg, safe: boolean, access?: GuardedAccess) {
     if (unit.spawning) return;
     const ttl = unit.ticksToLive ?? CREEP_LIFE_TIME;
     const atSite = unit.pos.roomName === this.pos.roomName;
@@ -368,6 +403,13 @@ export class RotatingMineralOverlord extends ExtractorOverlord {
       }
     }
     if (!safe) return this.waitForPatrol(unit);
+    if (access && !unit.pos.isEqualTo(access.haul)) {
+      unit.goTo(access.haul, {
+        range: 0,
+        pathOpts: { avoidSK: true, obstacles: access.obstacles },
+      });
+      return;
+    }
     if (
       this.site === KEANIUM_OUTPOST &&
       this.container &&
@@ -378,7 +420,7 @@ export class RotatingMineralOverlord extends ExtractorOverlord {
       unit.transfer(this.container, RESOURCE_ENERGY);
       return;
     }
-    const target = this.pickups[0];
+    const target = access ? this.pickups.find((item) => unit.pos.isNearTo(item)) : this.pickups[0];
     if (!target) {
       if (!this.container && this.site === KEANIUM_OUTPOST) {
         const miner = this.drones.find((d) => !d.spawning && d.pos.isNearTo(this.pos));
@@ -396,13 +438,14 @@ export class RotatingMineralOverlord extends ExtractorOverlord {
   }
 
   run() {
+    const access = this.guardedAccess();
     const safe =
       !!this.room &&
       this.mineral?.mineralType === this.site.resource &&
-      canWorkKeeperSite(this.pos);
+      (!!access || canWorkKeeperSite(this.pos));
     if (safe && !this.closing && this.batch.remaining && !this.container && Game.time % 15 === 2)
       this.buildOutputIfNeeded();
-    for (const drone of this.drones) this.mine(drone, safe);
-    for (const carrier of this.carriers) this.haul(carrier, safe);
+    for (const drone of this.drones) this.mine(drone, safe, access);
+    for (const carrier of this.carriers) this.haul(carrier, safe, access);
   }
 }

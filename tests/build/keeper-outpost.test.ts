@@ -888,3 +888,53 @@ test("the outbound K crew stages outside danger and resumes without recalling em
     tick();check.deepEqual(moves,[["miner",mining],["truck",mining]]);
   `);
 });
+
+test("a local K patrol lets the crew work beside a contested container outside melee range", () => {
+  scenario(`
+    Game.time=85100000;
+    Memory.rooms[oxygen]={mineralBatch:{completedAt:Game.time-10,regeneratesAt:Game.time+48000}};
+    advanceMineralRotation();
+    const p=pos(keanium,17,34),box={pos:pos(keanium,16,33),hits:240000,hitsMax:250000,
+      store:{K:0,energy:800,getFreeCapacity:()=>1200}};
+    const patrol={pos:pos(keanium,19,31),memory:{C:defense,O:"skK>sourceReaper"},getActiveBodyparts:()=>20};
+    const hostile={pos:pos(keanium,17,32),owner:{username:"enemy"},body:[{type:ATTACK,hits:100}],
+      getActiveBodyparts(t){return +(this.body[0].type===t)}};
+    const enemies=[hostile],moves=[];
+    const room=Game.rooms[keanium]={name:keanium,memory:Memory.rooms[keanium],
+      find:t=>t===FIND_MY_CREEPS?[patrol]:t===FIND_HOSTILE_CREEPS?enemies:[]};
+    p.createFlag("skK",COLOR_PURPLE,COLOR_YELLOW);
+    Game.map.getRoomTerrain=()=>({get:(x,y)=>x===15||x===16&&y<=34?0:TERRAIN_MASK_WALL});
+    const unit=()=>({memory:{},pos:pos("E35N45"),store:{energy:0,K:0,getFreeCapacity:()=>100},
+      goTo(o,opts){moves.push((o.pos??o));check.equal(opts.range,0);
+        check(opts.pathOpts.obstacles.some(tile=>tile.isEqualTo(box.pos)))},
+      safelyInRoom(r){return this.pos.roomName===r},goToRoom:r=>moves.push(r),
+      harvest:()=>moves.push("harvest"),transfer:(o,r)=>moves.push(r),repair:()=>moves.push("repair"),
+      getActiveBodyparts:()=>32,withdraw:(o,r)=>moves.push("take "+r)});
+    mine.spawns=[mine.storage];
+    const miner=unit(),truck=unit();
+    const order=Object.assign(Object.create(RotatingMineralOverlord.prototype),{
+      colony:mine,pos:p,room,container:box,extractor:{cooldown:0},mineral:{pos:p,mineralType:"K",mineralAmount:70000},
+      drones:[miner],carriers:[truck],wishlist:()=>{}
+    });
+    const tick=()=>{Game.time++;moves.length=0;order.init();order.run()};
+    tick();check(!canWorkKeeperSite(p));check.equal(moves.length,2);
+    check.deepEqual(moves[0],pos(keanium,16,34));
+    check(moves[1].isNearTo(box)&&!moves[1].isNearTo(hostile)&&!moves[1].isEqualTo(moves[0]));
+    [miner.pos,truck.pos]=moves;
+    tick();check.deepEqual(moves,["harvest"]);
+    order.extractor.cooldown=5;miner.store.K=32;
+    tick();check.deepEqual(moves,["K"]);
+    miner.store.K=0;box.store.K=32;
+    tick();check.deepEqual(moves,["take energy","take K"]);
+    miner.store.energy=100;box.store.K=0;
+    tick();check.deepEqual(moves,["repair"]);
+    hostile.body[0].type=RANGED_ATTACK;
+    tick();check.deepEqual(moves,[mining,mining]);
+    hostile.body[0].type=ATTACK;hostile.pos=pos(keanium,17,33);
+    tick();check.deepEqual(moves,[mining,mining]);
+    hostile.pos=pos(keanium,17,32);patrol.pos=pos(keanium,1,1);
+    tick();check.deepEqual(moves,[mining,mining]);
+    patrol.pos=pos(keanium,19,31);enemies.push({...hostile,owner:{username:"Source Keeper"}});
+    tick();check.deepEqual(moves,[mining,mining]);
+  `);
+});
