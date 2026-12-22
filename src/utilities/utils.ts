@@ -2,7 +2,7 @@ import { isRoomMine } from "../game/Room";
 // Random utilities that don't belong anywhere else
 
 import { alignedNewline, bullet } from "./stringConstants";
-import { clone, mergeWith, sample, zip } from "es-toolkit";
+import { clone, sample, zip } from "es-toolkit";
 import { defaults, max, times } from "es-toolkit/compat";
 
 export function getAllRooms(): Room[] {
@@ -173,10 +173,15 @@ export function toColumns(obj: { [key: string]: string }, opts = {} as ToColumnO
  * Merges a list of store-like objects, summing overlapping keys. Useful for calculating assets from multiple sources
  */
 export function mergeSum(objects: ResourceAmounts[]): { [key: string]: number } {
-  return objects.reduce<Record<string, number>>(
-    (totals, store) => mergeWith(totals, store, (total, amount) => (total || 0) + (amount || 0)),
-    {},
-  );
+  const totals: Record<string, number> = {};
+  for (const store of objects) {
+    // Screeps stores expose resource amounts as own enumerable keys.
+    for (const key of Object.keys(store)) {
+      if (key === "__proto__") continue;
+      totals[key] = (totals[key] || 0) + (store[key as ResourceConstant] || 0);
+    }
+  }
+  return totals;
 }
 
 // export function coordName(coord: Coord): string {

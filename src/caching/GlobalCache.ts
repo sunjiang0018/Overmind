@@ -1,11 +1,24 @@
 import { profile } from "../profiler/decorator";
 import { getCacheExpiration } from "../utilities/utils";
-import { compact } from "es-toolkit";
-import { isObject } from "es-toolkit/compat";
 
 const CACHE_TIMEOUT = 50;
 const SHORT_CACHE_TIMEOUT = 10;
 const COSTMATRIX_TIMEOUT = 20;
+
+// Keep the old array intact for callers holding a snapshot of the previous tick.
+function resolveObjects<T extends HasID>(objects: T[]): T[] {
+  const game = Game;
+  const live: T[] = [];
+  for (const object of objects) {
+    const current = game.getObjectById(object.id);
+    if (current) live.push(current as T);
+  }
+  return live;
+}
+
+function resolveObject(value: HasID | HasID[]): HasID | HasID[] | null {
+  return Array.isArray(value) ? resolveObjects(value) : Game.getObjectById(value.id);
+}
 
 /**
  * The GlobalCache ($) module saves frequently accessed deserialized objects in temporary, volatile global memory
@@ -21,19 +34,16 @@ export class $ {
     timeout = CACHE_TIMEOUT,
   ): T[] {
     const cacheKey = saver.ref + "s" + key;
-    if (!_cache.structures[cacheKey] || Game.time > _cache.expiration[cacheKey]) {
-      // Recache if new entry or entry is expired
+    const previous = _cache.structures[cacheKey];
+    if (!previous || Game.time > _cache.expiration[cacheKey]) {
       _cache.structures[cacheKey] = callback();
       _cache.expiration[cacheKey] = getCacheExpiration(timeout, Math.ceil(timeout / 10));
+    } else if (_cache.accessed[cacheKey] !== Game.time) {
+      _cache.structures[cacheKey] = resolveObjects(previous);
     } else {
-      // Refresh structure list by ID if not already done on current tick
-      if ((_cache.accessed[cacheKey] || 0) < Game.time) {
-        _cache.structures[cacheKey] = compact(
-          (_cache.structures[cacheKey] || []).map((s) => Game.getObjectById(s.id)),
-        ) as Structure[];
-        _cache.accessed[cacheKey] = Game.time;
-      }
+      return previous as T[];
     }
+    _cache.accessed[cacheKey] = Game.time;
     return _cache.structures[cacheKey] as T[];
   }
 
@@ -128,24 +138,14 @@ export class $ {
     timeout = CACHE_TIMEOUT,
   ): void {
     const cacheKey = thing.ref + "$" + <string>key;
-    if (!_cache.things[cacheKey] || Game.time > _cache.expiration[cacheKey]) {
-      // Recache if new entry or entry is expired
+    const previous = _cache.things[cacheKey];
+    if (!previous || Game.time > _cache.expiration[cacheKey]) {
       _cache.things[cacheKey] = callback();
       _cache.expiration[cacheKey] = getCacheExpiration(timeout, Math.ceil(timeout / 10));
-    } else {
-      // Refresh structure list by ID if not already done on current tick
-      if ((_cache.accessed[cacheKey] || 0) < Game.time) {
-        if (Array.isArray(_cache.things[cacheKey])) {
-          _cache.things[cacheKey] = compact(
-            (_cache.things[cacheKey] as HasID[]).map((s) => Game.getObjectById(s.id)),
-          ) as HasID[];
-        } else {
-          _cache.things[cacheKey] = Game.getObjectById(
-            (<HasID>_cache.things[cacheKey]).id,
-          ) as HasID;
-        }
-        _cache.accessed[cacheKey] = Game.time;
-      }
+      _cache.accessed[cacheKey] = Game.time;
+    } else if (_cache.accessed[cacheKey] !== Game.time) {
+      _cache.things[cacheKey] = resolveObject(previous) as HasID | HasID[];
+      _cache.accessed[cacheKey] = Game.time;
     }
     thing[key] = _cache.things[cacheKey] as T[K] & (undefined | HasID | HasID[]);
   }
@@ -154,40 +154,24 @@ export class $ {
     thing: T,
     ...keys: K[]
   ): void {
-    keys.forEach(function (key) {
-      if (thing[key]) {
-        if (Array.isArray(thing[key])) {
-          thing[key] = compact(
-            (thing[key] as HasID[]).map((s) => Game.getObjectById(s.id)),
-          ) as T[K];
-        } else {
-          thing[key] = Game.getObjectById((<HasID>thing[key]).id) as T[K];
-        }
-      }
-    });
+    for (const key of keys) {
+      const previous = thing[key];
+      if (previous) thing[key] = resolveObject(previous) as T[K];
+    }
   }
 
   static refreshObject<
     T extends Record<K, { [prop: string]: undefined | HasID | HasID[] }>,
     K extends string,
   >(thing: T, ...keys: K[]): void {
-    keys.forEach(function (key) {
-      if (isObject(thing[key])) {
-        for (const prop in thing[key]) {
-          if (Array.isArray(thing[key][prop])) {
-            // @ts-ignore
-            thing[key][prop] = compact(
-              (thing[key][prop] as HasID[]).map((s) => Game.getObjectById(s.id)),
-            ) as HasID[];
-          } else {
-            // @ts-ignore
-            thing[key][prop] = Game.getObjectById((<HasID>thing[key][prop]).id) as
-              | undefined
-              | HasID;
-          }
-        }
+    for (const key of keys) {
+      const group: Record<string, HasID | HasID[] | undefined> = thing[key];
+      if (!group) continue;
+      for (const prop in group) {
+        const previous = group[prop];
+        if (previous) group[prop] = resolveObject(previous) as HasID | HasID[];
       }
-    });
+    }
   }
 
   static refreshRoom<T extends { room: Room }>(thing: T): void {

@@ -1,10 +1,10 @@
 import { roomPositionLookForStructure } from "./RoomPosition";
 import { createTickCache } from "./cache";
 import { calculateBodyPotential, getBodyBoosts } from "../utilities/creepUtils";
-import { countBy } from "es-toolkit";
 
 class CreepCache {
   boosts: ResourceConstant[] | undefined = undefined;
+  hasBoosts?: boolean;
   boostCounts: { [boostType: string]: number } | undefined = undefined;
   moveSpeed: number | undefined = undefined;
 }
@@ -14,6 +14,13 @@ const getCreepCache = createTickCache<Creep, CreepCache>(() => new CreepCache())
 // Creep properties ====================================================================================================
 
 // Boosting logic ------------------------------------------------------------------------------------------------------
+
+export function hasCreepBoosts(creep: Creep): boolean {
+  const cache = getCreepCache(creep);
+  return (cache.hasBoosts ??= cache.boosts
+    ? cache.boosts.length > 0
+    : creep.body.some((part) => !!part.boost));
+}
 
 export function getCreepBoosts(creep: Creep): ResourceConstant[] {
   const cache = getCreepCache(creep);
@@ -26,9 +33,12 @@ export function getCreepBoosts(creep: Creep): ResourceConstant[] {
 export function getCreepBoostCounts(creep: Creep): { [boostType: string]: number } {
   const cache = getCreepCache(creep);
   if (!cache.boostCounts) {
-    cache.boostCounts = countBy(creep.body as BodyPartDefinition[], (bodyPart) =>
-      String(bodyPart.boost),
-    );
+    const counts: Record<string, number> = {};
+    for (const part of creep.body) {
+      const boost = part.boost ?? "undefined";
+      counts[boost] = (counts[boost] ?? 0) + 1;
+    }
+    cache.boostCounts = counts;
   }
   return cache.boostCounts;
 }

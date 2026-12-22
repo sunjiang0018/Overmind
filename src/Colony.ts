@@ -1,5 +1,6 @@
 import { MEM } from "./memory/MemoryKeys";
 import type { ColonyDefenseSettings } from "./strategy/colonyDefense";
+import { hasCreepBoosts } from "./game/Creep";
 import { getStoredEnergy } from "./game/Structures";
 import { orderOutposts } from "./utilities/outpostDevelopment";
 import { roomPositionGetMultiRoomRangeTo, roomPositionLookForStructure } from "./game/RoomPosition";
@@ -44,7 +45,6 @@ import { Hatchery } from "./hiveClusters/hatchery";
 import { SporeCrawler } from "./hiveClusters/sporeCrawler";
 import { UpgradeSite } from "./hiveClusters/upgradeSite";
 import { CONTROLLER_FOCUS_ROOMS, isRcl7SupportTarget } from "./~settings";
-import { CombatIntel } from "./intel/CombatIntel";
 import { Energetics } from "./logistics/Energetics";
 import { LinkNetwork } from "./logistics/LinkNetwork";
 import { LogisticsNetwork } from "./logistics/LogisticsNetwork";
@@ -401,9 +401,12 @@ export class Colony {
     this.memory = Memory.colonies[this.room.name];
     // Refresh rooms
     this.room = Game.rooms[this.room.name];
-    const outpostRoomNames = this.roomNames.filter((roomName) => this.room.name != roomName);
-    this.outposts = compact(outpostRoomNames.map((outpost) => Game.rooms[outpost]));
-    this.rooms = [this.room].concat(this.outposts);
+    this.outposts = [];
+    for (const name of this.roomNames) {
+      const outpost = Game.rooms[name];
+      if (outpost && name !== this.room.name) this.outposts.push(outpost);
+    }
+    this.rooms = [this.room, ...this.outposts];
     // refresh creeps
     this.creeps = Overmind.cache.creepsByColony[this.name] || [];
     this.creepsByRole = Object.groupBy(this.creeps, (creep) => creep.memory.role);
@@ -524,12 +527,7 @@ export class Colony {
     $.set(this, "rechargeables", () =>
       flatten(this.rooms.map((room) => getRoomRechargeables(room))),
     );
-    $.set(
-      this,
-      "constructionSites",
-      () => flatten(this.rooms.map((room) => getRoomConstructionSites(room))),
-      10,
-    );
+    $.set(this, "constructionSites", () => this.rooms.flatMap(getRoomConstructionSites), 10);
     this.drops = this.computeDrops();
     // Register assets
     this.assets = this.computeAssets();
@@ -555,16 +553,10 @@ export class Colony {
       "labs",
       "sources",
       "extractors",
-      "constructionSites",
       "repairables",
       "rechargeables",
     );
-    $.set(
-      this,
-      "constructionSites",
-      () => flatten(this.rooms.map((room) => getRoomConstructionSites(room))),
-      10,
-    );
+    $.set(this, "constructionSites", () => this.rooms.flatMap(getRoomConstructionSites), 10);
     this.drops = this.computeDrops();
     // Re-compute assets
     this.assets = this.computeAssets();
@@ -589,10 +581,14 @@ export class Colony {
     // Set DEFCON level TODO: finish this
     let defcon = DEFCON.safe;
     const defconDecayTime = 200;
-    if (getRoomDangerousHostiles(this.room).length > 0 && !this.controller.safeMode) {
-      const effectiveHostileCount = sumBy(getRoomDangerousHostiles(this.room), (hostile) =>
-        CombatIntel.uniqueBoosts(hostile).length > 0 ? 2 : 1,
-      );
+    const dangerous = getRoomDangerousHostiles(this.room);
+    if (dangerous.length > 0 && !this.controller.safeMode) {
+      // Only the threshold of three matters for DEFCON.
+      let effectiveHostileCount = dangerous.length;
+      for (const hostile of dangerous) {
+        if (effectiveHostileCount >= 3) break;
+        if (hasCreepBoosts(hostile)) effectiveHostileCount++;
+      }
       if (effectiveHostileCount >= 3) {
         defcon = DEFCON.boostedInvasionNPC;
       } else {
@@ -810,14 +806,15 @@ export class Colony {
    */
   private computeAssets(verbose = false): Assets {
     // Include storage structures, lab contents, and manager carry
-    const assetStructures = compact([this.storage, this.terminal, this.factory, ...this.labs]);
-    const assetCreeps = [
-      ...this.getCreepsByRole(Roles.queen),
-      ...this.getCreepsByRole(Roles.manager),
-    ];
-    const assetStores = [...assetStructures, ...assetCreeps].map((thing) => thing!.store);
-
-    const allAssets = mergeSum([...assetStores, ALL_ZERO_ASSETS]) as Assets;
+    const stores: ResourceAmounts[] = [];
+    if (this.storage) stores.push(this.storage.store);
+    if (this.terminal) stores.push(this.terminal.store);
+    if (this.factory) stores.push(this.factory.store);
+    for (const lab of this.labs) stores.push(lab.store);
+    for (const queen of this.getCreepsByRole(Roles.queen)) stores.push(queen.store);
+    for (const manager of this.getCreepsByRole(Roles.manager)) stores.push(manager.store);
+    stores.push(ALL_ZERO_ASSETS);
+    const allAssets = mergeSum(stores) as Assets;
 
     if (verbose) log.debug(`${getRoomPrint(this.room)} assets: ` + JSON.stringify(allAssets));
     return allAssets;

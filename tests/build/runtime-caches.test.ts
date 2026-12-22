@@ -105,3 +105,98 @@ test("layout deduplication retains the first coordinate at each tile in encounte
   assert.equal(result[0], first);
   assert.equal(coordinates(layout, 2).length, 0);
 });
+
+test("matrix keys distinguish effective road costs and explicit terrain without mutating options", () => {
+  const { context } = loadBundle(bundle);
+  const { Game, MatrixLib, STRUCTURE_ROAD, FIND_STRUCTURES, TERRAIN_MASK_SWAMP } = context;
+  const name = "W2N1";
+  const road = { id: "road", structureType: STRUCTURE_ROAD, pos: { x: 1, y: 1 } };
+  Game.getObjectById = () => road;
+  Game.map.getRoomTerrain = () => ({ get: (x: number) => (x === 4 ? TERRAIN_MASK_SWAMP : 0) });
+  const costs = (plainCost: number, swampCost: number) => Object.freeze({ plainCost, swampCost });
+  const light = Object.freeze({
+    terrainCosts: costs(1, 5),
+    roadCost: "auto",
+    ignoreStructures: true,
+  });
+  const heavy = { ...light, terrainCosts: costs(4, 20) };
+  const matrix = (opts: object) => MatrixLib.getMatrix(name, opts);
+  const hidden = matrix(light);
+  assert.equal(hidden, matrix(heavy));
+  Game.rooms[name] = { name, find: (type: number) => (type === FIND_STRUCTURES ? [road] : []) };
+  const base = matrix(light);
+  assert.notEqual(base, hidden);
+  assert.equal(base.get(1, 1), 1);
+  assert.equal(matrix({ ...light, terrainCosts: costs(2, 20) }), base);
+  assert.equal(matrix({ ...heavy, roadCost: 1 }), base);
+  assert.equal(matrix(heavy).get(1, 1), 2);
+  assert.equal(matrix({ ...heavy, roadCost: "ignore" }).get(1, 1), 0);
+  const explicit = { ...light, explicitTerrainCosts: true };
+  const first = matrix(explicit);
+  const swamp = matrix({ ...explicit, terrainCosts: costs(1, 6) });
+  const plain = matrix({ ...explicit, terrainCosts: costs(2, 5) });
+  assert.equal(first.get(3, 3), 1);
+  assert.equal(first.get(4, 3), 5);
+  assert.equal(swamp.get(4, 3), 6);
+  assert.equal(plain.get(3, 3), 2);
+  assert.equal(matrix({ ...explicit, terrainCosts: costs(1, 5) }), first);
+});
+
+test("creep overlays follow base invalidation and tick boundaries without modifying shared matrices", () => {
+  const { context } = loadBundle(bundle);
+  const { Game, MatrixLib, FIND_STRUCTURES, FIND_CREEPS, STRUCTURE_SPAWN } = context;
+  const name = "W2N1";
+  const structures: unknown[] = [];
+  let scans = 0;
+  const pos = { x: 11, y: 12 };
+  Game.rooms[name] = {
+    name,
+    find(type: number) {
+      if (type === FIND_STRUCTURES) return structures.slice();
+      if (type === FIND_CREEPS) {
+        scans++;
+        return [{ pos }];
+      }
+      return [];
+    },
+  };
+  const base = () => MatrixLib.getMatrix(name, { blockExits: true });
+  const overlay = () => MatrixLib.getMatrix(name, { blockExits: true }, { blockCreeps: true });
+  const first = base();
+  const blocked = overlay();
+  assert.equal(blocked, overlay());
+  assert.equal(blocked.get(0, 10), 255);
+  assert.equal(blocked.get(11, 12), 100);
+  assert.equal(first.get(11, 12), 0);
+  MatrixLib.getMatrix(name, { blockExits: false }, { blockCreeps: true });
+  assert.equal(scans, 1);
+  pos.x = 14;
+  Game.time++;
+  assert.equal(base(), first);
+  assert.equal(overlay().get(11, 12), 0);
+  assert.equal(overlay().get(14, 12), 100);
+  assert.equal(scans, 2);
+  structures.push({ structureType: STRUCTURE_SPAWN, id: "spawn1", pos: { x: 8, y: 8 } });
+  Game.time++;
+  const next = base();
+  assert.notEqual(next, first);
+  assert.equal(overlay().get(8, 8), 255);
+  Game.time += 100;
+  assert.notEqual(base(), next);
+});
+
+test("symmetric path distances cache zero lengths and retry incomplete searches", () => {
+  const { context } = loadBundle(bundle);
+  const { Memory, Pathing, RoomPosition } = context;
+  const a = new RoomPosition(21, 1, "W1N1"),
+    b = new RoomPosition(2, 6, "E1S2");
+  Memory.pathing.distances = {};
+  let calls = 0;
+  Pathing.findPath = () => ({ incomplete: ++calls === 1, path: [] });
+  assert.equal(Pathing.distance(a, b), undefined);
+  assert.equal(Pathing.distance(b, a), 0);
+  assert.equal(Pathing.distance(a, b), 0);
+  assert.equal(calls, 2);
+  const [from, to] = [context.packPos(a), context.packPos(b)].sort();
+  assert.equal(Memory.pathing.distances[from][to], 0);
+});

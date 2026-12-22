@@ -8,8 +8,7 @@ import { PowerZerg } from "../zerg/PowerZerg";
 import { PowerZergOperator } from "../zerg/PowerZergOperator";
 import { Zerg } from "../zerg/Zerg";
 import { Overlord, OverlordInitializer, OverlordMemory, ZergOptions } from "./Overlord";
-import { synchronizeUnits } from "../utilities/creepUtils";
-import { mapValues } from "es-toolkit";
+import { resolveAssignments, synchronizeUnits } from "../utilities/creepUtils";
 
 export interface PowerOverlordMemory extends OverlordMemory {
   [MEM.TICK]: number;
@@ -88,11 +87,7 @@ export abstract class PowerOverlord extends Overlord {
   }
 
   protected recalculatePowerCreeps(): void {
-    // Recalculate the sets of creeps for each role in this overlord
-    this._powerCreeps = mapValues(Overmind.cache.overlords[this.ref] ?? {}, (creepsOfRole) =>
-      (creepsOfRole || []).map((creepName) => Game.powerCreeps[creepName]),
-    );
-    // Update zerg and combatZerg records
+    this._powerCreeps = resolveAssignments(Overmind.cache.overlords[this.ref], Game.powerCreeps);
     for (const role in this._powerZerg) {
       this.synchronizePowerZerg(role);
     }

@@ -2,8 +2,8 @@ import { Colony } from "../Colony";
 import { profile } from "../profiler/decorator";
 import { BoostType, BoostTypeBodyparts } from "../resources/map_resources";
 import { BodyGeneratorReturn } from "./CombatCreepSetup";
-import { defaults, max } from "es-toolkit/compat";
-import { compact, countBy, identity } from "es-toolkit";
+import { defaults } from "es-toolkit/compat";
+import { countBy, identity } from "es-toolkit";
 
 export interface BodySetup {
   pattern: BodyPartConstant[]; // body pattern to be repeated
@@ -73,11 +73,11 @@ export class CreepSetup {
 
     // Otherwise recompute
     const body = this.generateBody(colony.room.energyCapacityAvailable);
-    const bodyCounts = countBy(body, identity);
 
     const boosts: ResourceConstant[] = [];
 
     if (this.boosts.length > 0 && colony.evolutionChamber) {
+      const bodyCounts = countBy(body, identity);
       for (const boostType of this.boosts) {
         const numParts = bodyCounts[BoostTypeBodyparts[boostType]];
         const bestBoost = colony.evolutionChamber.bestBoostAvailable(
@@ -102,65 +102,43 @@ export class CreepSetup {
     return result;
   }
 
-  /**
-   * Generate the largest body of a given pattern that can be made from a room, subject to limitations from maxRepeats
-   */
+  private repetitions(availableEnergy: number): number {
+    const { pattern, prefix, suffix, proportionalPrefixSuffix, sizeLimit } = this.bodySetup;
+    const extraCost = bodyCost(prefix) + bodyCost(suffix);
+    const extraLength = prefix.length + suffix.length;
+    let cost = bodyCost(pattern);
+    let length = pattern.length;
+    let slots = MAX_CREEP_SIZE;
+    if (proportionalPrefixSuffix) {
+      cost += extraCost;
+      length += extraLength;
+    } else {
+      availableEnergy -= extraCost;
+      slots -= extraLength;
+    }
+    if (!length || availableEnergy < cost) return 0;
+    const limit = Math.min(
+      Math.floor(availableEnergy / cost),
+      Math.floor(slots / length),
+      sizeLimit,
+    );
+    return Math.max(0, Math.ceil(limit));
+  }
+
   generateBody(availableEnergy: number): BodyPartConstant[] {
-    let patternCost, patternLength, numRepeats: number;
-    const prefix = this.bodySetup.prefix;
-    const suffix = this.bodySetup.suffix;
-    let body: BodyPartConstant[] = [];
-    // calculate repetitions
-    if (this.bodySetup.proportionalPrefixSuffix) {
-      // if prefix and suffix are to be kept proportional to body size
-      patternCost = bodyCost(prefix) + bodyCost(this.bodySetup.pattern) + bodyCost(suffix);
-      patternLength = prefix.length + this.bodySetup.pattern.length + suffix.length;
-      const energyLimit = Math.floor(availableEnergy / patternCost); // max number of repeats room can produce
-      const maxPartLimit = Math.floor(MAX_CREEP_SIZE / patternLength); // max repetitions resulting in <50 parts
-      numRepeats = Math.min(energyLimit, maxPartLimit, this.bodySetup.sizeLimit);
-    } else {
-      // if prefix and suffix don't scale
-      const extraCost = bodyCost(prefix) + bodyCost(suffix);
-      patternCost = bodyCost(this.bodySetup.pattern);
-      patternLength = this.bodySetup.pattern.length;
-      const energyLimit = Math.floor((availableEnergy - extraCost) / patternCost);
-      const maxPartLimit = Math.floor(
-        (MAX_CREEP_SIZE - prefix.length - suffix.length) / patternLength,
-      );
-      numRepeats = Math.min(energyLimit, maxPartLimit, this.bodySetup.sizeLimit);
-    }
-    // build the body
-    if (this.bodySetup.proportionalPrefixSuffix) {
-      // add the prefix
-      for (let i = 0; i < numRepeats; i++) {
-        body = body.concat(prefix);
+    const { pattern, prefix, suffix, proportionalPrefixSuffix, ordered } = this.bodySetup;
+    const repeats = this.repetitions(availableEnergy);
+    const extras = proportionalPrefixSuffix ? repeats : 1;
+    const body: BodyPartConstant[] = [];
+    for (let i = 0; i < extras; i++) body.push(...prefix);
+    if (ordered) {
+      for (const part of pattern) {
+        for (let i = 0; i < repeats; i++) body.push(part);
       }
     } else {
-      body = body.concat(prefix);
+      for (let i = 0; i < repeats; i++) body.push(...pattern);
     }
-
-    if (this.bodySetup.ordered) {
-      // repeated body pattern
-      for (const part of this.bodySetup.pattern) {
-        for (let i = 0; i < numRepeats; i++) {
-          body.push(part);
-        }
-      }
-    } else {
-      for (let i = 0; i < numRepeats; i++) {
-        body = body.concat(this.bodySetup.pattern);
-      }
-    }
-
-    if (this.bodySetup.proportionalPrefixSuffix) {
-      // add the suffix
-      for (let i = 0; i < numRepeats; i++) {
-        body = body.concat(suffix);
-      }
-    } else {
-      body = body.concat(suffix);
-    }
-    // return it
+    for (let i = 0; i < extras; i++) body.push(...suffix);
     return body;
   }
 
@@ -173,17 +151,23 @@ export class CreepSetup {
    * Returns the number of parts that a body will have if made from a given colony
    */
   getBodyPotential(partType: BodyPartConstant, colony: Colony): number {
-    // let energyCapacity = Math.max(colony.room.energyCapacityAvailable,
-    // 							  colony.incubator ? colony.incubator.room.energyCapacityAvailable : 0);
-    let energyCapacity = colony.room.energyCapacityAvailable;
+    let energy = colony.room.energyCapacityAvailable;
     if (colony.spawnGroup) {
-      const colonies = compact(
-        (colony.spawnGroup.memory.colonies || []).map((name) => Overmind.colonies[name]),
-      ) as Colony[];
-      energyCapacity =
-        max(colonies.map((colony) => colony.room.energyCapacityAvailable)) ?? -Infinity;
+      energy = -Infinity;
+      for (const name of colony.spawnGroup.memory.colonies ?? []) {
+        const peer = Overmind.colonies[name];
+        if (peer && peer.room.energyCapacityAvailable > energy)
+          energy = peer.room.energyCapacityAvailable;
+      }
     }
-    const body = this.generateBody(energyCapacity);
-    return body.filter((part: BodyPartConstant) => part == partType).length;
+    // Spawn planning only needs a count. Do not materialize the full body for every mining site.
+    const { pattern, prefix, suffix, proportionalPrefixSuffix } = this.bodySetup;
+    const repeats = this.repetitions(energy);
+    const extras = proportionalPrefixSuffix ? repeats : 1;
+    let count = 0;
+    for (const part of pattern) if (part === partType) count += repeats;
+    for (const part of prefix) if (part === partType) count += extras;
+    for (const part of suffix) if (part === partType) count += extras;
+    return count;
   }
 }

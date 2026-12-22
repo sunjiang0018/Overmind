@@ -12,6 +12,7 @@ class RoomCache {
   invaders: Creep[] | undefined = undefined;
   sourceKeepers: Creep[] | undefined = undefined;
   playerHostiles: Creep[] | undefined = undefined;
+  claimingPlayerHostiles?: Creep[];
   dangerousHostiles: Creep[] | undefined = undefined;
   dangerousPlayerHostiles: Creep[] | undefined = undefined;
   fleeDefaults: HasPos[] | undefined = undefined;
@@ -143,7 +144,10 @@ export function getRoomPlayerHostiles(room: Room): Creep[] {
 
 // Controller contest is an economic threat, not a reason for workers to flee.
 export function getRoomClaimingPlayerHostiles(room: Room): Creep[] {
-  return getRoomPlayerHostiles(room).filter((creep) => creep.getActiveBodyparts(CLAIM) > 0);
+  const cache = getRoomCache(room);
+  return (cache.claimingPlayerHostiles ??= getRoomPlayerHostiles(room).filter(
+    (creep) => creep.getActiveBodyparts(CLAIM) > 0,
+  ));
 }
 
 export function getRoomDangerousHostiles(room: Room): Creep[] {

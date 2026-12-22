@@ -14,13 +14,11 @@ interface Market {
 // Derived game data and helpers live in src/game and do not augment engine prototypes.
 interface Creep {
   hitsPredicted?: number;
-  intel?: { [property: string]: number };
   memory: CreepMemory;
 }
 
 interface PowerCreep {
   hitsPredicted?: number;
-  intel?: { [property: string]: number };
   memory: CreepMemory;
   withdraw(
     target: Structure | Tombstone | Ruin,

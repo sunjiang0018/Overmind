@@ -24,7 +24,7 @@ import { isColonyDefenseActive } from "../../strategy/colonyDefense";
 import { canWorkKeeperSite } from "../../strategy/keeperMining";
 import { runColonyRetreat } from "../../utilities/colonyRetreat";
 import { isSharedKeeperRoom } from "../../~settings";
-import { max, min, minBy, sortBy } from "es-toolkit/compat";
+import { min, minBy, sortBy } from "es-toolkit/compat";
 import { remove, sum, sumBy } from "es-toolkit";
 
 /**
@@ -374,6 +374,7 @@ export class WorkerOverlord extends Overlord {
     }
     // The extractor cannot start before its output container is built.
     const safeSites = this.constructionSites.filter((site) => canWorkKeeperSite(site.pos));
+    if (!safeSites.length) return false;
     const containers = safeSites.filter(
       (site) => site.structureType === STRUCTURE_CONTAINER && isSharedKeeperRoom(site.pos.roomName),
     );
@@ -381,7 +382,8 @@ export class WorkerOverlord extends Overlord {
       worker.task = Tasks.build(roomPositionFindClosestByMultiRoomRange(worker.pos, containers)!);
       return true;
     }
-    const priorities = new Set(this.colony.priorityRoads.map(developmentPositionKey));
+    const priorities = new Set<string>();
+    for (const pos of this.colony.priorityRoads) priorities.add(developmentPositionKey(pos));
     const prioritySites = safeSites.filter(
       (s) =>
         s.structureType == STRUCTURE_ROAD &&
@@ -436,12 +438,14 @@ export class WorkerOverlord extends Overlord {
 
   private fortifyActions(worker: Zerg, fortifyStructures = this.fortifyBarriers): boolean {
     let lowBarriers: (StructureWall | StructureRampart)[];
-    const highestBarrierHits =
-      max(fortifyStructures.map((structure) => structure.hits)) ?? -Infinity;
+    let lowestBarrierHits = Infinity;
+    let highestBarrierHits = -Infinity;
+    for (const barrier of fortifyStructures) {
+      if (barrier.hits < lowestBarrierHits) lowestBarrierHits = barrier.hits;
+      if (barrier.hits > highestBarrierHits) highestBarrierHits = barrier.hits;
+    }
     if (highestBarrierHits > WorkerOverlord.settings.hitTolerance) {
       // At high barrier HP, fortify only structures that are within a threshold of the lowest
-      const lowestBarrierHits =
-        min(fortifyStructures.map((structure) => structure.hits)) ?? Infinity;
       lowBarriers = fortifyStructures.filter(
         (structure) => structure.hits <= lowestBarrierHits + WorkerOverlord.settings.hitTolerance,
       );

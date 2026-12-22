@@ -5,6 +5,7 @@ import {
   getRoomPrint,
   isRoomMine,
 } from "../game/Room";
+import { createTickCache } from "../game/cache";
 import { getRoomTowers } from "../game/RoomStructures";
 import { getStoredEnergy } from "../game/Structures";
 import {
@@ -24,13 +25,50 @@ import { Directive } from "../directives/Directive";
 import { Mem } from "../memory/Memory";
 import { Pathing } from "../movement/Pathing";
 import { profile } from "../profiler/decorator";
-import { BOOST_TIERS } from "../resources/map_resources";
 import { Cartographer } from "../utilities/Cartographer";
-import { getBodyBoosts } from "../utilities/creepUtils";
+import { getCreepBoosts } from "../game/Creep";
 import { toCreep, Zerg } from "../zerg/Zerg";
 import { RoomIntel } from "./RoomIntel";
 import { flatten, sumBy, uniq } from "es-toolkit";
-import { max, min, sortBy } from "es-toolkit/compat";
+import { sortBy } from "es-toolkit/compat";
+
+// Index each effect once. WORK boosts for other actions contribute zero to the requested action.
+function boostMultipliers(type: BodyPartConstant, effect: string): Map<string, number> {
+  const result = new Map<string, number>();
+  for (const [compound, effects] of Object.entries(BOOSTS[type])) {
+    const multiplier = (effects as Record<string, number>)[effect];
+    if (multiplier !== undefined) result.set(compound, multiplier);
+  }
+  return result;
+}
+
+const combatEstimates = createTickCache<Creep, Record<string, number>>(() => ({}));
+const healBoosts = boostMultipliers(HEAL, "heal");
+const attackBoosts = boostMultipliers(ATTACK, "attack");
+const rangedBoosts = boostMultipliers(RANGED_ATTACK, "rangedAttack");
+const dismantleBoosts = boostMultipliers(WORK, "dismantle");
+const repairBoosts = boostMultipliers(WORK, "repair");
+const carryBoosts = boostMultipliers(CARRY, "capacity");
+const toughBoosts = boostMultipliers(TOUGH, "damage");
+
+function partPotential(
+  creep: Creep,
+  type: BodyPartConstant,
+  boosts: Map<string, number>,
+  countIntendedBoosts: boolean,
+): number {
+  const intended =
+    countIntendedBoosts && creep.my
+      ? creep.memory.needBoosts?.find((resource) => boosts.has(resource))
+      : undefined;
+  let total = 0;
+  for (const part of creep.body) {
+    if (part.type !== type || part.hits === 0) continue;
+    const boost = part.boost || intended;
+    total += boost ? (boosts.get(boost as ResourceConstant) ?? 0) : 1;
+  }
+  return total;
+}
 
 interface CombatIntelMemory {
   cache: {
@@ -319,15 +357,12 @@ export class CombatIntel {
    * Cache the result of a computation for a tick
    */
   static cache(creep: Creep, key: string, callback: () => number): number {
-    if (!creep.intel) creep.intel = {};
-    if (creep.intel[key] == undefined) {
-      creep.intel[key] = callback();
-    }
-    return creep.intel[key];
+    const estimates = combatEstimates(creep);
+    return (estimates[key] ??= callback());
   }
 
   static uniqueBoosts(creep: Creep): ResourceConstant[] {
-    return getBodyBoosts(creep.body);
+    return getCreepBoosts(creep).slice();
   }
 
   /**
@@ -335,34 +370,7 @@ export class CombatIntel {
    */
   static getHealPotential(creep: Creep, countIntendedBoosts = false): number {
     return this.cache(creep, "healPotential", () =>
-      sumBy(creep.body, function (part) {
-        if (part.hits == 0) {
-          return 0;
-        }
-        if (part.type == HEAL) {
-          let boost = part.boost as ResourceConstant | undefined;
-          if (!boost && countIntendedBoosts && creep.my) {
-            if (creep.memory.needBoosts) {
-              boost = (creep.memory.needBoosts || []).find(
-                (boost) =>
-                  boost == BOOST_TIERS.heal.T1 ||
-                  boost == BOOST_TIERS.heal.T2 ||
-                  boost == BOOST_TIERS.heal.T3,
-              );
-            }
-          }
-          if (!boost) {
-            return 1;
-          } else if (boost == BOOST_TIERS.heal.T1) {
-            return BOOSTS.heal.LO.heal;
-          } else if (boost == BOOST_TIERS.heal.T2) {
-            return BOOSTS.heal.LHO2.heal;
-          } else if (boost == BOOST_TIERS.heal.T3) {
-            return BOOSTS.heal.XLHO2.heal;
-          }
-        }
-        return 0;
-      }),
+      partPotential(creep, HEAL, healBoosts, countIntendedBoosts),
     );
   }
 
@@ -378,11 +386,12 @@ export class CombatIntel {
    * If a creep appears to primarily be a healer
    */
   static isHealer(zerg: Creep | Zerg): boolean {
-    toCreep(zerg);
-    const healParts = zerg.body.filter((part) => part.type == HEAL).length;
-    const attackParts = zerg.body.filter((part) => part.type == ATTACK).length;
-    const rangedAttackParts = zerg.body.filter((part) => part.type == RANGED_ATTACK).length;
-    return healParts > attackParts + rangedAttackParts;
+    let balance = 0;
+    for (const part of zerg.body) {
+      if (part.type === HEAL) balance++;
+      else if (part.type === ATTACK || part.type === RANGED_ATTACK) balance--;
+    }
+    return balance > 0;
   }
 
   /**
@@ -390,34 +399,7 @@ export class CombatIntel {
    */
   static getAttackPotential(creep: Creep, countIntendedBoosts = false): number {
     return this.cache(creep, "attackPotential", () =>
-      sumBy(creep.body, function (part) {
-        if (part.hits == 0) {
-          return 0;
-        }
-        if (part.type == ATTACK) {
-          let boost = part.boost as ResourceConstant | undefined;
-          if (!boost && countIntendedBoosts && creep.my) {
-            if (creep.memory.needBoosts) {
-              boost = (creep.memory.needBoosts || []).find(
-                (boost) =>
-                  boost == BOOST_TIERS.attack.T1 ||
-                  boost == BOOST_TIERS.attack.T2 ||
-                  boost == BOOST_TIERS.attack.T3,
-              );
-            }
-          }
-          if (!boost) {
-            return 1;
-          } else if (boost == BOOST_TIERS.attack.T1) {
-            return BOOSTS.attack.UH.attack;
-          } else if (boost == BOOST_TIERS.attack.T2) {
-            return BOOSTS.attack.UH2O.attack;
-          } else if (boost == BOOST_TIERS.attack.T3) {
-            return BOOSTS.attack.XUH2O.attack;
-          }
-        }
-        return 0;
-      }),
+      partPotential(creep, ATTACK, attackBoosts, countIntendedBoosts),
     );
   }
 
@@ -430,34 +412,7 @@ export class CombatIntel {
    */
   static getRangedAttackPotential(creep: Creep, countIntendedBoosts = false): number {
     return this.cache(creep, "rangedAttackPotential", () =>
-      sumBy(creep.body, function (part) {
-        if (part.hits == 0) {
-          return 0;
-        }
-        if (part.type == RANGED_ATTACK) {
-          let boost = part.boost as ResourceConstant | undefined;
-          if (!boost && countIntendedBoosts && creep.my) {
-            if (creep.memory.needBoosts) {
-              boost = (creep.memory.needBoosts || []).find(
-                (boost) =>
-                  boost == BOOST_TIERS.ranged.T1 ||
-                  boost == BOOST_TIERS.ranged.T2 ||
-                  boost == BOOST_TIERS.ranged.T3,
-              );
-            }
-          }
-          if (!boost) {
-            return 1;
-          } else if (boost == BOOST_TIERS.ranged.T1) {
-            return BOOSTS.ranged_attack.KO.rangedAttack;
-          } else if (boost == BOOST_TIERS.ranged.T2) {
-            return BOOSTS.ranged_attack.KHO2.rangedAttack;
-          } else if (boost == BOOST_TIERS.ranged.T3) {
-            return BOOSTS.ranged_attack.XKHO2.rangedAttack;
-          }
-        }
-        return 0;
-      }),
+      partPotential(creep, RANGED_ATTACK, rangedBoosts, countIntendedBoosts),
     );
   }
 
@@ -470,34 +425,7 @@ export class CombatIntel {
    */
   static getDismantlePotential(creep: Creep, countIntendedBoosts = false): number {
     return this.cache(creep, "dismantlePotential", () =>
-      sumBy(creep.body, function (part) {
-        if (part.hits == 0) {
-          return 0;
-        }
-        if (part.type == WORK) {
-          let boost = part.boost as ResourceConstant | undefined;
-          if (!boost && countIntendedBoosts && creep.my) {
-            if (creep.memory.needBoosts) {
-              boost = (creep.memory.needBoosts || []).find(
-                (boost) =>
-                  boost == BOOST_TIERS.dismantle.T1 ||
-                  boost == BOOST_TIERS.dismantle.T2 ||
-                  boost == BOOST_TIERS.dismantle.T3,
-              );
-            }
-          }
-          if (!boost) {
-            return 1;
-          } else if (boost == BOOST_TIERS.dismantle.T1) {
-            return BOOSTS.work.ZH.dismantle;
-          } else if (boost == BOOST_TIERS.dismantle.T2) {
-            return BOOSTS.work.ZH2O.dismantle;
-          } else if (boost == BOOST_TIERS.dismantle.T3) {
-            return BOOSTS.work.XZH2O.dismantle;
-          }
-        }
-        return 0;
-      }),
+      partPotential(creep, WORK, dismantleBoosts, countIntendedBoosts),
     );
   }
 
@@ -507,34 +435,7 @@ export class CombatIntel {
 
   static getRepairPotential(creep: Creep, countIntendedBoosts = false): number {
     return this.cache(creep, "repairPotential", () =>
-      sumBy(creep.body, function (part) {
-        if (part.hits == 0) {
-          return 0;
-        }
-        if (part.type == WORK) {
-          let boost = part.boost as ResourceConstant | undefined;
-          if (!boost && countIntendedBoosts && creep.my) {
-            if (creep.memory.needBoosts) {
-              boost = (creep.memory.needBoosts || []).find(
-                (boost) =>
-                  boost == BOOST_TIERS.construct.T1 ||
-                  boost == BOOST_TIERS.construct.T2 ||
-                  boost == BOOST_TIERS.construct.T3,
-              );
-            }
-          }
-          if (!boost) {
-            return 1;
-          } else if (boost == BOOST_TIERS.construct.T1) {
-            return BOOSTS.work.LH.repair;
-          } else if (boost == BOOST_TIERS.construct.T2) {
-            return BOOSTS.work.LH2O.repair;
-          } else if (boost == BOOST_TIERS.construct.T3) {
-            return BOOSTS.work.XLH2O.repair;
-          }
-        }
-        return 0;
-      }),
+      partPotential(creep, WORK, repairBoosts, countIntendedBoosts),
     );
   }
 
@@ -547,34 +448,7 @@ export class CombatIntel {
    */
   static getCarryPotential(creep: Creep, countIntendedBoosts = false): number {
     return this.cache(creep, "carryPotential", () =>
-      sumBy(creep.body, function (part) {
-        if (part.hits == 0) {
-          return 0;
-        }
-        if (part.type == CARRY) {
-          let boost = part.boost as ResourceConstant | undefined;
-          if (!boost && countIntendedBoosts && creep.my) {
-            if (creep.memory.needBoosts) {
-              boost = (creep.memory.needBoosts || []).find(
-                (boost) =>
-                  boost == BOOST_TIERS.carry.T1 ||
-                  boost == BOOST_TIERS.carry.T2 ||
-                  boost == BOOST_TIERS.carry.T3,
-              );
-            }
-          }
-          if (!boost) {
-            return 1;
-          } else if (boost == BOOST_TIERS.carry.T1) {
-            return BOOSTS.carry.KH.capacity;
-          } else if (boost == BOOST_TIERS.carry.T2) {
-            return BOOSTS.carry.KH2O.capacity;
-          } else if (boost == BOOST_TIERS.carry.T3) {
-            return BOOSTS.carry.XKH2O.capacity;
-          }
-        }
-        return 0;
-      }),
+      partPotential(creep, CARRY, carryBoosts, countIntendedBoosts),
     );
   }
 
@@ -582,29 +456,22 @@ export class CombatIntel {
    * Minimum damage multiplier a creep has
    */
   static minimumDamageTakenMultiplier(creep: Creep): number {
-    return this.cache(
-      creep,
-      "minDamageMultiplier",
-      () =>
-        min(
-          creep.body.map(function (part) {
-            if (part.type == TOUGH && part.hits > 0) {
-              if (part.boost == BOOST_TIERS.tough.T1) {
-                return BOOSTS.tough.GO.damage;
-              } else if (part.boost == BOOST_TIERS.tough.T2) {
-                return BOOSTS.tough.GHO2.damage;
-              } else if (part.boost == BOOST_TIERS.tough.T3) {
-                return BOOSTS.tough.XGHO2.damage;
-              }
-            }
-            return 1;
-          }),
-        ) ?? Infinity,
-    );
+    return this.cache(creep, "minDamageMultiplier", () => {
+      let multiplier = creep.body.length ? 1 : Infinity;
+      for (const part of creep.body) {
+        if (part.type === TOUGH && part.hits > 0 && part.boost) {
+          multiplier = Math.min(multiplier, toughBoosts.get(part.boost) ?? 1);
+        }
+      }
+      return multiplier;
+    });
   }
 
   static minimumDamageMultiplierForGroup(creeps: Creep[]): number {
-    return min(creeps.map((creep) => this.minimumDamageTakenMultiplier(creep))) ?? Infinity;
+    let minimum = Infinity;
+    for (const creep of creeps)
+      minimum = Math.min(minimum, this.minimumDamageTakenMultiplier(creep));
+    return minimum;
   }
 
   static getMassAttackDamageTo(attacker: Creep | Zerg, target: AnyCreep | Structure): number {
@@ -682,26 +549,26 @@ export class CombatIntel {
    * Total attack/rangedAttack/heal potentials for a group of creeps
    */
   static getCombatPotentials(creeps: Creep[]): CombatPotentials {
-    const attack = sumBy(creeps, (creep) => this.getAttackPotential(creep));
-    const rangedAttack = sumBy(creeps, (creep) => this.getRangedAttackPotential(creep));
-    const heal = sumBy(creeps, (creep) => this.getHealPotential(creep));
-    const dismantle = sumBy(creeps, (creep) => this.getDismantlePotential(creep));
-    return { attack, ranged: rangedAttack, heal, dismantle };
+    const totals = { attack: 0, ranged: 0, heal: 0, dismantle: 0 };
+    for (const creep of creeps) this.addPotentials(totals, creep, false);
+    return totals;
   }
 
-  /**
-   * Total attack/rangedAttack/heal potentials for a group of creeps
-   */
   static getMyCombatPotentials(zergs: Zerg[], countIntendedBoosts = true): CombatPotentials {
-    const attack = sumBy(zergs, (zerg) => this.getAttackPotential(zerg.creep, countIntendedBoosts));
-    const rangedAttack = sumBy(zergs, (zerg) =>
-      this.getRangedAttackPotential(zerg.creep, countIntendedBoosts),
-    );
-    const heal = sumBy(zergs, (zerg) => this.getHealPotential(zerg.creep, countIntendedBoosts));
-    const dismantle = sumBy(zergs, (zerg) =>
-      this.getDismantlePotential(zerg.creep, countIntendedBoosts),
-    );
-    return { attack, ranged: rangedAttack, heal, dismantle };
+    const totals = { attack: 0, ranged: 0, heal: 0, dismantle: 0 };
+    for (const zerg of zergs) this.addPotentials(totals, zerg.creep, countIntendedBoosts);
+    return totals;
+  }
+
+  private static addPotentials(
+    totals: Required<CombatPotentials>,
+    creep: Creep,
+    intended: boolean,
+  ) {
+    totals.attack += this.getAttackPotential(creep, intended);
+    totals.ranged += this.getRangedAttackPotential(creep, intended);
+    totals.heal += this.getHealPotential(creep, intended);
+    totals.dismantle += this.getDismantlePotential(creep, intended);
   }
 
   /**
@@ -712,14 +579,13 @@ export class CombatIntel {
     if (!room) {
       return 0;
     }
-    const hostilesInMeleeRange = getRoomDangerousHostiles(room).filter(
-      (creep) => pos.getRangeTo(creep) <= 1,
-    );
-    const meleeDamage = sumBy(hostilesInMeleeRange, (hostile) => this.getAttackDamage(hostile));
-    const hostilesInRange = getRoomDangerousHostiles(room).filter(
-      (creep) => pos.getRangeTo(creep) <= 3,
-    );
-    const rangedDamage = sumBy(hostilesInRange, (hostile) => this.getRangedAttackDamage(hostile));
+    let meleeDamage = 0;
+    let rangedDamage = 0;
+    for (const hostile of getRoomDangerousHostiles(room)) {
+      const range = pos.getRangeTo(hostile);
+      if (range <= 1) meleeDamage += this.getAttackDamage(hostile);
+      if (range <= 3) rangedDamage += this.getRangedAttackDamage(hostile);
+    }
     let totalDamage = meleeDamage + rangedDamage;
     if (!isRoomMine(room)) {
       totalDamage += this.towerDamageAtPos(pos) || 0;
@@ -731,45 +597,35 @@ export class CombatIntel {
    * Heal potential of self and possible healer neighbors
    */
   static maxHostileHealingTo(creep: Creep): number {
-    return this.cache(creep, "maxHostileHealing", () => {
-      const selfHealing = this.getHealAmount(creep);
-      const neighbors = getRoomHostiles(creep.room).filter((hostile) =>
-        hostile.pos.isNearTo(creep),
-      );
-      const neighborHealing = sumBy(neighbors, (neighbor) => this.getHealAmount(neighbor));
-      const rangedHealers = getRoomHostiles(creep.room).filter(
-        (hostile) => hostile.pos.getRangeTo(creep) <= 3 && !neighbors.includes(hostile),
-      );
-      const rangedHealing = sumBy(rangedHealers, (healer) => this.getRangedHealAmount(healer));
-      return selfHealing + neighborHealing + rangedHealing;
-    });
-  }
-
-  /**
-   * Heal potential of self and possible healer neighbors
-   */
-  static avgHostileHealingTo(creeps: Creep[]): number {
-    return (
-      (max(creeps.map((creep) => CombatIntel.maxHostileHealingTo(creep))) ?? -Infinity) /
-      creeps.length
+    return this.cache(creep, "maxHostileHealing", () =>
+      this.healingAt(creep, getRoomHostiles(creep.room), true),
     );
   }
 
-  /**
-   * Heal potential of self and possible healer neighbors
-   */
+  static avgHostileHealingTo(creeps: Creep[]): number {
+    let highest = -Infinity;
+    for (const creep of creeps) highest = Math.max(highest, this.maxHostileHealingTo(creep));
+    return highest / creeps.length;
+  }
+
   static maxFriendlyHealingTo(friendly: Creep | Zerg): number {
     const creep = toCreep(friendly);
-    return this.cache(creep, "maxFriendlyHealing", () => {
-      const selfHealing = this.getHealAmount(creep);
-      const neighbors = getRoomCreeps(creep.room).filter((hostile) => hostile.pos.isNearTo(creep));
-      const neighborHealing = sumBy(neighbors, (neighbor) => this.getHealAmount(neighbor));
-      const rangedHealers = getRoomCreeps(creep.room).filter(
-        (hostile) => hostile.pos.getRangeTo(creep) <= 3 && !neighbors.includes(hostile),
-      );
-      const rangedHealing = sumBy(rangedHealers, (healer) => this.getHealAmount(healer));
-      return selfHealing + neighborHealing + rangedHealing;
-    });
+    return this.cache(creep, "maxFriendlyHealing", () =>
+      this.healingAt(creep, getRoomCreeps(creep.room), false),
+    );
+  }
+
+  private static healingAt(creep: Creep, healers: Creep[], hostile: boolean): number {
+    // Preserve self healing and the existing full-strength estimate for friendly ranged healers.
+    let amount = this.getHealAmount(creep);
+    for (const healer of healers) {
+      const range = healer.pos.getRangeTo(creep);
+      if (range <= 1) amount += this.getHealAmount(healer);
+      else if (range <= 3) {
+        amount += hostile ? this.getRangedHealAmount(healer) : this.getHealAmount(healer);
+      }
+    }
+    return amount;
   }
 
   /**

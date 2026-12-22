@@ -14,9 +14,8 @@ import { Tasks } from "../tasks/Tasks";
 import { getOverlord, setOverlord } from "../zerg/AnyZerg";
 import { CombatZerg } from "../zerg/CombatZerg";
 import { Zerg } from "../zerg/Zerg";
-import { synchronizeUnits } from "../utilities/creepUtils";
-import { flatten, mapValues, partition, sum } from "es-toolkit";
-import { defaults, sortBy } from "es-toolkit/compat";
+import { resolveAssignments, synchronizeUnits } from "../utilities/creepUtils";
+import { mapValues, partition } from "es-toolkit";
 
 export interface OverlordInitializer {
   ref: string;
@@ -70,6 +69,15 @@ export interface OverlordMemory {
   suspend?: OverlordSuspendOptions;
   [MEM.STATS]?: OverlordStats;
   debug?: boolean;
+}
+
+// Private servers can report a newborn as not spawning before ticksToLive is set.
+function survivesReplacement(creep: Creep | Zerg, leadTime: number): boolean {
+  return (
+    !creep.ticksToLive ||
+    creep.spawning ||
+    creep.ticksToLive > CREEP_SPAWN_TIME * creep.body.length + leadTime
+  );
 }
 
 const getDefaultOverlordMemory: () => OverlordMemory = () => ({});
@@ -152,9 +160,9 @@ export abstract class Overlord {
     this.recalculateCreeps();
     for (const role in this._creeps) {
       for (const creep of this._creeps[role]) {
-        if (Overmind.zerg[creep.name]) {
-          // log.debug(`Refreshing creep ${creep.name}`)
-          Overmind.zerg[creep.name].refresh();
+        const zerg = Overmind.zerg[creep.name];
+        if (zerg) {
+          zerg.refresh();
         } else {
           log.warning(`${this.print}: could not find and refresh zerg with name ${creep.name}!`);
         }
@@ -163,11 +171,7 @@ export abstract class Overlord {
   }
 
   recalculateCreeps(): void {
-    // Recalculate the sets of creeps for each role in this overlord
-    this._creeps = mapValues(Overmind.cache.overlords[this.ref] ?? {}, (creepsOfRole) =>
-      (creepsOfRole || []).map((creepName) => Game.creeps[creepName]),
-    );
-    // Update zerg and combatZerg records
+    this._creeps = resolveAssignments(Overmind.cache.overlords[this.ref], Game.creeps);
     for (const role in this._zerg) {
       this.synchronizeZerg(role);
     }
@@ -363,7 +367,8 @@ export abstract class Overlord {
     opts = {} as CreepRequestOptions,
   ) {
     log.warning(`Overlord.requestSquad() is not finished yet!`); // TODO: finish
-    defaults(opts, { priority: this.priority, prespawn: DEFAULT_PRESPAWN });
+    opts.priority ??= this.priority;
+    opts.prespawn ??= DEFAULT_PRESPAWN;
     const spawner = this.spawnGroup || this.colony.spawnGroup || this.colony.hatchery;
     if (spawner) {
       if (setups.length > 3) {
@@ -372,7 +377,7 @@ export abstract class Overlord {
       const request: SpawnRequest = {
         setup: setups[0],
         overlord: this,
-        priority: opts.priority!,
+        priority: opts.priority,
         partners: setups.slice(1),
       };
       if (opts.options) {
@@ -390,13 +395,14 @@ export abstract class Overlord {
    * Create a creep setup and enqueue it to the Hatchery; does not include automatic reporting
    */
   protected requestCreep(setup: CreepSetup | CombatCreepSetup, opts = {} as CreepRequestOptions) {
-    defaults(opts, { priority: this.priority, prespawn: DEFAULT_PRESPAWN });
+    opts.priority ??= this.priority;
+    opts.prespawn ??= DEFAULT_PRESPAWN;
     const spawner = this.spawnGroup || this.colony.spawnGroup || this.colony.hatchery;
     if (spawner) {
       const request: SpawnRequest = {
         setup: setup,
         overlord: this,
-        priority: opts.priority!,
+        priority: opts.priority,
       };
       if (opts.partners) {
         request.partners = opts.partners;
@@ -412,35 +418,41 @@ export abstract class Overlord {
     }
   }
 
-  // TODO: include creep move speed
+  private spawnDistance(): number {
+    let distance = 0;
+    if (this.spawnGroup) {
+      // Average the two nearest spawns, including ties, without sorting all candidates.
+      let first = Infinity,
+        second = Infinity;
+      const distances = this.spawnGroup.memory.distances;
+      for (const name in distances) {
+        const value = distances[name];
+        if (value < first) {
+          second = first;
+          first = value;
+        } else if (value < second) {
+          second = value;
+        }
+      }
+      if (second < Infinity) distance = (first + second) / 2;
+      else if (first < Infinity) distance = first;
+    } else if (this.colony.hatchery) {
+      distance = Pathing.distance(this.pos, this.colony.hatchery.pos) || 0;
+    }
+    if (this.colony.state.isIncubating && this.colony.spawnGroup) {
+      distance += this.colony.spawnGroup.stats.avgDistance;
+    }
+    return distance;
+  }
+
   lifetimeFilter(
     creeps: (Creep | Zerg)[],
     prespawn = DEFAULT_PRESPAWN,
     spawnDistance?: number,
   ): (Creep | Zerg)[] {
-    if (!spawnDistance) {
-      spawnDistance = 0;
-      if (this.spawnGroup) {
-        const distances = sortBy(this.spawnGroup.memory.distances).slice(0, 2);
-        spawnDistance = sum(distances) / distances.length || 0;
-      } else if (this.colony.hatchery) {
-        // Use distance or 0 (in case distance returns something undefined due to incomplete pathfinding)
-        spawnDistance = Pathing.distance(this.pos, this.colony.hatchery.pos) || 0;
-      }
-      if (this.colony.state.isIncubating && this.colony.spawnGroup) {
-        spawnDistance += this.colony.spawnGroup.stats.avgDistance;
-      }
-    }
-
-    /* The last condition fixes a bug only present on private servers that took me a fucking week to isolate.
-     * At the tick of birth, creep.spawning = false and creep.ticksTolive = undefined
-     * See: https://screeps.com/forum/topic/443/creep-spawning-is-not-updated-correctly-after-spawn-process */
-    return creeps.filter(
-      (creep) =>
-        creep.ticksToLive! > CREEP_SPAWN_TIME * creep.body.length + spawnDistance! + prespawn ||
-        creep.spawning ||
-        (!creep.spawning && !creep.ticksToLive),
-    );
+    if (!creeps.length) return [];
+    const leadTime = (spawnDistance || this.spawnDistance()) + prespawn;
+    return creeps.filter((creep) => survivesReplacement(creep, leadTime));
   }
 
   /**
@@ -451,7 +463,9 @@ export abstract class Overlord {
     setup: CreepSetup | CombatCreepSetup,
     opts = {} as CreepRequestOptions,
   ): void {
-    defaults(opts, { priority: this.priority, prespawn: DEFAULT_PRESPAWN, reassignIdle: false });
+    opts.priority ??= this.priority;
+    opts.prespawn ??= DEFAULT_PRESPAWN;
+    opts.reassignIdle ??= false;
 
     // TODO Don't spawn if spawning is halted
     if (this.shouldSpawnAt && this.shouldSpawnAt > Game.time) {
@@ -461,18 +475,14 @@ export abstract class Overlord {
       return;
     }
 
-    let creepQuantity: number;
-    if (opts.noLifetimeFilter) {
-      creepQuantity = (this._creeps[setup.role] || []).length;
-    } else if (Object.hasOwn(this.initializer, "waypoints")) {
-      // TODO: replace hardcoded distance with distance computed through portals
-      creepQuantity = this.lifetimeFilter(
-        this._creeps[setup.role] || [],
-        opts.prespawn,
-        500,
-      ).length;
-    } else {
-      creepQuantity = this.lifetimeFilter(this._creeps[setup.role] || [], opts.prespawn).length;
+    const assigned = this._creeps[setup.role];
+    let creepQuantity = assigned?.length ?? 0;
+    if (creepQuantity && !opts.noLifetimeFilter) {
+      const distance = Object.hasOwn(this.initializer, "waypoints") ? 500 : this.spawnDistance();
+      const leadTime = distance + opts.prespawn;
+      for (const creep of assigned) {
+        if (!survivesReplacement(creep, leadTime)) creepQuantity--;
+      }
     }
 
     let spawnQuantity = quantity - creepQuantity;
@@ -505,18 +515,15 @@ export abstract class Overlord {
    * Requests that should be handled for all overlords prior to the init() phase
    */
   preInit(): void {
-    // Handle requesting boosts from the evolution chamber
-    const allZerg = flatten([
-      ...Object.values(this._zerg ?? {}),
-      ...Object.values(this._combatZerg ?? {}),
-    ]) as (Zerg | CombatZerg)[];
-    for (const zerg of allZerg) {
-      if (zerg.needsBoosts) {
-        const colony = Overmind.colonies[zerg.room.name] as Colony | undefined;
-        const evolutionChamber = colony ? colony.evolutionChamber : undefined;
-        if (evolutionChamber) {
-          evolutionChamber.requestBoosts(zerg.getNeededBoosts());
-        }
+    this.requestBoostsForRoles(this._zerg);
+    this.requestBoostsForRoles(this._combatZerg);
+  }
+
+  private requestBoostsForRoles(groups: Record<string, Zerg[]>): void {
+    for (const role in groups) {
+      for (const zerg of groups[role]) {
+        if (!zerg.needsBoosts) continue;
+        Overmind.colonies[zerg.room.name]?.evolutionChamber?.requestBoosts(zerg.getNeededBoosts());
       }
     }
   }

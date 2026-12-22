@@ -7,6 +7,20 @@ export function getBodyBoosts(body: BodyPartDefinition[]): ResourceConstant[] {
   return Array.from(boosts);
 }
 
+/** Resolve the role index against the current tick's engine objects. */
+export function resolveAssignments<T>(
+  assignments: Record<string, string[]> | undefined,
+  registry: Record<string, T>,
+): Record<string, T[]> {
+  const groups: Record<string, T[]> = Object.create(null);
+  for (const role in assignments) {
+    const units: T[] = [];
+    for (const name of assignments[role]) units.push(registry[name]);
+    groups[role] = units;
+  }
+  return groups;
+}
+
 /** Keep the live array and its existing wrappers in order, appending new assignments. */
 export function synchronizeUnits<Unit extends { name: string }, Wrapper extends { name: string }>(
   wrappers: Wrapper[],

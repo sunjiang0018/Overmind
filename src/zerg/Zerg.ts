@@ -12,8 +12,7 @@ import { initializeTask } from "../tasks/initializer";
 import { MIN_LIFETIME_FOR_BOOST } from "../tasks/instances/getBoosted";
 import { Task } from "../tasks/Task";
 import { AnyZerg } from "./AnyZerg";
-import { clone, pull, remove } from "es-toolkit";
-import { isEmpty } from "es-toolkit/compat";
+import { remove } from "es-toolkit";
 
 export function normalizeStandardZerg(creep: Zerg | Creep): Zerg | Creep {
   return Overmind.zerg[creep.name] || creep;
@@ -29,6 +28,15 @@ const ACTION_PIPELINES: string[][] = [
   ["rangedAttack", "rangedMassAttack", "build", "repair", "rangedHeal"],
   // ['upgradeController', 'build', 'repair', 'withdraw', 'transfer', 'drop'],
 ];
+
+// A shared action such as rangedHeal conflicts with both pipelines.
+const actionConflicts = new Map<string, Set<string>>();
+for (const pipeline of ACTION_PIPELINES) {
+  for (const name of pipeline) {
+    const conflicts = actionConflicts.getOrInsertComputed(name, () => new Set<string>());
+    for (const action of pipeline) conflicts.add(action);
+  }
+}
 
 /**
  * The Zerg class is a wrapper for owned creeps and contains all wrapped creep methods and many additional methods for
@@ -399,15 +407,10 @@ export class Zerg extends AnyZerg {
    * See http://docs.screeps.com/simultaneous-actions.html for more details.
    */
   canExecute(actionName: string): boolean {
-    // Only one action can be executed from within a single pipeline
-    let conflictingActions: string[] = [actionName];
-    for (const pipeline of ACTION_PIPELINES) {
-      if (pipeline.includes(actionName)) conflictingActions = conflictingActions.concat(pipeline);
-    }
-    for (const action of conflictingActions) {
-      if (this.actionLog[action]) {
-        return false;
-      }
+    const conflicts = actionConflicts.get(actionName);
+    if (!conflicts) return !this.actionLog[actionName];
+    for (const action of conflicts) {
+      if (this.actionLog[action]) return false;
     }
     return true;
   }
@@ -422,7 +425,7 @@ export class Zerg extends AnyZerg {
    * The same as creep.getActiveBodyparts, but just counts bodyparts regardless of condition.
    */
   getBodyparts(partType: BodyPartConstant): number {
-    return this.body.filter((part: BodyPartDefinition) => part.type == partType).length;
+    return this.bodypartCounts[partType];
   }
 
   // Custom creep methods ============================================================================================
@@ -449,13 +452,11 @@ export class Zerg extends AnyZerg {
   }
 
   get needsBoosts(): boolean {
-    if (!this.overlord) {
-      return false;
-    }
-    if ((this.ticksToLive || this.lifetime) < MIN_LIFETIME_FOR_BOOST * this.lifetime) {
-      return false;
-    }
-    return !isEmpty(this.getNeededBoosts());
+    if (!this.memory.needBoosts?.length || !this.overlord) return false;
+    if ((this.ticksToLive || this.lifetime) < MIN_LIFETIME_FOR_BOOST * this.lifetime) return false;
+    // Computing the amounts also removes completed boosts from memory.
+    this.getNeededBoosts();
+    return this.memory.needBoosts.length > 0;
   }
 
   /**
@@ -463,35 +464,26 @@ export class Zerg extends AnyZerg {
    * fully boosted for a given resource type, the entry is removed from memory.needBoosts.
    */
   getNeededBoosts(): { [boostResource: string]: number } {
-    if (!this._neededBoosts) {
-      // this is cleared each tick
-      if (this.memory.needBoosts && this.memory.needBoosts.length > 0) {
-        const neededBoosts: { [boostResource: string]: number } = {};
-
-        const boostCounts = this.boostCounts;
-        const bodyCounts = this.bodypartCounts;
-
-        for (const boost of clone(this.memory.needBoosts)) {
-          const bodypartType = BOOST_PARTS[boost];
-          if (!bodypartType) {
-            log.error(`${boost} is not a valid boost!`);
-          }
-          const numParts = bodyCounts[bodypartType] || 0;
-          const numBoostedParts = boostCounts[boost] || 0;
-          if (numBoostedParts < numParts) {
-            neededBoosts[boost] = LAB_BOOST_MINERAL * (numParts - numBoostedParts);
-          } else {
-            pull(this.memory.needBoosts, [boost]);
-          }
+    if (this._neededBoosts) return this._neededBoosts;
+    const needed: Record<string, number> = {};
+    const requests = this.memory.needBoosts;
+    if (requests?.length) {
+      const boosted = this.boostCounts;
+      const counts = this.bodypartCounts;
+      let pending = 0;
+      for (const boost of requests) {
+        const type = BOOST_PARTS[boost];
+        if (!type) log.error(`${boost} is not a valid boost!`);
+        const missing = (counts[type] || 0) - (boosted[boost] || 0);
+        if (missing > 0) {
+          needed[boost] = LAB_BOOST_MINERAL * missing;
+          requests[pending++] = boost;
         }
-
-        this._neededBoosts = neededBoosts;
-      } else {
-        this._neededBoosts = {};
       }
+      requests.length = pending;
     }
-
-    return this._neededBoosts;
+    this._neededBoosts = needed;
+    return needed;
   }
 
   // Overlord logic --------------------------------------------------------------------------------------------------

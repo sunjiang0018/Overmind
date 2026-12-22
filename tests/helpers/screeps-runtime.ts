@@ -104,11 +104,11 @@ function loadBundle(file: string, { bucket = 9999 } = {}) {
     };
     globalThis.Store = class Store {};
     globalThis.PathFinder = {CostMatrix: class CostMatrix {
-      constructor() {this.data = new Uint8Array(2500);}
-      set(x, y, value) {this.data[y * 50 + x] = value;}
-      get(x, y) {return this.data[y * 50 + x];}
-      clone() {return new PathFinder.CostMatrix();}
-      serialize() {return Array.from(this.data);}
+      constructor() {this._bits = new Uint8Array(2500);}
+      set(x, y, value) {this._bits[y * 50 + x] = value;}
+      get(x, y) {return this._bits[y * 50 + x];}
+      clone() {const copy = new PathFinder.CostMatrix(); copy._bits.set(this._bits); return copy;}
+      serialize() {return Array.from(this._bits);}
     }};
   `,
     context,

@@ -1,3 +1,4 @@
+import { createTickCache } from "../game/cache";
 import { isConstructionSiteWalkable } from "../game/Miscellaneous";
 import { isStructureWalkable } from "../game/Structures";
 import {
@@ -28,8 +29,8 @@ import { Cartographer, ROOMTYPE_SOURCEKEEPER } from "../utilities/Cartographer";
 import { unpackPosList } from "../utilities/packrat";
 import { color, isAlly, rgbToHex } from "../utilities/utils";
 import { isSharedKeeperRoom } from "../~settings";
-import { defaults, isEmpty, max } from "es-toolkit/compat";
-import { cloneDeep, compact } from "es-toolkit";
+import { max } from "es-toolkit/compat";
+import { compact } from "es-toolkit";
 
 // Properties and sub-properties here shouldn't be undefined
 export interface MatrixOptions {
@@ -73,11 +74,25 @@ export interface VolatileMatrixOptions {
 
 const terrainMatrices: Map<string, CostMatrix> = (PERMACACHE.terrainMatrices ??= new Map());
 
+type ResolvedMatrixOptions = MatrixOptions & { roadCost: number | "ignore" };
+
+function matrixLifetime(roomName: string, visible: boolean): number {
+  const owner = RoomIntel.roomOwnedBy(roomName);
+  const hostile = owner && !isAlly(owner);
+  if (!visible) return hostile ? 100 : 1000;
+  if (Cartographer.roomType(roomName) === ROOMTYPE_SOURCEKEEPER) return 10;
+  return hostile ? 25 : 100;
+}
+
+const matrixDefaults = getDefaultMatrixOptions();
+const roomCreeps = createTickCache((room: Room) => room.find(FIND_CREEPS));
+const volatileMatrices = createTickCache((_matrix: CostMatrix) => new Map<boolean, CostMatrix>());
+
 const MatrixCache: {
   [hash: string]: {
     matrix: CostMatrix;
     generated: number;
-    expiration?: number;
+    expiration: number;
     invalidateCondition?: () => boolean;
   };
 } = {};
@@ -98,122 +113,74 @@ export class MatrixLib {
     opts: Partial<MatrixOptions>,
     volatileOpts: VolatileMatrixOptions = {},
   ): CostMatrix {
-    // Copy the opts objects because we don't want to back-modify it
-    opts = defaults(cloneDeep(opts), getDefaultMatrixOptions());
-    volatileOpts = cloneDeep(volatileOpts);
-
-    // Populate roomName and roomVisible properties
     const room = Game.rooms[roomName] as Room | undefined;
-    opts.roomName = roomName;
-    opts.roomVisibile = !!room;
-
-    // Generate a hash to look up any previously cached matrices
-    const hash = MatrixLib.generateMatrixOptionsHash(<MatrixOptions>opts);
-
-    // Volatile hash gets added to hash; if no volatile options are specified; use empty string to not change hash
-    const volatileHash = isEmpty(volatileOpts)
-      ? ""
-      : MatrixLib.generateMatrixOptionsHash(volatileOpts);
-
-    // If you have previously cached this matrix with volatile properties and it's still valid, return that
-    // If no volatile opts are specified; the method will usually return from this block of code
-    if (MatrixCache[hash + volatileHash]) {
-      const expiration = MatrixCache[hash + volatileHash].expiration || Infinity;
-      const invalidateCondition =
-        MatrixCache[hash + volatileHash].invalidateCondition || (() => false);
-      if (Game.time >= expiration || invalidateCondition()) {
-        delete MatrixCache[hash + volatileHash];
-      } else {
-        return MatrixCache[hash + volatileHash].matrix;
-      }
-    }
-
-    let matrix: CostMatrix | undefined;
-    let expiration: number;
-    let invalidateCondition: () => boolean;
-
-    // If you've previously cached a matrix with the same non-volatile opts; start from there and then modify it
-    if (MatrixCache[hash]) {
-      expiration = MatrixCache[hash].expiration || Infinity;
-      invalidateCondition = MatrixCache[hash].invalidateCondition || (() => false);
-      if (Game.time >= expiration || invalidateCondition()) {
-        delete MatrixCache[hash];
-        matrix = undefined;
-      } else {
-        matrix = MatrixCache[hash].matrix;
-      }
-    }
-
-    // Otherwise we'll build a base matrix for the non-volatile options, cache it, then modify it for volatile opts
-    if (matrix === undefined) {
-      if (room) {
-        matrix = MatrixLib.generateCostMatrixForRoom(room, <MatrixOptions>opts);
-        const roomOwner = RoomIntel.roomOwnedBy(roomName);
-        if (Cartographer.roomType(roomName) == ROOMTYPE_SOURCEKEEPER) {
-          expiration = Game.time + 10;
-        } else if (roomOwner && !isAlly(roomOwner)) {
-          expiration = Game.time + 25;
-        } else {
-          expiration = Game.time + 100;
-        }
-        if (opts.ignoreStructures) {
-          invalidateCondition = () => false;
-        } else {
-          // Invalidate the path if the number of structures in the room changes
-          const numStructures = getRoomStructures(room).length;
-          invalidateCondition = () =>
-            Game.rooms[roomName] && getRoomStructures(Game.rooms[roomName]).length != numStructures;
-        }
-      } else {
-        matrix = MatrixLib.generateCostMatrixForInvisibleRoom(roomName, <MatrixOptions>opts);
-        const roomOwner = RoomIntel.roomOwnedBy(roomName);
-        if (roomOwner && !isAlly(roomOwner)) {
-          expiration = Game.time + 100;
-        } else {
-          expiration = Game.time + 1000;
-        }
-        invalidateCondition = () => false;
-      }
-
-      // Cache the results for the non-volatile options
-      MatrixCache[hash] = {
-        matrix: matrix,
+    const costs = opts.terrainCosts ?? matrixDefaults.terrainCosts;
+    const requestedRoadCost = room ? (opts.roadCost ?? matrixDefaults.roadCost) : "ignore";
+    const options: ResolvedMatrixOptions = {
+      roomName,
+      roomVisibile: !!room,
+      explicitTerrainCosts: opts.explicitTerrainCosts ?? matrixDefaults.explicitTerrainCosts,
+      terrainCosts: costs,
+      roadCost: requestedRoadCost === "auto" ? Math.ceil(costs.plainCost / 2) : requestedRoadCost,
+      blockExits: opts.blockExits ?? matrixDefaults.blockExits,
+      avoidSK: opts.avoidSK ?? matrixDefaults.avoidSK,
+      allowPortals: opts.allowPortals ?? matrixDefaults.allowPortals,
+      ignoreStructures: opts.ignoreStructures ?? matrixDefaults.ignoreStructures,
+      obstacles: opts.obstacles ?? matrixDefaults.obstacles,
+      swarmWidth: opts.swarmWidth ?? matrixDefaults.swarmWidth,
+      swarmHeight: opts.swarmHeight ?? matrixDefaults.swarmHeight,
+    };
+    const key = MatrixLib.generateMatrixOptionsHash(options);
+    let entry = MatrixCache[key];
+    if (!entry || Game.time >= entry.expiration || entry.invalidateCondition?.()) {
+      const matrix = room
+        ? MatrixLib.generateCostMatrixForRoom(room, options)
+        : MatrixLib.generateCostMatrixForInvisibleRoom(roomName, options);
+      const count = room && !options.ignoreStructures ? getRoomStructures(room).length : undefined;
+      entry = MatrixCache[key] = {
+        matrix,
         generated: Game.time,
-        expiration: expiration,
-        invalidateCondition: invalidateCondition,
+        expiration: Game.time + matrixLifetime(roomName, !!room),
+        invalidateCondition:
+          count === undefined
+            ? undefined
+            : () => {
+                const current = Game.rooms[roomName];
+                return !!current && getRoomStructures(current).length !== count;
+              },
       };
     }
 
-    // If there's no modifications we need to make, we're done, so return the matrix
-    if (isEmpty(volatileOpts)) {
-      return MatrixCache[hash].matrix;
-    }
+    const { matrix } = entry;
+    if (volatileOpts.blockCreeps === undefined) return matrix;
+    // Each variant belongs to this exact base matrix and expires on the next tick.
+    return volatileMatrices(matrix).getOrInsertComputed(volatileOpts.blockCreeps, () =>
+      MatrixLib.applyVolatileModifications(matrix.clone(), options, volatileOpts),
+    );
+  }
 
-    // Otherwise, clone the matrix and apply volatile modifications, then cache it for this tick
-    const clonedMatrix = matrix.clone();
-
-    MatrixLib.applyVolatileModifications(clonedMatrix, <MatrixOptions>opts, volatileOpts);
-
-    // Cache the results for the non-volatile options
-    MatrixCache[hash + volatileHash] = {
-      matrix: clonedMatrix,
-      generated: Game.time,
-      expiration: Game.time + 1, // only sits around for this tick
-      invalidateCondition: () => false, // invalidated next tick so we don't need an invalidation condition
-    };
-
-    return MatrixCache[hash + volatileHash].matrix;
+  private static generateMatrixOptionsHash(opts: MatrixOptions): string {
+    // PathFinder receives terrain costs separately unless the matrix stores explicit costs.
+    // A fixed tuple keeps nested costs distinct without sorting keys or escaping packed obstacles by hand.
+    return JSON.stringify([
+      opts.roomName,
+      opts.roomVisibile,
+      opts.roadCost,
+      opts.explicitTerrainCosts,
+      opts.explicitTerrainCosts ? opts.terrainCosts.plainCost : null,
+      opts.explicitTerrainCosts ? opts.terrainCosts.swampCost : null,
+      opts.blockExits,
+      opts.avoidSK,
+      opts.allowPortals,
+      opts.ignoreStructures,
+      opts.swarmWidth,
+      opts.swarmHeight,
+      opts.obstacles,
+    ]);
   }
 
   /**
-   * Generate a deterministic string hash that you can store a costmatrix with
-   */
-  private static generateMatrixOptionsHash(opts: MatrixOptions | VolatileMatrixOptions): string {
-    return JSON.stringify(opts, Object.keys(opts).sort());
-  }
-
-  /**
-   * Applies modificaitons to account for volatile options. Make sure to clone the matrix before passing it to this!
+   * Applies modifications to account for volatile options. Make sure to clone the matrix before passing it to this!
    */
   private static applyVolatileModifications(
     clonedMatrix: CostMatrix,
@@ -228,13 +195,13 @@ export class MatrixLib {
         if (opts.swarmWidth > 1 || opts.swarmHeight > 1) {
           MatrixLib.blockAfterMaxPooling(
             clonedMatrix,
-            room.find(FIND_CREEPS),
+            roomCreeps(room),
             opts.swarmWidth,
             opts.swarmHeight,
           );
         } else {
           // use soft-block to avoid creeps but not result in unpathable errors
-          MatrixLib.softBlock(clonedMatrix, room.find(FIND_CREEPS), opts.roomName, 100);
+          MatrixLib.softBlock(clonedMatrix, roomCreeps(room), opts.roomName, 100);
         }
       } else {
         // Can't block creeps without vision
@@ -247,7 +214,7 @@ export class MatrixLib {
   /**
    * Generates a cost matrix for a visible room based on the fully-specified matrix options
    */
-  private static generateCostMatrixForRoom(room: Room, opts: MatrixOptions): CostMatrix {
+  private static generateCostMatrixForRoom(room: Room, opts: ResolvedMatrixOptions): CostMatrix {
     const matrix = new PathFinder.CostMatrix();
 
     // Explicitly specify the terrain costs if needed
@@ -257,9 +224,6 @@ export class MatrixLib {
 
     // Set road costs, usually to plainCost / 2
     if (opts.roadCost != "ignore") {
-      if (opts.roadCost == "auto") {
-        opts.roadCost = Math.ceil(opts.terrainCosts.plainCost / 2);
-      }
       for (const road of getRoomRoads(room)) {
         matrix.set(road.pos.x, road.pos.y, opts.roadCost);
       }
@@ -305,19 +269,15 @@ export class MatrixLib {
 
     // Block structure positions
     if (!opts.ignoreStructures) {
-      const impassibleStructures = getRoomStructures(room).filter((s) => !isStructureWalkable(s));
-      const impassibleConstructionSites = getRoomConstructionSites(room).filter(
-        (c) => !isConstructionSiteWalkable(c),
-      );
-      const alliedConstructionSites = getRoomHostileConstructionSites(room).filter((c) =>
-        isAlly(c.owner.username),
-      );
-      const blockPositions = [
-        ...impassibleStructures,
-        ...impassibleConstructionSites,
-        ...alliedConstructionSites,
-      ].map((s) => s.pos) as RoomPosition[];
-      MatrixLib.block(matrix, blockPositions);
+      for (const structure of getRoomStructures(room)) {
+        if (!isStructureWalkable(structure)) matrix.set(structure.pos.x, structure.pos.y, 0xff);
+      }
+      for (const site of getRoomConstructionSites(room)) {
+        if (!isConstructionSiteWalkable(site)) matrix.set(site.pos.x, site.pos.y, 0xff);
+      }
+      for (const site of getRoomHostileConstructionSites(room)) {
+        if (isAlly(site.owner.username)) matrix.set(site.pos.x, site.pos.y, 0xff);
+      }
       // Source containers are workstations, not through roads. Keep a finite
       // cost so miners can still reach them and single-access sources stay reachable.
       const sources = getRoomSources(room);
@@ -364,11 +324,6 @@ export class MatrixLib {
     // Explicitly specify the terrain costs if needed
     if (opts.explicitTerrainCosts) {
       MatrixLib.addTerrainCosts(matrix, roomName, opts.terrainCosts);
-    }
-
-    // Set road costs, usually to plainCost / 2
-    if (opts.roadCost !== undefined) {
-      // Can't do anything here // TODO: maybe I should track road positions?
     }
 
     // Mark the exits as unpathable
@@ -943,7 +898,7 @@ export class MatrixLib {
    * Sets all creep positions to impassible
    */
   static blockAllCreeps(matrix: CostMatrix, room: Room) {
-    room.find(FIND_CREEPS).forEach((creep) => {
+    roomCreeps(room).forEach((creep) => {
       matrix.set(creep.pos.x, creep.pos.y, 0xff);
     });
   }

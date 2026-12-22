@@ -24,7 +24,7 @@ import { Swarm } from "../zerg/Swarm";
 import { Zerg } from "../zerg/Zerg";
 import { getTerrainCosts, isExit, normalizePos, sameCoord } from "./helpers";
 import { Pathing, PathOptions } from "./Pathing";
-import { compact, flatten, uniq } from "es-toolkit";
+import { compact, flatten } from "es-toolkit";
 import { defaults, minBy, sortBy } from "es-toolkit/compat";
 
 export const CROSSING_PORTAL = 21;
@@ -151,15 +151,8 @@ export class Movement {
       opts.range = 0;
     }
 
-    // Set default options
-    defaults(opts, getDefaultMoveOptions());
-    const pathOpts = opts.pathOpts as PathOptions; // modifications to pathOpts show up on opts.pathOpts
-
-    // initialize data object
-    if (!creep.memory._go) {
-      creep.memory._go = {} as MoveData;
-    }
-    const moveData = creep.memory._go as MoveData;
+    const pathOpts = (opts.pathOpts ??= {});
+    const moveData = (creep.memory._go ??= {} as MoveData);
 
     // set destination according to waypoint specifications; finalDestination is the true destination
     destination = normalizePos(destination);
@@ -173,7 +166,7 @@ export class Movement {
 
     // Fixes bug that causes creeps to idle on the other side of a room
     if (opts.range != undefined && getRoomPositionRangeToEdge(destination) <= opts.range) {
-      opts.range = Math.min(Math.abs(getRoomPositionRangeToEdge(destination) - 1), 0);
+      opts.range = 0;
     }
 
     // Take care of properties which exist on both moveOpts and pathOpts: if they are specified on both moveOpts
@@ -338,12 +331,13 @@ export class Movement {
       }
       moveData.path = Pathing.serializePath(creep.pos, ret.path);
 
-      const roomsVisited = uniq(ret.path.map((pos) => pos.roomName));
-      if (!moveData.roomVisibility) {
-        moveData.roomVisibility = {};
-      }
-      for (const roomName of roomsVisited) {
-        moveData.roomVisibility[roomName] = !!Game.rooms[roomName];
+      const visibility = (moveData.roomVisibility ??= {});
+      let lastRoom: string | undefined;
+      for (const { roomName } of ret.path) {
+        if (roomName !== lastRoom) {
+          visibility[roomName] = !!Game.rooms[roomName];
+          lastRoom = roomName;
+        }
       }
       state.stuckCount = 0;
     }
@@ -1041,9 +1035,8 @@ export class Movement {
         swarmHeight: swarm.height,
         blockExits: !options.allowExit, // todo: maybe refactor allowExit => blockExits
       };
-      let matrix = MatrixLib.getMatrix(roomName, matrixOpts).clone();
+      const matrix = MatrixLib.getMatrix(roomName, matrixOpts).clone();
       if (room) {
-        matrix = matrix.clone();
         if (options.blockMyCreeps) {
           const otherCreeps = getRoomCreeps(room).filter(
             (creep) => !swarm.creeps.some((c) => c.name == creep.name),
@@ -1269,7 +1262,7 @@ export class Movement {
     destination: RoomPosition | HasPos,
     opts: MoveOptions = {},
   ): number {
-    defaults(opts, getDefaultMoveOptions());
+    opts.pathOpts ??= {};
     const dest = normalizePos(destination);
     if (creep.pos.getRangeTo(dest) > 8) {
       opts.repathChance = 0.1;

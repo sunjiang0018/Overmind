@@ -10,7 +10,7 @@ import {
   RMEM_SAFETY,
   COMBAT_POTENTIALS,
 } from "../memory/MemoryKeys";
-import { getCreepBoosts } from "../game/Creep";
+import { hasCreepBoosts } from "../game/Creep";
 import {
   getRoomDangerousHostiles,
   getRoomDangerousPlayerHostiles,
@@ -650,20 +650,28 @@ export class RoomIntel {
    */
   private static recordSafety(roomName: string): void {
     // Make sure the memory objects are there
-    Memory.rooms[roomName] = Memory.rooms[roomName] || {};
-    Memory.rooms[roomName][RMEM.SAFETY] = Memory.rooms[roomName][RMEM.SAFETY] || {
+    const memory = (Memory.rooms[roomName] ??= {});
+    const safetyData = (memory[RMEM.SAFETY] ??= {
       [RMEM_SAFETY.THREAT_LEVEL]: 0,
       [RMEM_SAFETY.SAFE_FOR]: 0,
       [RMEM_SAFETY.UNSAFE_FOR]: 0,
       [RMEM_SAFETY.INVISIBLE_FOR]: 0,
-    };
-
-    const safetyData = Memory.rooms[roomName][RMEM.SAFETY] as SavedSafetyData;
+    } as SavedSafetyData);
     const room = Game.rooms[roomName] as Room | undefined;
 
+    let instantaneousThreatLevel: 0 | 0.5 | 1 = 0.5;
     if (room) {
+      const danger = getRoomDangerousHostiles(room);
+      const players = getRoomDangerousPlayerHostiles(room);
+      instantaneousThreatLevel = room.controller?.safeMode
+        ? 0
+        : players.length
+          ? 1
+          : danger.length
+            ? 0.5
+            : 0;
       safetyData[RMEM_SAFETY.INVISIBLE_FOR] = 0;
-      if (getRoomDangerousHostiles(room).length > 0) {
+      if (danger.length > 0) {
         safetyData[RMEM_SAFETY.SAFE_FOR] = 0;
         safetyData[RMEM_SAFETY.UNSAFE_FOR] += 1;
       } else {
@@ -672,7 +680,7 @@ export class RoomIntel {
       }
       if (isRoomMine(room) || isOutpostRoom(room)) {
         // Record combat potentials of creeps in room
-        const potentials = CombatIntel.getCombatPotentials(getRoomDangerousPlayerHostiles(room));
+        const potentials = CombatIntel.getCombatPotentials(players);
         safetyData[RMEM_SAFETY.COMBAT_POTENTIALS] = {
           [COMBAT_POTENTIALS.ATTACK]: potentials.attack,
           [COMBAT_POTENTIALS.RANGED]: potentials.ranged,
@@ -683,11 +691,13 @@ export class RoomIntel {
             potentials.dismantle;
         }
 
-        // Record hostile counts
-        safetyData[RMEM_SAFETY.NUM_HOSTILES] = getRoomHostiles(room).length; // this records ALL hostiles!
-        safetyData[RMEM_SAFETY.NUM_BOOSTED_HOSTILES] = getRoomHostiles(room).filter(
-          (hostile) => getCreepBoosts(hostile).length > 0,
-        ).length;
+        const hostiles = getRoomHostiles(room);
+        let boosted = 0;
+        for (const hostile of hostiles) {
+          if (hasCreepBoosts(hostile)) boosted++;
+        }
+        safetyData[RMEM_SAFETY.NUM_HOSTILES] = hostiles.length;
+        safetyData[RMEM_SAFETY.NUM_BOOSTED_HOSTILES] = boosted;
       } else {
         delete safetyData[RMEM_SAFETY.COMBAT_POTENTIALS];
         delete safetyData[RMEM_SAFETY.NUM_HOSTILES];
@@ -695,25 +705,6 @@ export class RoomIntel {
       }
     } else {
       safetyData[RMEM_SAFETY.INVISIBLE_FOR] += 1;
-    }
-
-    // Instantaneous threat level for a room scales from 0 to 1, with presence from non-player hostiles capped at
-    // a threat levle of 0.5.
-    let instantaneousThreatLevel: 0 | 0.5 | 1;
-    if (!room) {
-      instantaneousThreatLevel = 0.5;
-    } else {
-      if (room.controller && room.controller.safeMode) {
-        instantaneousThreatLevel = 0;
-      } else {
-        if (getRoomDangerousPlayerHostiles(room).length > 0) {
-          instantaneousThreatLevel = 1;
-        } else if (getRoomDangerousHostiles(room).length > 0) {
-          instantaneousThreatLevel = 0.5;
-        } else {
-          instantaneousThreatLevel = 0;
-        }
-      }
     }
 
     // Average it over time, using different averaging windows depending on the scenario
@@ -942,7 +933,7 @@ export class RoomIntel {
    */
   static init(): void {
     for (const roomName in Game.rooms) {
-      Memory.rooms[roomName] = Memory.rooms[roomName] || {};
+      Memory.rooms[roomName] ??= {};
     }
 
     for (const roomName in Memory.rooms) {

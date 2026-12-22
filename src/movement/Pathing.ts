@@ -1,3 +1,4 @@
+import { createTickCache } from "../game/cache";
 import { RMEM } from "../memory/MemoryKeys";
 import { isStructureWalkable, isTerminalNode } from "../game/Structures";
 import { getRoomPositionPrint, roomPositionGetOffsetPos } from "../game/RoomPosition";
@@ -6,19 +7,14 @@ import { getRoomDangerousHostiles, getRoomOwner, isRoomMine } from "../game/Room
 import { log } from "../console/log";
 import { hasPos } from "../declarations/typeGuards";
 import { PortalInfo, RoomIntel } from "../intel/RoomIntel";
-import {
-  getDefaultMatrixOptions,
-  MatrixLib,
-  MatrixOptions,
-  VolatileMatrixOptions,
-} from "../matrix/MatrixLib";
+import { MatrixLib, MatrixOptions, VolatileMatrixOptions } from "../matrix/MatrixLib";
 import { profile } from "../profiler/decorator";
 import { packPos, packPosList } from "../utilities/packrat";
 import { isAlly } from "../utilities/utils";
 import { AnyZerg } from "../zerg/AnyZerg";
 import { normalizePos } from "./helpers";
 import { SwarmMoveOptions } from "./Movement";
-import { pick, uniq } from "es-toolkit";
+import { uniq } from "es-toolkit";
 import { defaults, minBy, range } from "es-toolkit/compat";
 
 export type FIND_EXIT_PORTAL = 42;
@@ -90,30 +86,28 @@ export const getDefaultPathOptions: () => PathOptions = () => ({
   ensurePath: false,
 });
 
-/**
- * Selects the properties of PathOptions that are also on MatrixOptions.
- */
-const _defaultMatrixOptionsKeys = Object.keys(
-  getDefaultMatrixOptions() ?? {},
-) as (keyof PathOptions)[];
-
-function getMatrixOptsFromPathOpts(opts: PathOptions): Partial<MatrixOptions> {
-  const matrixOpts = pick(opts, _defaultMatrixOptionsKeys) as Partial<MatrixOptions>;
-  if (opts.obstacles) {
-    // might need to sort this string if I start adding nondeterministic obstacles
-    matrixOpts.obstacles = packPosList(opts.obstacles);
-  }
-  return matrixOpts;
-}
-
+// All rooms visited by one path search share these options and packed obstacles.
 function pathOptsToMatrixAndVolatileOpts(
   opts: PathOptions,
 ): [Partial<MatrixOptions>, VolatileMatrixOptions] {
-  const matrixOpts = getMatrixOptsFromPathOpts(opts);
-  const volatileMatrixOpts: VolatileMatrixOptions = {};
-  if (opts.blockCreeps) volatileMatrixOpts.blockCreeps = opts.blockCreeps;
-  return [matrixOpts, volatileMatrixOpts];
+  return [
+    {
+      terrainCosts: opts.terrainCosts,
+      roadCost: opts.roadCost,
+      blockExits: opts.blockExits,
+      avoidSK: opts.avoidSK,
+      allowPortals: opts.allowPortals,
+      ignoreStructures: opts.ignoreStructures,
+      obstacles: opts.obstacles ? packPosList(opts.obstacles) : "",
+    },
+    opts.blockCreeps ? { blockCreeps: true } : {},
+  ];
 }
+
+const shouldAvoidVisibleRoom = createTickCache(
+  (room: Room) =>
+    !isRoomMine(room) && getRoomTowers(room).length > 0 && !isAlly(getRoomOwner(room) || ""),
+);
 
 /**
  * Module for pathing-related operations.
@@ -137,11 +131,10 @@ export class Pathing {
     if (!room) {
       return;
     }
-    if (!isRoomMine(room) && getRoomTowers(room).length > 0 && !isAlly(getRoomOwner(room) || "")) {
+    if (shouldAvoidVisibleRoom(room)) {
       room.memory[RMEM.AVOID] = true;
-    } else {
+    } else if (room.memory[RMEM.AVOID] !== undefined) {
       delete room.memory[RMEM.AVOID];
-      // if (room.memory.expansionData == false) delete room.memory.expansionData;
     }
   }
 
@@ -181,8 +174,9 @@ export class Pathing {
       pos: destination,
       range: opts.range!,
     };
+    const matrixOptions = pathOptsToMatrixAndVolatileOpts(opts);
     const callback = (roomName: string) =>
-      Pathing.roomCallback(roomName, origin, destination, route, opts);
+      Pathing.roomCallback(roomName, origin, destination, route, opts, matrixOptions);
     let ret: PathFinderPath;
 
     // Did the route use portals?
@@ -514,6 +508,7 @@ export class Pathing {
     destination: RoomPosition,
     route: Route | undefined,
     opts: PathOptions,
+    matrixOptions = pathOptsToMatrixAndVolatileOpts(opts),
   ): CostMatrix | boolean {
     if (roomName != origin.roomName && roomName != destination.roomName) {
       if (route && !route.some((routePart) => routePart.room == roomName)) {
@@ -524,8 +519,7 @@ export class Pathing {
       }
     }
 
-    const [matrixOpts, volatileMatrixOpts] = pathOptsToMatrixAndVolatileOpts(opts);
-    const matrix = MatrixLib.getMatrix(roomName, matrixOpts, volatileMatrixOpts);
+    const matrix = MatrixLib.getMatrix(roomName, matrixOptions[0], matrixOptions[1]);
 
     if (opts.modifyRoomCallback && Game.rooms[roomName]) {
       // Return a modified copy the matrix
@@ -576,10 +570,10 @@ export class Pathing {
       fleeRange: 5,
       terrainCosts: { plainCost: 1, swampCost: 5 },
     });
-    const fleeFromPos = fleeFrom.map((flee) => normalizePos(flee));
-    const avoidGoals = fleeFromPos.map((pos) => {
-      return { pos: pos, range: opts.fleeRange! };
-    });
+    const avoidGoals = fleeFrom.map((flee) => ({
+      pos: normalizePos(flee),
+      range: opts.fleeRange!,
+    }));
     return PathFinder.search(creepPos, avoidGoals, {
       plainCost: opts.terrainCosts!.plainCost,
       swampCost: opts.terrainCosts!.swampCost,
@@ -601,16 +595,16 @@ export class Pathing {
       terrainCosts: { plainCost: 1, swampCost: 5 },
     });
     if (opts.fleeRange == undefined) opts.fleeRange = opts.terrainCosts!.plainCost > 1 ? 20 : 10;
-    const fleeFromPos = fleeFrom.map((flee) => normalizePos(flee));
-    const avoidGoals = fleeFromPos.map((pos) => {
-      return { pos: pos, range: opts.fleeRange! };
-    });
+    const avoidGoals = fleeFrom.map((flee) => ({
+      pos: normalizePos(flee),
+      range: opts.fleeRange!,
+    }));
+    const [matrixOpts, volatileMatrixOpts] = pathOptsToMatrixAndVolatileOpts(opts);
     const callback = (roomName: string) => {
       if (!opts.allowHostile && this.shouldAvoid(roomName) && roomName != creepPos.roomName) {
         return false;
       }
 
-      const [matrixOpts, volatileMatrixOpts] = pathOptsToMatrixAndVolatileOpts(opts);
       const matrix = MatrixLib.getMatrix(roomName, matrixOpts, volatileMatrixOpts);
       // Modify cost matrix if needed
       if (opts.modifyRoomCallback && Game.rooms[roomName]) {
@@ -1162,21 +1156,23 @@ export class Pathing {
    * Cache is probabilistically cleared in Mem
    */
   static distance(pos1: RoomPosition, pos2: RoomPosition): number | undefined {
-    const [name1, name2] = [packPos(pos1), packPos(pos2)].sort(); // path length is the same in either direction
-    if (!Memory.pathing.distances[name1]) {
-      Memory.pathing.distances[name1] = {};
+    // Packed positions sort in UTF-16 code unit order in both directions.
+    const a = packPos(pos1);
+    const b = packPos(pos2);
+    const first = a < b ? a : b;
+    const second = a < b ? b : a;
+    const distances = (Memory.pathing.distances[first] ??= {});
+    const cached = distances[second];
+    if (cached !== undefined) return cached;
+    const result = this.findPath(pos1, pos2);
+    if (result.incomplete) {
+      log.error(
+        `PATHING: could not compute distance from ${getRoomPositionPrint(pos1)} to ${getRoomPositionPrint(pos2)}!`,
+      );
+      return undefined;
     }
-    if (!Memory.pathing.distances[name1][name2]) {
-      const ret = this.findPath(pos1, pos2);
-      if (!ret.incomplete) {
-        Memory.pathing.distances[name1][name2] = ret.path.length;
-      } else {
-        log.error(
-          `PATHING: could not compute distance from ${getRoomPositionPrint(pos1)} to ${getRoomPositionPrint(pos2)}!`,
-        );
-      }
-    }
-    return Memory.pathing.distances[name1][name2];
+    distances[second] = result.path.length;
+    return result.path.length;
   }
 
   // static calculatePathWeight(startPos: RoomPosition, endPos: RoomPosition, options: MoveOptions = {}): number {

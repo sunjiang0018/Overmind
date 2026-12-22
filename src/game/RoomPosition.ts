@@ -1,4 +1,3 @@
-import { minBy } from "es-toolkit/compat";
 import { isStructureWalkable } from "./Structures";
 import { Cartographer } from "../utilities/Cartographer";
 import { mod } from "../utilities/utils";
@@ -94,19 +93,7 @@ export function getRoomPositionRoomCoords(position: RoomPosition): Coord {
 }
 
 export function getRoomPositionNeighbors(position: RoomPosition): RoomPosition[] {
-  const adjPos: RoomPosition[] = [];
-  for (const dx of [-1, 0, 1]) {
-    for (const dy of [-1, 0, 1]) {
-      if (!(dx == 0 && dy == 0)) {
-        const x = position.x + dx;
-        const y = position.y + dy;
-        if (0 < x && x < 49 && 0 < y && y < 49) {
-          adjPos.push(new RoomPosition(x, y, position.roomName));
-        }
-      }
-    }
-  }
-  return adjPos;
+  return roomPositionGetPositionsAtRange(position, 1, true);
 }
 
 export function roomPositionInRangeToPos(
@@ -146,23 +133,7 @@ export function roomPositionGetPositionsInRange(
   includeWalls = false,
   includeEdges = false,
 ): RoomPosition[] {
-  const terrain = Game.map.getRoomTerrain(position.roomName);
-
-  const adjPos: RoomPosition[] = [];
-  const [xmin, xmax] = includeEdges ? [0, 49] : [1, 48];
-  const [ymin, ymax] = includeEdges ? [0, 49] : [1, 48];
-  for (let dx = -1 * range; dx <= range; dx++) {
-    for (let dy = -1 * range; dy <= range; dy++) {
-      const x = position.x + dx;
-      const y = position.y + dy;
-      if (xmin <= x && x <= xmax && ymin <= y && y <= ymax) {
-        if (includeWalls || terrain.get(x, y) !== TERRAIN_MASK_WALL) {
-          adjPos.push(new RoomPosition(x, y, position.roomName));
-        }
-      }
-    }
-  }
-  return adjPos;
+  return positionsInSquare(position, range, includeWalls, includeEdges, false);
 }
 
 export function roomPositionGetPositionsAtRange(
@@ -171,25 +142,35 @@ export function roomPositionGetPositionsAtRange(
   includeWalls = false,
   includeEdges = false,
 ): RoomPosition[] {
-  const terrain = Game.map.getRoomTerrain(position.roomName);
-  const adjPos: RoomPosition[] = [];
-  const [xmin, xmax] = includeEdges ? [0, 49] : [1, 48];
-  const [ymin, ymax] = includeEdges ? [0, 49] : [1, 48];
-  for (let dx = -1 * range; dx <= range; dx++) {
-    for (let dy = -1 * range; dy <= range; dy++) {
-      if (Math.max(Math.abs(dx), Math.abs(dy)) < range) {
-        continue;
-      }
-      const x = position.x + dx;
-      const y = position.y + dy;
-      if (xmin <= x && x <= xmax && ymin <= y && y <= ymax) {
-        if (includeWalls || terrain.get(x, y) !== TERRAIN_MASK_WALL) {
-          adjPos.push(new RoomPosition(x, y, position.roomName));
-        }
-      }
+  return positionsInSquare(position, range, includeWalls, includeEdges, true);
+}
+
+function positionsInSquare(
+  position: RoomPosition,
+  range: number,
+  includeWalls: boolean,
+  includeEdges: boolean,
+  perimeterOnly: boolean,
+): RoomPosition[] {
+  const { x, y, roomName } = position;
+  const Position = RoomPosition;
+  const wall = TERRAIN_MASK_WALL;
+  const terrain = includeWalls ? undefined : Game.map.getRoomTerrain(roomName);
+  const min = includeEdges ? 0 : 1;
+  const max = includeEdges ? 49 : 48;
+  const result: RoomPosition[] = [];
+  // Visit columns in the original order. Interior columns only need their endpoints on a ring.
+  for (let dx = -range; dx <= range; dx++) {
+    const col = x + dx;
+    if (col < min || col > max) continue;
+    const step = perimeterOnly && dx > -range && dx < range ? 2 * range : 1;
+    for (let dy = -range; dy <= range; dy += step) {
+      const row = y + dy;
+      if (row < min || row > max || (terrain && terrain.get(col, row) === wall)) continue;
+      result.push(new Position(col, row, roomName));
     }
   }
-  return adjPos;
+  return result;
 }
 
 export function roomPositionIsWalkable(position: RoomPosition, ignoreCreeps = false): boolean {
@@ -321,7 +302,17 @@ export function roomPositionFindClosestByMultiRoomRange<T extends _HasRoomPositi
   position: RoomPosition,
   objects: T[],
 ): T | undefined {
-  return minBy(objects, (obj: T) => roomPositionGetMultiRoomRangeTo(position, obj.pos));
+  let nearest: T | undefined;
+  let shortest = Infinity;
+  for (const object of objects) {
+    const distance = roomPositionGetMultiRoomRangeTo(position, object.pos);
+    if (distance < shortest || (nearest === undefined && distance === Infinity)) {
+      nearest = object;
+      shortest = distance;
+      if (distance === 0) break;
+    }
+  }
+  return nearest;
 }
 
 // This should only be used within a single room
@@ -329,17 +320,17 @@ export function roomPositionFindClosestByRangeThenPath<T extends _HasRoomPositio
   position: RoomPosition,
   objects: T[],
 ): T | undefined {
-  let minDistance = Infinity;
+  let minDistance = 4;
+  const closest: T[] = [];
   for (const obj of objects) {
     const distance = position.getRangeTo(obj);
     if (distance < minDistance) {
       minDistance = distance;
+      closest.length = 0;
     }
+    if (distance === minDistance) closest.push(obj);
   }
-  if (minDistance > 4) {
-    return position.findClosestByRange(objects) ?? undefined;
-  } else {
-    const closestObjects = objects.filter((obj) => position.getRangeTo(obj) == minDistance);
-    return position.findClosestByPath(closestObjects) ?? undefined; // don't clutter up pathing.distance cached values
-  }
+  return closest.length
+    ? (position.findClosestByPath(closest) ?? undefined)
+    : (position.findClosestByRange(objects) ?? undefined);
 }

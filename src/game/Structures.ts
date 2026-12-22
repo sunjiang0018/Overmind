@@ -1,6 +1,5 @@
 import { getTerminalState, hasTerminalConnection } from "./terminalState";
 import { MY_USERNAME } from "../~settings";
-import { sum } from "es-toolkit";
 
 // Older runtimes and @types/screeps do not define STRUCTURE_TERMINAL_NODE.
 export function isTerminalNode(object: object): boolean {
@@ -97,7 +96,7 @@ export function isStructureFull(structure: FillableStructure): boolean {
     structure.structureType === STRUCTURE_STORAGE ||
     structure.structureType === STRUCTURE_TERMINAL
   ) {
-    return sum(Object.values(structure.store)) >= structure.store.getCapacity();
+    return structure.store.getUsedCapacity() >= structure.store.getCapacity();
   }
   return getStoredEnergy(structure) >= getEnergyCapacity(structure);
 }
@@ -108,7 +107,7 @@ export function isStructureEmpty(structure: FillableStructure): boolean {
     structure.structureType === STRUCTURE_STORAGE ||
     structure.structureType === STRUCTURE_TERMINAL
   ) {
-    return sum(Object.values(structure.store)) === 0;
+    return structure.store.getUsedCapacity() === 0;
   }
   return getStoredEnergy(structure) === 0;
 }
