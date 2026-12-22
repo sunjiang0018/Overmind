@@ -1,3 +1,4 @@
+import { getRoomAllConstructionSites } from "../../game/Room";
 import { getRoomContainers } from "../../game/RoomStructures";
 import {
   getRoomPositionPrint,
@@ -86,42 +87,34 @@ export class ExtractorOverlord extends Overlord {
     }
   }
 
-  /* Calculate where the container output will be built for this site */
-  private calculateContainerPos(): RoomPosition {
-    // log.debug(`Computing container position for mining overlord at ${this.pos.print}...`);
-    let originPos: RoomPosition | undefined;
-    if (this.colony.storage) {
-      originPos = this.colony.storage.pos;
-    } else if (this.colony.roomPlanner.storagePos) {
-      originPos = this.colony.roomPlanner.storagePos;
-    }
-    if (originPos) {
-      const path = Pathing.findShortestPath(this.pos, originPos).path;
-      const pos = path.find((pos) => pos.getRangeTo(this) == 1);
-      if (pos) return pos;
-    }
-    // Shouldn't ever get here
-    log.warning(`Last resort container position calculation for ${this.print}!`);
-    return roomPositionAvailableNeighbors(this.pos, true)[0];
-  }
-
   protected buildOutputIfNeeded(): void {
-    // Create container if there is not already one being built
-    if (!this.container && this.shouldHaveContainer()) {
-      const containerSite = this.pos
-        .findInRange(FIND_MY_CONSTRUCTION_SITES, 2)
-        .find((site) => site.structureType == STRUCTURE_CONTAINER);
-      if (!containerSite) {
-        const containerPos = this.calculateContainerPos();
-        log.info(`${this.print}: building container at ${getRoomPositionPrint(containerPos)}`);
-        const result = containerPos.createConstructionSite(STRUCTURE_CONTAINER);
-        if (result != OK) {
-          log.error(
-            `${this.print}: cannot build container at ${getRoomPositionPrint(containerPos)}! Result: ${result}`,
-          );
-        }
-        return;
+    if (!this.room || this.container || !this.shouldHaveContainer()) return;
+    const sites = getRoomAllConstructionSites(this.room).filter((site) => this.pos.isNearTo(site));
+    if (sites.some((site) => site.my && site.structureType === STRUCTURE_CONTAINER)) return;
+
+    const candidates = roomPositionAvailableNeighbors(this.pos, true).filter(
+      (pos) => !sites.some((site) => pos.isEqualTo(site.pos)),
+    );
+    if (!candidates.length) return;
+
+    // Prefer the return route, but a walkable tile can still be unavailable for construction.
+    const home = this.colony.storage?.pos ?? this.colony.roomPlanner.storagePos;
+    if (home && candidates.length > 1) {
+      const firstStep = Pathing.findShortestPath(this.pos, home).path[0];
+      const preferred = firstStep ? candidates.findIndex((pos) => pos.isEqualTo(firstStep)) : -1;
+      if (preferred > 0) candidates.unshift(...candidates.splice(preferred, 1));
+    }
+    for (const pos of candidates) {
+      const result = pos.createConstructionSite(STRUCTURE_CONTAINER);
+      if (result === ERR_INVALID_TARGET) continue;
+      if (result === OK) {
+        log.info(`${this.print}: building container at ${getRoomPositionPrint(pos)}`);
+      } else if (result !== ERR_FULL) {
+        log.error(
+          `${this.print}: cannot build container at ${getRoomPositionPrint(pos)}! Result: ${result}`,
+        );
       }
+      return;
     }
   }
 

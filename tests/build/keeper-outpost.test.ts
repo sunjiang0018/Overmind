@@ -703,3 +703,84 @@ test("only lagging K freight reserves a full KH set, using stock and a bounded l
     order.pos=pos(oxygen,42,5);order.preInit();check(!truck.memory.needBoosts);
   `);
 });
+
+test("temporary defense ignores keepers but waits for other hostiles to clear before recalling only its squad", () => {
+  scenario(`
+    const hostile=(name,part)=>({name,owner:{username:name},body:[{type:part,hits:100}],
+      getActiveBodyparts:type=>+(part===type)});
+    const keeper=hostile("Source Keeper",ATTACK);
+    const enemies=[keeper,hostile("enemy",RANGED_ATTACK),hostile("Invader",HEAL)];
+    const room=Game.rooms[keanium]={name:keanium,find:type=>type===FIND_HOSTILE_CREEPS?enemies:[]};
+    const squad=[{memory:{O:"escort>outpostDefense",_go:{path:"obsolete"}},pos:pos(keanium)}];
+    const directive=Object.assign(Object.create(DirectiveOutpostDefense.prototype),{
+      room,colony:guard,memory:{},overlords:{},remove(){this.removed=true;return OK}
+    });
+    const order=directive.overlords.outpostDefense=Object.assign(Object.create(OutpostDefenseOverlord.prototype),{
+      room,directive,colony:guard,getAllCombatZerg:()=>squad
+    });
+    const power=order.getEnemyPotentials();
+    check.equal(power.ranged,1);check.equal(power.heal,1);check.equal(power.attack,0);
+    check.equal(getRoomHostiles(room).length,3);
+    directive.run();
+    enemies.splice(1);
+    Game.time+=100;
+    directive.run();
+    check(!directive.removed);
+    check.equal(order.getEnemyPotentials().attack,0);
+    Game.time++;
+    directive.run();
+    check(directive.removed);
+    check.equal(squad[0].memory.colonyRetreatRoom,defense);
+    check.equal(squad[0].memory._go,undefined);
+    const returned=[];
+    guard.spawns=[objects[defense]];
+    squad[0].goTo=t=>returned.push(t);
+    DefaultOverlord.prototype.run.call({colony:guard,idleZerg:squad});
+    check.deepEqual(returned,guard.spawns);
+    guard.spawns[0].recycleCreep=()=>returned.push("recycled");
+    squad[0].pos=pos(defense,25,24);
+    DefaultOverlord.prototype.run.call({colony:guard,idleZerg:squad});
+    check.equal(returned[1],"recycled");
+  `);
+});
+
+test("mineral container placement skips foreign sites, retries invalid targets and stops at the site limit", () => {
+  scenario(`
+    const p=pos(keanium,17,34),preferred=pos(keanium,16,33),alternate=pos(keanium,16,34);
+    const sites=[{my:false,structureType:STRUCTURE_CONTAINER,pos:preferred}];
+    const room=Game.rooms[keanium]={name:keanium,find:type=>type===FIND_CONSTRUCTION_SITES?sites:[]};
+    Game.map.getRoomTerrain=()=>({get:(x,y)=>x===16&&(y===33||y===34)?0:TERRAIN_MASK_WALL});
+    Pathing.findShortestPath=()=>({path:[preferred]});
+    const attempts=[];
+    let result=OK;
+    RoomPosition.prototype.createConstructionSite=function(type){
+      check.equal(type,STRUCTURE_CONTAINER);
+      attempts.push([this.x,this.y]);
+      return this.isEqualTo(preferred)?result:OK;
+    };
+    const order=Object.assign(Object.create(RotatingMineralOverlord.prototype),{
+      colony:mine,pos:p,room,mineral:{mineralAmount:70000},ref:"extractK>mineral"
+    });
+    order.buildOutputIfNeeded();
+    check.deepEqual(attempts,[[16,34]]);
+    Game.time++;
+    sites.push({my:true,structureType:STRUCTURE_CONTAINER,pos:alternate});
+    order.buildOutputIfNeeded();
+    check.equal(attempts.length,1);
+    Game.time++;
+    sites.length=attempts.length=0;
+    result=ERR_INVALID_TARGET;
+    order.buildOutputIfNeeded();
+    check.deepEqual(attempts,[[16,33],[16,34]]);
+    Game.time++;
+    attempts.length=0;
+    result=ERR_FULL;
+    order.buildOutputIfNeeded();
+    check.deepEqual(attempts,[[16,33]]);
+    Game.time++;
+    attempts.length=0;
+    sites.push(...[preferred,alternate].map(pos=>({pos,my:false,structureType:STRUCTURE_ROAD})));
+    order.buildOutputIfNeeded();
+    check.equal(attempts.length,0);
+  `);
+});

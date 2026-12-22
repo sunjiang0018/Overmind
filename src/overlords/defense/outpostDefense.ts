@@ -1,4 +1,4 @@
-import { getRoomClaimingPlayerHostiles, getRoomHostiles } from "../../game/Room";
+import { getRoomClaimingPlayerHostiles, getRoomOutpostHostiles } from "../../game/Room";
 import { GoalFinder } from "../../targeting/GoalFinder";
 import { Movement } from "../../movement/Movement";
 import { CombatSetups, Roles } from "../../creepSetups/setups";
@@ -65,7 +65,7 @@ export class OutpostDefenseOverlord extends CombatOverlord {
       zerg.goTo(new RoomPosition(idlePos.x, idlePos.y, this.pos.roomName), { range: 0 });
       return;
     }
-    if (this.room && getRoomHostiles(this.room).length == 0) {
+    if (this.room && getRoomOutpostHostiles(this.room).length == 0) {
       const isDoingMedicActions = zerg.doMedicActions(this.room.name);
       const idlePos = this.directive.memory.idlePos;
       if (!isDoingMedicActions && idlePos && zerg.memory.role == Roles.ranged) {
@@ -120,7 +120,7 @@ export class OutpostDefenseOverlord extends CombatOverlord {
 
   private getEnemyPotentials(): CombatPotentials {
     if (this.room) {
-      return CombatIntel.getCombatPotentials(getRoomHostiles(this.room));
+      return CombatIntel.getCombatPotentials(getRoomOutpostHostiles(this.room));
     } else {
       return { attack: 0, ranged: 1, heal: 0 };
     }
@@ -130,8 +130,9 @@ export class OutpostDefenseOverlord extends CombatOverlord {
     if (
       !this.directive.memory.persistent ||
       !this.room ||
-      getRoomHostiles(this.room).length > 0 ||
-      !(Game.time - this.directive.memory.safeSince > 100) ||
+      getRoomOutpostHostiles(this.room).length > 0 ||
+      this.directive.memory.safeSince === undefined ||
+      Game.time - this.directive.memory.safeSince <= 100 ||
       this.colony.spawns.length == 0
     ) {
       return new Set();
@@ -162,7 +163,7 @@ export class OutpostDefenseOverlord extends CombatOverlord {
     // CLAIM-only invaders have zero combat potential but still need a defender.
     const controllerContest = this.room && getRoomClaimingPlayerHostiles(this.room).length > 0;
     const maintainPresence =
-      this.directive.memory.persistent && this.room && getRoomHostiles(this.room).length > 0;
+      this.directive.memory.persistent && this.room && getRoomOutpostHostiles(this.room).length > 0;
     const needRanged = Math.max(
       enemyPotentials.ranged * 1.3,
       controllerContest || maintainPresence ? 1 : 0,

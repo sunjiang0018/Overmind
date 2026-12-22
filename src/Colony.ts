@@ -292,7 +292,7 @@ export class Colony {
 
   get prioritizesEnergyIncome(): boolean {
     return (
-      this.name === "E37N46" &&
+      (this.name === "E37N46" || this.name === "E38N46") &&
       Game.shard.name === "shard3" &&
       !!this.storage &&
       this.storage.store.energy < this.upgradeSite.operatingReserve

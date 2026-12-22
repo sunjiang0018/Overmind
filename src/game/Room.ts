@@ -11,6 +11,7 @@ class RoomCache {
   friendlies: Creep[] | undefined = undefined;
   invaders: Creep[] | undefined = undefined;
   sourceKeepers: Creep[] | undefined = undefined;
+  outpostHostiles?: Creep[];
   playerHostiles: Creep[] | undefined = undefined;
   claimingPlayerHostiles?: Creep[];
   dangerousHostiles: Creep[] | undefined = undefined;
@@ -132,6 +133,14 @@ export function getRoomSourceKeepers(room: Room): Creep[] {
     );
   }
   return cache.sourceKeepers;
+}
+
+/** Dedicated patrols handle Source Keepers. Outpost defense still responds to Invaders. */
+export function getRoomOutpostHostiles(room: Room): Creep[] {
+  const cache = getRoomCache(room);
+  return (cache.outpostHostiles ??= getRoomHostiles(room).filter(
+    (creep) => creep.owner.username !== "Source Keeper",
+  ));
 }
 
 export function getRoomPlayerHostiles(room: Room): Creep[] {

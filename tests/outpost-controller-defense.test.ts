@@ -48,7 +48,7 @@ function defender(
     "../../game/Room": {
       getRoomClaimingPlayerHostiles: () => Array(claims).fill({ pos: { x: 7, y: 11 } }),
       getRoomDangerousPlayerHostiles: () => [],
-      getRoomHostiles: () => Array(opts.hostiles ?? 1).fill({}),
+      getRoomOutpostHostiles: () => Array(opts.hostiles ?? 1).fill({}),
     },
     "../../creepSetups/setups": {
       Roles: { melee: "zergling", ranged: "hydralisk", healer: "healer" },
@@ -493,7 +493,7 @@ test("persistent defense keeps its monitoring flag through quiet periods", () =>
     deps: TestScope = {
       "../Directive": { Directive: class {} },
       "../../profiler/decorator": { profile: <T>(x: T) => x },
-      "../../game/Room": { getRoomHostiles: () => [], getRoomCreeps: () => [] },
+      "../../game/Room": { getRoomOutpostHostiles: () => [], getRoomCreeps: () => [] },
     };
   new Function("scope", `with(scope){return function(exports,require){${code}}}`)(scope)(
     out,
