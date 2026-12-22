@@ -153,7 +153,11 @@ export class RotatingMineralOverlord extends ExtractorOverlord {
       });
     if (mining || batch.awaitingPickup)
       this.wishlist(1, Setups.transporters.default, {
-        priority: OverlordPriority.ownedRoom.transport + 1,
+        // Until there is a buffer, the first carrier is part of the mining crew.
+        priority:
+          mining && !this.container && !this.carriers.length
+            ? OverlordPriority.remoteSKRoom.firstMineral
+            : OverlordPriority.ownedRoom.transport + 1,
         noLifetimeFilter: !replaceEarly,
         prespawn: 100,
       });

@@ -795,7 +795,7 @@ test("the K team starts without a container, hands off ore and builds and repair
     const room=Game.rooms[keanium]={name:keanium,memory:Memory.rooms[keanium],
       find:t=>t===FIND_MY_CREEPS?patrols:t===FIND_MY_CONSTRUCTION_SITES?[site]:[]};
     p.createFlag("skK",COLOR_PURPLE,COLOR_YELLOW);
-    const actions=[],requests=[];
+    const actions=[],requests=[],priorities=[];
     const stock=capacity=>({K:0,energy:0,getFreeCapacity(){return capacity-this.K-this.energy}});
     const truck={memory:{},pos:pos(mining,24,25),store:stock(1600),goTo:t=>actions.push(["go",t]),
       withdraw:(t,r,n)=>actions.push(["load",r,n]),transfer:(t,r)=>actions.push(["supply",r]),
@@ -806,10 +806,15 @@ test("the K team starts without a container, hands off ore and builds and repair
     mine.storage.store={energy:45000};mine.spawns=[mine.storage];
     const order=Object.assign(Object.create(RotatingMineralOverlord.prototype),{
       colony:mine,pos:p,room,extractor:{cooldown:0},mineral:{pos:p,mineralType:"K",mineralAmount:70000},
-      drones:[miner],carriers:[truck],wishlist:(n,s)=>requests.push(s.role)
+      drones:[],carriers:[],wishlist:(n,s,options)=>{requests.push(s.role);priorities.push(options.priority)}
     });
-    const tick=()=>{Game.time++;requests.length=actions.length=0;order.init();order.run()};
+    const tick=()=>{Game.time++;priorities.length=requests.length=actions.length=0;order.init();order.run()};
     tick();check.deepEqual(requests,[Roles.drone,Roles.transport]);
+    check.deepEqual(priorities,[OverlordPriority.remoteSKRoom.firstMineral,OverlordPriority.remoteSKRoom.firstMineral]);
+    check(priorities[1]<OverlordPriority.ownedRoom.transport);
+    check(priorities[1]>OverlordPriority.ownedRoom.recoveryOutpostMine);
+    order.drones=[miner];order.carriers=[truck];tick();
+    check(priorities[1]>OverlordPriority.ownedRoom.transport);
     check.equal(actions[0][0],"go");check.deepEqual(actions[1],["load","energy",800]);
     miner.pos=site.pos;truck.pos=pos(keanium,15,34);truck.store.energy=800;
     tick();check.equal(actions[0][0],"harvest");
@@ -821,7 +826,10 @@ test("the K team starts without a container, hands off ore and builds and repair
     tick();check.equal(actions[0][0],"build");
     const box=order.container={pos:site.pos,hits:200000,hitsMax:250000,store:stock(2000)};
     truck.store.energy=0;miner.store.energy=32;
+    order.carriers=[];
     tick();check.deepEqual(actions[0],["repair",box]);
+    check(priorities[1]>OverlordPriority.ownedRoom.transport);
+    order.carriers=[truck];
     miner.store.energy=0;order.extractor.cooldown=0;
     tick();check.equal(actions[0][0],"harvest");
     miner.store.K=32;
