@@ -23,7 +23,7 @@ import { Overlord } from "../Overlord";
 import { isColonyDefenseActive } from "../../strategy/colonyDefense";
 import { canWorkKeeperSite } from "../../strategy/keeperMining";
 import { runColonyRetreat } from "../../utilities/colonyRetreat";
-import { isSharedKeeperRoom } from "../../~settings";
+import { isSharedKeeperRoom, KEANIUM_OUTPOST } from "../../~settings";
 import { min, minBy, sortBy } from "es-toolkit/compat";
 import { remove, sum, sumBy } from "es-toolkit";
 
@@ -118,11 +118,11 @@ export class WorkerOverlord extends Overlord {
     this.constructionSites = this.colony.constructionSites.filter(function (site) {
       if (site.structureType === STRUCTURE_STORAGE && colony.defersStorageForRoads) return false;
       if (site.structureType === STRUCTURE_ROAD && colony.defersRoadsForStorage) return false;
-      // Energy miners build their own containers. Reserve builders for the mineral container.
+      // Energy miners and the K crew build their own containers.
       if (
         site.structureType === STRUCTURE_CONTAINER &&
         isSharedKeeperRoom(site.pos.roomName) &&
-        site.pos.findInRange(FIND_SOURCES, 1).length
+        (site.pos.roomName === KEANIUM_OUTPOST.room || site.pos.findInRange(FIND_SOURCES, 1).length)
       )
         return false;
       // If site will be more than max amount of a structure at current level, ignore (happens after downgrade)

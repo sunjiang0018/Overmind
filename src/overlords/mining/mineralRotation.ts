@@ -1,10 +1,15 @@
 import { Roles, Setups } from "../../creepSetups/setups";
-import { getRoomDrops, getRoomRuins, getRoomTombstones } from "../../game/Room";
+import {
+  getRoomConstructionSites,
+  getRoomDrops,
+  getRoomRuins,
+  getRoomTombstones,
+} from "../../game/Room";
 import { isTerminalReady, sendTerminalResources } from "../../game/Structures";
 import { OverlordPriority } from "../../priorities/priorities_overlords";
 import { canWorkKeeperSite } from "../../strategy/keeperMining";
 import type { Zerg } from "../../zerg/Zerg";
-import { KEEPER_OUTPOST, mineralOutpost } from "../../~settings";
+import { KEANIUM_OUTPOST, KEEPER_OUTPOST, mineralOutpost } from "../../~settings";
 import { ExtractorOverlord } from "./extractor";
 
 // Allow for traffic and replacement spawns on the longer K route.
@@ -131,7 +136,11 @@ export class RotatingMineralOverlord extends ExtractorOverlord {
       return;
     }
     if (!canWorkKeeperSite(this.pos)) return;
-    const mining = !this.closing && batch.remaining > 0 && this.extractor && this.container;
+    const mining =
+      !this.closing &&
+      batch.remaining > 0 &&
+      this.extractor &&
+      (this.container || this.site === KEANIUM_OUTPOST);
     // The K road takes almost a third of a miner's life including spawn time.
     // Start the next shift on the road before the old one retires, except near shutdown.
     const replaceEarly =
@@ -169,6 +178,64 @@ export class RotatingMineralOverlord extends ExtractorOverlord {
     } else if (!unit.safelyInRoom(this.colony.name)) unit.goToRoom(this.colony.name);
   }
 
+  private get containerSite() {
+    if (!this.room || this.container || this.site !== KEANIUM_OUTPOST) return;
+    return getRoomConstructionSites(this.room).find(
+      (site) => site.structureType === STRUCTURE_CONTAINER && this.pos.isNearTo(site),
+    );
+  }
+
+  /** Spend extractor cooldowns on construction and upkeep without leaving the mining tile. */
+  private maintainOutput(unit: Zerg, site?: ConstructionSite) {
+    const box = this.container;
+    if (!this.room || (!site && !box)) return;
+    if (unit.store.energy) {
+      if (site) unit.build(site);
+      else if (box && box.hits < box.hitsMax) unit.repair(box);
+      else if (box?.store.getFreeCapacity()) unit.transfer(box, RESOURCE_ENERGY);
+      else unit.drop(RESOURCE_ENERGY);
+      return;
+    }
+    if (!unit.store.getFreeCapacity() || (box && box.hitsMax - box.hits < CONTAINER_DECAY)) return;
+    if (box?.store.energy) {
+      unit.withdraw(box, RESOURCE_ENERGY);
+      return;
+    }
+    const drop = getRoomDrops(this.room)[RESOURCE_ENERGY]?.find((d) => unit.pos.isNearTo(d));
+    if (drop) unit.pickup(drop);
+    else {
+      const tomb = getRoomTombstones(this.room).find((t) => t.store.energy && unit.pos.isNearTo(t));
+      if (tomb) unit.withdraw(tomb, RESOURCE_ENERGY);
+    }
+  }
+
+  private mineBeforeContainer(unit: Zerg, mineral: Mineral, extractor: StructureExtractor) {
+    const site = this.containerSite;
+    if (site ? !unit.pos.isEqualTo(site.pos) : !unit.pos.isNearTo(mineral)) {
+      unit.goTo(site ?? mineral, { range: site ? 0 : 1, pathOpts: { avoidSK: true } });
+      return;
+    }
+    const carrier = this.carriers.find((c) => !c.spawning && unit.pos.isNearTo(c));
+    if (unit.store.K && carrier?.store.getFreeCapacity()) {
+      unit.transfer(carrier, RESOURCE_KEANIUM);
+    } else if (
+      !extractor.cooldown &&
+      (unit.ticksToLive ?? CREEP_LIFE_TIME) > 1 &&
+      unit.store.getFreeCapacity() >=
+        Math.min(mineral.mineralAmount, unit.getActiveBodyparts(WORK) * HARVEST_MINERAL_POWER)
+    ) {
+      unit.harvest(mineral);
+      return;
+    } else if (unit.store.K && !unit.store.energy && !extractor.cooldown) {
+      // The carrier already collects loose ore. Keep mining while it is on its way.
+      unit.drop(RESOURCE_KEANIUM);
+      return;
+    }
+    if (site && !unit.store.energy && carrier?.store.energy && unit.store.getFreeCapacity()) {
+      carrier.transfer(unit, RESOURCE_ENERGY);
+    } else if (site) this.maintainOutput(unit, site);
+  }
+
   private mine(unit: Zerg, safe: boolean) {
     if (unit.spawning) return;
     const { container, mineral, extractor } = this;
@@ -177,6 +244,16 @@ export class RotatingMineralOverlord extends ExtractorOverlord {
       unit.transfer(container, this.site.resource);
       if (!safe) unit.goToRoom(this.colony.name);
       return;
+    }
+    if (
+      safe &&
+      !container &&
+      this.site === KEANIUM_OUTPOST &&
+      mineral?.mineralAmount &&
+      extractor &&
+      !this.closing
+    ) {
+      return this.mineBeforeContainer(unit, mineral, extractor);
     }
     if (!safe || !container || !mineral || !extractor || unit.store[this.site.resource]) {
       return this.returnHome(unit);
@@ -188,6 +265,11 @@ export class RotatingMineralOverlord extends ExtractorOverlord {
         (other) => other !== unit && other.pos.isEqualTo(container.pos),
       );
       unit.goTo(container, { range: occupied ? 1 : 0, pathOpts: { avoidSK: true } });
+    } else if (
+      this.site === KEANIUM_OUTPOST &&
+      (unit.store.energy || (extractor.cooldown && container.hits < container.hitsMax))
+    ) {
+      this.maintainOutput(unit);
     } else if (
       !extractor.cooldown &&
       (unit.ticksToLive ?? CREEP_LIFE_TIME) > 1 &&
@@ -235,9 +317,47 @@ export class RotatingMineralOverlord extends ExtractorOverlord {
     ) {
       return this.returnHome(unit, shortLife || done);
     }
+    // Bring construction energy on the empty outbound leg, leaving space for the first ore.
+    const site = this.containerSite;
+    const storage = this.colony.storage;
+    if (
+      site &&
+      !this.closing &&
+      this.batch.remaining &&
+      atHome &&
+      !unit.store.energy &&
+      storage?.store.energy
+    ) {
+      const amount = Math.min(
+        Math.floor(unit.store.getFreeCapacity() / 2),
+        storage.store.energy,
+        site.progressTotal - site.progress,
+      );
+      if (amount > 0) {
+        if (!unit.pos.isNearTo(storage)) unit.goTo(storage, { range: 1 });
+        else unit.withdraw(storage, RESOURCE_ENERGY, amount);
+        return;
+      }
+    }
+    if (
+      this.site === KEANIUM_OUTPOST &&
+      this.container &&
+      unit.store.energy &&
+      this.container.store.getFreeCapacity() &&
+      unit.pos.isNearTo(this.container)
+    ) {
+      unit.transfer(this.container, RESOURCE_ENERGY);
+      return;
+    }
     const target = this.pickups[0];
     if (!target) {
-      if (this.container && !unit.pos.isNearTo(this.container))
+      if (!this.container && this.site === KEANIUM_OUTPOST) {
+        const miner = this.drones.find((d) => !d.spawning && d.pos.isNearTo(this.pos));
+        const destination = miner ?? site ?? this.pos;
+        const range = miner || site ? 1 : 2;
+        if (!unit.pos.inRangeTo(destination, range))
+          unit.goTo(destination, { range, pathOpts: { avoidSK: true } });
+      } else if (this.container && !unit.pos.isNearTo(this.container))
         unit.goTo(this.container, { range: 1 });
       return;
     }

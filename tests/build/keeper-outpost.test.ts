@@ -784,3 +784,49 @@ test("mineral container placement skips foreign sites, retries invalid targets a
     check.equal(attempts.length,0);
   `);
 });
+
+test("the K team starts without a container, hands off ore and builds and repairs between harvests", () => {
+  scenario(`
+    Game.time=85100000;
+    Memory.rooms[oxygen]={mineralBatch:{completedAt:Game.time-10,regeneratesAt:Game.time+48000}};
+    advanceMineralRotation();
+    const p=pos(keanium,17,34),site={pos:pos(keanium,16,34),structureType:STRUCTURE_CONTAINER,progress:0,progressTotal:5000};
+    const patrols=[{memory:{C:defense,O:"skK>sourceReaper"},getActiveBodyparts:()=>20}];
+    const room=Game.rooms[keanium]={name:keanium,memory:Memory.rooms[keanium],
+      find:t=>t===FIND_MY_CREEPS?patrols:t===FIND_MY_CONSTRUCTION_SITES?[site]:[]};
+    p.createFlag("skK",COLOR_PURPLE,COLOR_YELLOW);
+    const actions=[],requests=[];
+    const stock=capacity=>({K:0,energy:0,getFreeCapacity(){return capacity-this.K-this.energy}});
+    const truck={memory:{},pos:pos(mining,24,25),store:stock(1600),goTo:t=>actions.push(["go",t]),
+      withdraw:(t,r,n)=>actions.push(["load",r,n]),transfer:(t,r)=>actions.push(["supply",r]),
+      safelyInRoom:()=>false,goToRoom:n=>actions.push(["retreat",n])};
+    const miner={...truck,pos:pos(mining),store:stock(100),getActiveBodyparts:()=>32,
+      drop:r=>actions.push(["drop",r]),harvest:t=>actions.push(["harvest",t]),build:t=>actions.push(["build",t]),repair:t=>actions.push(["repair",t]),
+      transfer:(t,r)=>actions.push(["give",t,r]),pickup:t=>actions.push(["pickup",t])};
+    mine.storage.store={energy:45000};mine.spawns=[mine.storage];
+    const order=Object.assign(Object.create(RotatingMineralOverlord.prototype),{
+      colony:mine,pos:p,room,extractor:{cooldown:0},mineral:{pos:p,mineralType:"K",mineralAmount:70000},
+      drones:[miner],carriers:[truck],wishlist:(n,s)=>requests.push(s.role)
+    });
+    const tick=()=>{Game.time++;requests.length=actions.length=0;order.init();order.run()};
+    tick();check.deepEqual(requests,[Roles.drone,Roles.transport]);
+    check.equal(actions[0][0],"go");check.deepEqual(actions[1],["load","energy",800]);
+    miner.pos=site.pos;truck.pos=pos(keanium,15,34);truck.store.energy=800;
+    tick();check.equal(actions[0][0],"harvest");
+    miner.store.K=96;order.carriers=[];
+    tick();check.deepEqual(actions,[["drop","K"]]);
+    order.carriers=[truck];miner.store.K=32;order.extractor.cooldown=5;
+    tick();check.deepEqual(actions[0],["give",truck,"K"]);check.deepEqual(actions[1],["supply","energy"]);
+    miner.store.K=0;miner.store.energy=68;
+    tick();check.equal(actions[0][0],"build");
+    const box=order.container={pos:site.pos,hits:200000,hitsMax:250000,store:stock(2000)};
+    truck.store.energy=0;miner.store.energy=32;
+    tick();check.deepEqual(actions[0],["repair",box]);
+    miner.store.energy=0;order.extractor.cooldown=0;
+    tick();check.equal(actions[0][0],"harvest");
+    miner.store.K=32;
+    tick();check.deepEqual(actions[0],["give",box,"K"]);
+    miner.store.K=0;patrols.length=0;order.container=undefined;
+    tick();check.equal(requests.length,0);check.deepEqual(actions,[["retreat",mining],["retreat",mining]]);
+  `);
+});
