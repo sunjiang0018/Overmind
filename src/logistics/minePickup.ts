@@ -97,6 +97,11 @@ export function planMinePickup(
   return { load, fullAt };
 }
 
+/** Cached distances omit traffic and fatigue. Keep a bounded return margin on remote jobs. */
+export function haulLifetime(ticksToLive: number, homeDistance: number, remote: boolean): number {
+  return remote ? ticksToLive - Math.min(10, Math.ceil(homeDistance / 10)) : ticksToLive;
+}
+
 /** Choose the route that brings the most mine energy home per tick of the truck's time. */
 export function chooseMineTrip(
   stock: MineStock,

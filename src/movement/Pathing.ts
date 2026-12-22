@@ -103,6 +103,7 @@ export interface PathOptions {
   maxRooms?: number; // maximum number of rooms to path through
   useFindRoute?: boolean; // whether to use the route finder; determined automatically otherwise
   maxOps?: number; // pathfinding times out after this many operations
+  heuristicWeight?: number;
   ensurePath?: boolean; // can be useful if route keeps being found as incomplete
   modifyRoomCallback?: (r: Room, m: CostMatrix) => CostMatrix; // modifications to default cost matrix calculations
 }
@@ -238,6 +239,7 @@ export class Pathing {
       const portalGoals = portals.map((portal) => ({ pos: portal.pos, range: 0 }));
       const path1ret = PathFinder.search(origin, portalGoals, {
         maxOps: opts.maxOps,
+        heuristicWeight: opts.heuristicWeight,
         maxRooms: opts.maxRooms,
         plainCost: opts.terrainCosts!.plainCost,
         swampCost: opts.terrainCosts!.swampCost,
@@ -253,6 +255,7 @@ export class Pathing {
           const portalDest = usedPortal.destination;
           const path2ret = PathFinder.search(portalDest, destinationGoal, {
             maxOps: opts.maxOps,
+            heuristicWeight: opts.heuristicWeight,
             maxRooms: opts.maxRooms,
             plainCost: opts.terrainCosts!.plainCost,
             swampCost: opts.terrainCosts!.swampCost,
@@ -277,6 +280,7 @@ export class Pathing {
     } else {
       ret = PathFinder.search(origin, destinationGoal, {
         maxOps: opts.maxOps,
+        heuristicWeight: opts.heuristicWeight,
         maxRooms: opts.maxRooms,
         plainCost: opts.terrainCosts!.plainCost,
         swampCost: opts.terrainCosts!.swampCost,

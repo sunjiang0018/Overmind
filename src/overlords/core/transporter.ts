@@ -150,6 +150,10 @@ export class TransportOverlord extends Overlord {
     return Math.max(normalFleet, Math.min(sustainable, normalFleet + remainingLoads));
   }
 
+  private get hasCappedFleet(): boolean {
+    return this.colony.name === "E38N46" && Game.shard.name === "shard3";
+  }
+
   init() {
     const ROAD_COVERAGE_THRESHOLD = 0.75; // switch from 1:1 to 2:1 transporters above this coverage threshold
     const setup =
@@ -165,10 +169,9 @@ export class TransportOverlord extends Overlord {
 
     const estimatedFleet = Math.ceil((1.2 * neededTransportPower) / transportPowerEach + 0.1);
     const recoveryFleet = this.colony.prioritizesEnergyIncome ? 2 : 0;
-    const normalFleet =
-      this.colony.name === "E38N46" && Game.shard.name === "shard3"
-        ? Math.min(estimatedFleet, 4)
-        : Math.max(estimatedFleet, recoveryFleet);
+    const normalFleet = this.hasCappedFleet
+      ? Math.min(estimatedFleet, 4)
+      : Math.max(estimatedFleet, recoveryFleet);
     this.normalFleet = normalFleet;
     if (recoveryFleet) {
       const viable = this.lifetimeFilter(this.transporters).length;
@@ -365,12 +368,19 @@ export class TransportOverlord extends Overlord {
         if (bestChoice.targetRef != getRoomObjectRef(request.target)) {
           // If we need to go to a buffer first to get more stuff
           const buffer = deref(bestChoice.targetRef) as BufferTarget;
+          const shortage =
+            "structureType" in request.target &&
+            request.target.structureType === STRUCTURE_CONTAINER &&
+            request.resourceType === RESOURCE_ENERGY
+              ? Math.max(0, Math.ceil(amount - transporter.store.energy))
+              : amount;
           const withdrawAmount = Math.min(
             buffer.store[request.resourceType] || 0,
             transporter.store.getCapacity() - sum(Object.values(transporter.store)),
-            amount,
+            shortage,
           );
-          task = task.fork(Tasks.withdraw(buffer, request.resourceType, withdrawAmount));
+          if (withdrawAmount > 0)
+            task = task.fork(Tasks.withdraw(buffer, request.resourceType, withdrawAmount));
           if (transporter.hasMineralsInCarry && request.resourceType == RESOURCE_ENERGY) {
             task = task.fork(Tasks.transferAll(buffer));
           }
@@ -459,7 +469,23 @@ export class TransportOverlord extends Overlord {
         return;
       }
     }
-    const { request: bestRequest, mineRoute } = network.bestDispatch(smolTransporter);
+    // Let the last idle truck cover an open home battery request before leaving the room.
+    const protectBatteries =
+      this.hasCappedFleet &&
+      smolTransporter.pos.roomName === this.colony.name &&
+      !smolTransporter.memory.ruinHaul &&
+      !this.transporters.some(
+        (other) =>
+          other !== smolTransporter &&
+          !other.spawning &&
+          other.pos.roomName === this.colony.name &&
+          !other.memory.task &&
+          !other.memory.ruinHaul,
+      );
+    const { request: bestRequest, mineRoute } = network.bestDispatch(
+      smolTransporter,
+      protectBatteries,
+    );
     const orderName = smolTransporter.memory.ruinHaul;
     if (orderName) {
       const order = this.ruinOrders.find((directive) => directive.name === orderName);

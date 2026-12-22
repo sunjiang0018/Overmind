@@ -1,3 +1,4 @@
+import { roomPositionGetPositionAtDirection } from "../game/RoomPosition";
 import { createTickCache } from "../game/cache";
 import { isConstructionSiteWalkable } from "../game/Miscellaneous";
 import { isStructureWalkable } from "../game/Structures";
@@ -132,6 +133,32 @@ export class MatrixLib {
   static settings = {
     portalCost: 20, // if portals are not blocked, we still want to avoid accidentally stepping on them
   };
+
+  /** Check the upcoming segment against the same live threats as the pathfinder. */
+  static keeperBlocksPath(pos: RoomPosition, path: string, offset: number): boolean {
+    if (!isSharedKeeperRoom(pos.roomName)) return false;
+    const room = Game.rooms[pos.roomName];
+    if (!room) return false;
+    const lookahead = Math.min(3, path.length - offset);
+    for (const threat of keeperObstacles(room).positions) {
+      let distance = pos.getRangeTo(threat);
+      if (distance > KEEPER_RADIUS + lookahead) continue;
+      let step = pos;
+      for (let i = 0; i < lookahead; i++) {
+        step = roomPositionGetPositionAtDirection(
+          step,
+          Number(path[offset + i]) as DirectionConstant,
+        );
+        if (step.roomName !== room.name) break;
+        const next = step.getRangeTo(threat);
+        // If a keeper moved onto the route, allow a trapped truck to move out.
+        if (next <= KEEPER_RADIUS && next < distance) return true;
+        if (step.x === 0 || step.y === 0 || step.x === 49 || step.y === 49) break;
+        distance = next;
+      }
+    }
+    return false;
+  }
 
   /** A single avoidance zone covers every range-one tile around this interior goal. */
   static keeperBlocksGoal(pos: RoomPosition): boolean {

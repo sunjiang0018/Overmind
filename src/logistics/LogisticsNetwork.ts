@@ -1,5 +1,6 @@
 import {
   chooseMineTrip,
+  haulLifetime,
   minePickupPriority,
   mineWaitBudget,
   type MineStock,
@@ -465,6 +466,38 @@ export class LogisticsNetwork {
     );
   }
 
+  /** Count a battery supply chain once, including the tick between each intent and its result. */
+  private incomingEnergy(container: StructureContainer, excluded: Zerg): number {
+    let total = 0;
+    // The target index only registers the first leg of a newly assigned task until next tick.
+    for (const truck of this.colony.overlords.logistics.transporters) {
+      if (truck === excluded || truck.spawning) continue;
+      const active = truck.storeIntent ?? truck.memory.task;
+      if (!active) continue;
+      const pickup = active.name === "withdraw" ? active : undefined;
+      // The transfer may have been canceled after the withdrawal succeeded.
+      const delivery = pickup ? (truck.storeIntent ? truck.memory.task : pickup._parent) : active;
+      if (!delivery || delivery._target.ref !== container.id) continue;
+      const carried = truck.store.energy;
+      if (delivery.name === "transferAll" && !delivery.data.skipEnergy) {
+        total += carried;
+        continue;
+      }
+      if (delivery.name !== "transfer" || delivery.data.resourceType !== RESOURCE_ENERGY) continue;
+      let incoming = carried;
+      if (pickup && pickup.data.resourceType === RESOURCE_ENERGY) {
+        const source = this.buffers.find((buffer) => buffer.id === pickup._target.ref);
+        const available = Math.min(truck.store.getFreeCapacity(), source?.store.energy ?? 0);
+        // A fixed-size withdrawal fails if the buffer no longer holds the promised load.
+        const amount = pickup.data.amount ?? available;
+        if (amount <= available) incoming += amount;
+      }
+      const promised = delivery.data.amount ?? incoming;
+      if (promised <= incoming) total += promised;
+    }
+    return total;
+  }
+
   /**
    * Returns the effective amount that a transporter will see upon arrival, accounting for other targeting creeps
    */
@@ -488,13 +521,6 @@ export class LogisticsNetwork {
       LogisticsNetwork.settings.rangeToPathHeuristic *
         roomPositionGetMultiRoomRangeTo(newPos, request.target.pos);
     const predictedDifference = request.dAmountdt * eta; // dAmountdt has same sign as amount
-    // Account for other transporters targeting the target
-    const otherTargetingTransporters = LogisticsNetwork.targetingTransporters(
-      request.target,
-      transporter,
-    );
-    // let closerTargetingTransporters = _.filter(otherTargetingTransporters,
-    // 										   transporter => this.nextAvailability(transporter)[0] < eta);
     if (request.amount > 0) {
       // input state, resources into target
       let predictedAmount = request.amount + predictedDifference;
@@ -512,11 +538,15 @@ export class LogisticsNetwork {
           request.target.store.getCapacity(request.resourceType) ?? 0,
         );
       }
-      // TODO: this is incorrect; should incorporate request amount
-      const resourceInflux = sumBy(
-        otherTargetingTransporters,
-        (other) => other.store[<ResourceConstant>request.resourceType] || 0,
-      );
+      const resourceInflux =
+        request.resourceType === RESOURCE_ENERGY &&
+        "structureType" in request.target &&
+        request.target.structureType === STRUCTURE_CONTAINER
+          ? this.incomingEnergy(request.target, transporter)
+          : sumBy(
+              LogisticsNetwork.targetingTransporters(request.target, transporter),
+              (other) => other.store[<ResourceConstant>request.resourceType] || 0,
+            );
       predictedAmount = Math.max(predictedAmount - resourceInflux, 0);
       return predictedAmount;
     } else {
@@ -530,7 +560,7 @@ export class LogisticsNetwork {
         predictedAmount = clamp(predictedAmount, -limit, 0);
       }
       const resourceOutflux = sumBy(
-        otherTargetingTransporters,
+        LogisticsNetwork.targetingTransporters(request.target, transporter),
         (other) => other.store.getCapacity() - sum(Object.values(other.store)),
       );
       predictedAmount = Math.min(predictedAmount + resourceOutflux, 0);
@@ -560,7 +590,11 @@ export class LogisticsNetwork {
       wanted,
       truck.store.getCapacity(),
       mine.homeDistance,
-      truck.ticksToLive ?? CREEP_LIFE_TIME,
+      haulLifetime(
+        truck.ticksToLive ?? CREEP_LIFE_TIME,
+        mine.homeDistance,
+        container.pos.roomName !== this.colony.name,
+      ),
     );
     if (!waiting) return 0;
     if (
@@ -629,7 +663,11 @@ export class LogisticsNetwork {
     scan: MineScan = {},
   ): MineRoute | undefined {
     const storage = this.colony.storage;
-    const life = transporter.ticksToLive ?? CREEP_LIFE_TIME;
+    const life = haulLifetime(
+      transporter.ticksToLive ?? CREEP_LIFE_TIME,
+      mine.homeDistance,
+      mine.container.pos.roomName !== this.colony.name,
+    );
     // Even a truck already at the mine needs time to collect, return and unload.
     if (!storage || mine.homeDistance + 2 >= life) return;
     const { warehouseSpace, space, cargo, canUnload } = (scan.capacity ??= this.mineCapacity(
@@ -704,7 +742,13 @@ export class LogisticsNetwork {
       if (!stock || isRemoteMiningPaused(target.pos.roomName) || !canWorkKeeperSite(target.pos))
         return;
       const eta = travel(truck.pos, target.pos);
-      if (eta + travel(target.pos, home) + 2 >= (truck.ticksToLive ?? CREEP_LIFE_TIME)) return;
+      const returnTicks = travel(target.pos, home);
+      const life = haulLifetime(
+        truck.ticksToLive ?? CREEP_LIFE_TIME,
+        returnTicks,
+        target.pos.roomName !== home.roomName,
+      );
+      if (eta + returnTicks + 2 >= life) return;
       if ((isTombstone(target) || isRuin(target)) && target.ticksToDecay <= eta) return;
       if (isResource(target) && energy <= eta * Math.ceil(energy / ENERGY_DECAY)) return;
 
@@ -906,7 +950,9 @@ export class LogisticsNetwork {
   }
 
   /** Keep both the stable ranking's winner and the exact route that earned its score. */
-  bestDispatch(transporter: Zerg) {
+  bestDispatch(transporter: Zerg, protectBatteries = false) {
+    let battery: LogisticsRequest | undefined;
+    let batteryRate = 0;
     let best: LogisticsRequest | undefined;
     let mineRoute: MineRoute | undefined;
     let bestRate = NaN;
@@ -918,11 +964,26 @@ export class LogisticsNetwork {
       const rate = request.mine
         ? this.mineRate(request, route)
         : this.resourceChangeRate(transporter, request);
+      if (
+        protectBatteries &&
+        request.amount > 0 &&
+        request.resourceType === RESOURCE_ENERGY &&
+        rate > batteryRate &&
+        (request.target === this.colony.upgradeSite.battery ||
+          this.colony.hatchery?.batteries.some((target) => target === request.target))
+      ) {
+        battery = request;
+        batteryRate = rate;
+      }
       if (!best || rate > bestRate || (Number.isNaN(bestRate) && !Number.isNaN(rate))) {
         best = request;
         bestRate = rate;
         mineRoute = route;
       }
+    }
+    // Only defer a new outbound mine trip. Do not override defense, recovery or local work.
+    if (battery && best?.mine && best.mine.container.pos.roomName !== this.colony.name) {
+      return { request: battery, mineRoute: undefined };
     }
     return { request: best, mineRoute };
   }
@@ -946,7 +1007,8 @@ export class LogisticsNetwork {
     this.cache.nextAvailability.delete(transporter.name);
     this.cache.predictedTransporterCarry.delete(transporter.name);
     // A singleton preference list need not score its request, so its rate cache may not exist yet.
-    this.cache.resourceChangeRate.get(request.id)?.delete(transporter.name);
+    if (request.amount > 0) this.cache.resourceChangeRate.delete(request.id);
+    else this.cache.resourceChangeRate.get(request.id)?.delete(transporter.name);
   }
 
   /**

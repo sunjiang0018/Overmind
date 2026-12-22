@@ -273,7 +273,18 @@ export class Movement {
       delete moveData.path;
     }
 
-    // TODO: repath if you are not on expected next position
+    // The cached string still includes the last move unless it failed.
+    const hauling = creep.memory.role === Roles.transport;
+    const offset = state.stuckCount === 0 ? 1 : 0;
+    if (
+      hauling &&
+      moveData.path &&
+      (moveData.path.length <= offset ||
+        (pathOpts.avoidSK !== false &&
+          MatrixLib.keeperBlocksPath(creep.pos, moveData.path, offset)))
+    ) {
+      delete moveData.path;
+    }
 
     // pathfinding
     let newPath = false;
@@ -292,6 +303,14 @@ export class Movement {
       } else if (isStandardZerg(creep)) {
         if (!pathOpts.terrainCosts) {
           pathOpts.terrainCosts = getTerrainCosts(creep.creep);
+          // Loaded haulers lose ticks off road. Favor travel time over a straighter route.
+          if (
+            hauling &&
+            pathOpts.terrainCosts.plainCost > 1 &&
+            (pathOpts.roadCost === undefined || pathOpts.roadCost === "auto")
+          ) {
+            pathOpts.heuristicWeight ??= 1;
+          }
         }
       } else {
         log.error(`${creep.print} is not Zerg or PowerZerg!`);
@@ -329,6 +348,11 @@ export class Movement {
       return ERR_NO_PATH;
     }
 
+    // Advance past the completed step before inspecting traffic. A failed push must
+    // leave the truck facing the same upcoming step for the next tick's retry.
+    const advance = !newPath && offset === 1;
+    if (hauling && advance) moveData.path = moveData.path.slice(1);
+
     // push creeps out of the way if needed
     if (!opts.noPush) {
       const obstructingCreep = this.findBlockingCreep(creep);
@@ -342,7 +366,7 @@ export class Movement {
     }
 
     // consume path
-    if (state.stuckCount == 0 && !newPath) {
+    if (!hauling && advance) {
       moveData.path = moveData.path.slice(1);
     }
     const nextDirection = parseInt(moveData.path[0], 10) as DirectionConstant;

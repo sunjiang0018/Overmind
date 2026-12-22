@@ -1,4 +1,9 @@
-import { chooseMineTrip, minePickupPriority, mineWaitBudget } from "../src/logistics/minePickup";
+import {
+  chooseMineTrip,
+  haulLifetime,
+  minePickupPriority,
+  mineWaitBudget,
+} from "../src/logistics/minePickup";
 import { createStore } from "./helpers/store";
 import { classMembers, transpile } from "./helpers/source";
 import type { TestScope } from "./helpers/types";
@@ -149,6 +154,7 @@ function transporterHarness(
     `export class Transport {${[
       "ruinOrders",
       "ruinFleetLimit",
+      "hasCappedFleet",
       "init",
       "supplyWithoutStorage",
       "handleTransporter",
@@ -822,6 +828,7 @@ test("remote dispatch sees a same-tick booking, partially loaded trucks and the 
       ...helpers,
       ...constants,
       chooseMineTrip,
+      haulLifetime,
       mineWaitBudget,
       minePickupPriority,
       Game: { time: 10 },

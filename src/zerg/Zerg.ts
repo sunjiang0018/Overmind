@@ -69,6 +69,8 @@ export class Zerg extends AnyZerg {
 
   // Cached properties
   private _task: Task<any> | null;
+  // A successful one-shot task has left the queue, but its store change is still pending.
+  storeIntent?: ProtoTask;
   private _neededBoosts: { [boostResource: string]: number } | undefined;
 
   constructor(creep: Creep, notifyWhenAttacked = true) {
@@ -117,6 +119,7 @@ export class Zerg extends AnyZerg {
       this.roleName = this.memory.role;
       this.spawning = creep.spawning;
       this._task = null;
+      this.storeIntent = undefined;
       this._neededBoosts = undefined;
     } else {
       delete Overmind.zerg[this.name];
@@ -576,7 +579,12 @@ export class Zerg extends AnyZerg {
    * Execute the task you currently have.
    */
   run(): number | undefined {
-    return this.task?.run();
+    const active = this.memory.task;
+    const result = this.task?.run();
+    if (result === OK && (active?.name === "withdraw" || active?.name === "transfer")) {
+      this.storeIntent = active;
+    }
+    return result;
   }
 
   // Colony association ----------------------------------------------------------------------------------------------
