@@ -39,15 +39,19 @@ export type Route = { exit: AnyExitConstant; room: string }[];
 // Cross the patrolled rooms and the central room, avoiding E37N45 and E36N44.
 // Restrict both directions, including civilian construction and guard recall.
 function keaniumRoute(from: string, to: string): Route | undefined {
-  const target = KEANIUM_OUTPOST.room;
-  if (from === to || (from !== target && to !== target) || Game.shard.name !== KEEPER_OUTPOST.shard)
+  const { room: target, stagingRoom } = KEANIUM_OUTPOST;
+  if (
+    from === to ||
+    (from !== target && to !== target && from !== stagingRoom && to !== stagingRoom) ||
+    Game.shard.name !== KEEPER_OUTPOST.shard
+  )
     return;
   const rooms = [
     KEEPER_OUTPOST.defense,
     KEEPER_OUTPOST.mining,
     "E36N46",
     "E36N45",
-    "E35N45",
+    stagingRoom,
     target,
   ];
   const outbound = [

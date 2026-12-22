@@ -1,6 +1,7 @@
 import { Roles, Setups } from "../../creepSetups/setups";
 import {
   getRoomConstructionSites,
+  getRoomDangerousHostiles,
   getRoomDrops,
   getRoomRuins,
   getRoomTombstones,
@@ -9,7 +10,12 @@ import { isTerminalReady, sendTerminalResources } from "../../game/Structures";
 import { OverlordPriority } from "../../priorities/priorities_overlords";
 import { canWorkKeeperSite } from "../../strategy/keeperMining";
 import type { Zerg } from "../../zerg/Zerg";
-import { KEANIUM_OUTPOST, KEEPER_OUTPOST, mineralOutpost } from "../../~settings";
+import {
+  isRemoteMiningPaused,
+  KEANIUM_OUTPOST,
+  KEEPER_OUTPOST,
+  mineralOutpost,
+} from "../../~settings";
 import { ExtractorOverlord } from "./extractor";
 
 // Allow for traffic and replacement spawns on the longer K route.
@@ -240,6 +246,24 @@ export class RotatingMineralOverlord extends ExtractorOverlord {
     } else if (site) this.maintainOutput(unit, site);
   }
 
+  // A brief patrol gap should not undo the entire outbound trip. Keep the last crossing closed.
+  private waitForPatrol(unit: Zerg) {
+    const { stagingRoom } = KEANIUM_OUTPOST;
+    const staging = Game.rooms[stagingRoom];
+    if (
+      this.site !== KEANIUM_OUTPOST ||
+      this.closing ||
+      !this.batch.remaining ||
+      isRemoteMiningPaused(this.pos.roomName) ||
+      unit.pos.roomName === this.pos.roomName ||
+      unit.store.K ||
+      (staging && getRoomDangerousHostiles(staging).length)
+    )
+      return this.returnHome(unit);
+    if (!unit.safelyInRoom(stagingRoom))
+      unit.goToRoom(stagingRoom, { pathOpts: { avoidSK: true } });
+  }
+
   private mine(unit: Zerg, safe: boolean) {
     if (unit.spawning) return;
     const { container, mineral, extractor } = this;
@@ -249,8 +273,8 @@ export class RotatingMineralOverlord extends ExtractorOverlord {
       if (!safe) unit.goToRoom(this.colony.name);
       return;
     }
+    if (!safe) return this.waitForPatrol(unit);
     if (
-      safe &&
       !container &&
       this.site === KEANIUM_OUTPOST &&
       mineral?.mineralAmount &&
@@ -259,7 +283,7 @@ export class RotatingMineralOverlord extends ExtractorOverlord {
     ) {
       return this.mineBeforeContainer(unit, mineral, extractor);
     }
-    if (!safe || !container || !mineral || !extractor || unit.store[this.site.resource]) {
+    if (!container || !mineral || !extractor || unit.store[this.site.resource]) {
       return this.returnHome(unit);
     }
     if (this.closing || !mineral.mineralAmount) {
@@ -313,7 +337,6 @@ export class RotatingMineralOverlord extends ExtractorOverlord {
     const shortLife =
       ttl < this.site.returnTicks + (atHome ? Math.min(this.site.returnTicks, 200) : 0);
     if (
-      !safe ||
       done ||
       shortLife ||
       !unit.store.getFreeCapacity() ||
@@ -325,7 +348,8 @@ export class RotatingMineralOverlord extends ExtractorOverlord {
     const site = this.containerSite;
     const storage = this.colony.storage;
     if (
-      site &&
+      (site || (this.site === KEANIUM_OUTPOST && !this.room && !this.container)) &&
+      !isRemoteMiningPaused(this.pos.roomName) &&
       !this.closing &&
       this.batch.remaining &&
       atHome &&
@@ -335,7 +359,7 @@ export class RotatingMineralOverlord extends ExtractorOverlord {
       const amount = Math.min(
         Math.floor(unit.store.getFreeCapacity() / 2),
         storage.store.energy,
-        site.progressTotal - site.progress,
+        site ? site.progressTotal - site.progress : CONSTRUCTION_COST[STRUCTURE_CONTAINER],
       );
       if (amount > 0) {
         if (!unit.pos.isNearTo(storage)) unit.goTo(storage, { range: 1 });
@@ -343,6 +367,7 @@ export class RotatingMineralOverlord extends ExtractorOverlord {
         return;
       }
     }
+    if (!safe) return this.waitForPatrol(unit);
     if (
       this.site === KEANIUM_OUTPOST &&
       this.container &&

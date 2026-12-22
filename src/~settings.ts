@@ -115,6 +115,7 @@ export const OXYGEN_OUTPOST = {
 
 export const KEANIUM_OUTPOST = {
   room: "E35N44",
+  stagingRoom: "E35N45",
   mineral: { x: 17, y: 34 },
   resource: RESOURCE_KEANIUM,
   returnTicks: 330,

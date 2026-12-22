@@ -658,6 +658,8 @@ test("K uses only the patrolled corridor between each spawn and the mineral in b
     check.deepEqual(route(defense,keanium),[mining,sk,second,"E35N45",keanium]);
     check.deepEqual(route(keanium,mining),["E35N45",second,sk,mining]);
     check.deepEqual(route(second,keanium),["E35N45",keanium]);
+    check.deepEqual(route(mining,"E35N45"),[sk,second,"E35N45"]);
+    check.deepEqual(route("E35N45",mining),[second,sk,mining]);
     check(!Pathing.findPath(pos(mining),pos(oxygen)).route);
     Game.shard.name="shard2";
     check(!Pathing.findPath(pos(mining),pos(keanium)).route);
@@ -836,5 +838,53 @@ test("the K team starts without a container, hands off ore and builds and repair
     tick();check.deepEqual(actions[0],["give",box,"K"]);
     miner.store.K=0;patrols.length=0;order.container=undefined;
     tick();check.equal(requests.length,0);check.deepEqual(actions,[["retreat",mining],["retreat",mining]]);
+  `);
+});
+
+test("the outbound K crew stages outside danger and resumes without recalling empty units across the corridor", () => {
+  scenario(`
+    Game.time=85100000;
+    Memory.rooms[oxygen]={mineralBatch:{completedAt:Game.time-10,regeneratesAt:Game.time+48000}};
+    advanceMineralRotation();
+    const p=pos(keanium,17,34),stage="E35N45",moves=[],requests=[];
+    const patrols=[],site={pos:pos(keanium,16,34),structureType:STRUCTURE_CONTAINER,progress:386,progressTotal:5000};
+    const room=Game.rooms[keanium]={name:keanium,memory:Memory.rooms[keanium],
+      find:t=>t===FIND_MY_CREEPS?patrols:t===FIND_MY_CONSTRUCTION_SITES?[site]:[]};
+    p.createFlag("skK",COLOR_PURPLE,COLOR_YELLOW);
+    const unit=(name,roomName)=>({memory:{},pos:pos(roomName),store:{K:0,energy:0,getFreeCapacity:()=>100},
+      safelyInRoom(r){return this.pos.roomName===r && this.pos.x>0},
+      goToRoom:r=>moves.push([name,r]),goTo:o=>moves.push([name,(o.pos??o).roomName]),
+      withdraw:()=>moves.push([name,"energy"])});
+    const miner=unit("miner",sk),truck=unit("truck",mining);
+    mine.storage.store={energy:45000};mine.spawns=[mine.storage];
+    const order=Object.assign(Object.create(RotatingMineralOverlord.prototype),{
+      colony:mine,pos:p,room,extractor:{cooldown:0},mineral:{pos:p,mineralType:"K",mineralAmount:70000},
+      drones:[miner],carriers:[truck],wishlist:(n,s)=>requests.push(s.role)
+    });
+    const tick=()=>{Game.time++;moves.length=requests.length=0;order.init();order.run()};
+    tick();check.deepEqual(moves,[["miner",stage],["truck","energy"]]);check(!requests.length);
+    order.room=undefined;
+    tick();check.deepEqual(moves,[["miner",stage],["truck","energy"]]);
+    truck.store.energy=50;
+    tick();check.deepEqual(moves,[["miner",stage],["truck",stage]]);
+    miner.pos=pos(stage);truck.pos=pos(stage,0,24);
+    tick();check.deepEqual(moves,[["truck",stage]]);
+    truck.pos=pos(stage);
+    tick();check(!moves.length);
+    order.room=room;
+    patrols.push({memory:{C:defense,O:"skK>sourceReaper"},getActiveBodyparts:()=>20});
+    tick();check.deepEqual(moves,[["miner",keanium],["truck",keanium]]);
+    patrols.length=0;truck.store.K=20;mine.terminal={pos:pos(mining),store:{getFreeCapacity:()=>2000}};
+    tick();check.deepEqual(moves,[["truck",mining]]);
+    truck.store.K=0;truck.ticksToLive=100;
+    tick();check.deepEqual(moves,[["truck",mining]]);
+    truck.ticksToLive=1200;
+    Game.rooms[stage]={name:stage,find:t=>t===FIND_HOSTILE_CREEPS?[{
+      owner:{username:"enemy"},body:[{type:ATTACK,hits:100}],getActiveBodyparts:t=>+(t===ATTACK)
+    }]:[]};
+    tick();check.deepEqual(moves,[["miner",mining],["truck",mining]]);
+    delete Game.rooms[stage];
+    Game.time=room.memory.mineralBatch.stopAt;
+    tick();check.deepEqual(moves,[["miner",mining],["truck",mining]]);
   `);
 });
