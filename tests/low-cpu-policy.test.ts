@@ -131,6 +131,7 @@ test("routine directive checks are spaced out while home defense and bootstrappi
   const context: TestScope = scheduleContext();
   const colony = { name: "E58S42" };
   let highwayScans = 0;
+  evaluate(fs.readFileSync("src/strategy/highwayMining.ts", "utf8"), context);
   Object.assign(context, {
     LATEST_BUILD_TICK: -1,
     getAllColonies: () => [colony],
@@ -165,7 +166,7 @@ test("routine directive checks are spaced out while home defense and bootstrappi
   }
   for (let tick = 0; tick < 100; tick++) {
     context.Game.time = tick;
-    context.Game.cpu = { bucket: tick < 75 ? 9000 : 8000 };
+    context.Game.cpu = { bucket: tick < 75 ? 9000 : 4000 };
     context.Memory.settings.depositCollection.enabled = tick >= 25;
     context.Memory.settings.powerCollection.enabled = tick >= 50;
     subject.placeDirectives();

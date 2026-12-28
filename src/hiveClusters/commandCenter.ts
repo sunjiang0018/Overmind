@@ -21,7 +21,11 @@ import { Mem } from "../memory/Memory";
 import { CommandCenterOverlord } from "../overlords/core/manager";
 import { Priority } from "../priorities/priorities";
 import { profile } from "../profiler/decorator";
-import { nextHighwayObservation } from "../strategy/highwayMining";
+import {
+  depositScanSettings,
+  nextHighwayObservation,
+  powerBankScanSettings,
+} from "../strategy/highwayMining";
 import { Cartographer } from "../utilities/Cartographer";
 import { HiveCluster } from "./_HiveCluster";
 import { compact } from "es-toolkit";
@@ -248,12 +252,11 @@ export class CommandCenter extends HiveCluster {
         this.observer.observeRoom(roomToObserve);
         return;
       }
-      const { powerCollection: power, depositCollection: deposits } = Memory.settings;
       const radius = Math.max(
-        power.enabled ? power.maxRange : 0,
-        deposits.enabled ? deposits.maxRange : 0,
+        powerBankScanSettings()?.maxRange ?? 0,
+        depositScanSettings()?.maxRange ?? 0,
       );
-      if (radius && Game.cpu.bucket > 8000 && this.observer.my && this.observer.isActive()) {
+      if (radius && this.observer.my && this.observer.isActive()) {
         const target = nextHighwayObservation(this.colony.name, radius);
         if (target) this.observer.observeRoom(target);
       }

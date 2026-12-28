@@ -3,6 +3,16 @@ import { Cartographer, ROOMTYPE_ALLEY, ROOMTYPE_CROSSROAD } from "../utilities/C
 
 export const highwayMineRCL = 7;
 
+export function powerBankScanSettings() {
+  const settings = Memory.settings.powerCollection;
+  return settings.enabled && Game.cpu.bucket > 4000 ? settings : undefined;
+}
+
+export function depositScanSettings() {
+  const settings = Memory.settings.depositCollection;
+  return settings.enabled && Game.cpu.bucket > 8000 ? settings : undefined;
+}
+
 export function canSendHighwayCrew(colony: Colony): boolean {
   const { state, level, spawns, hatchery, storage, terminal } = colony;
   return (

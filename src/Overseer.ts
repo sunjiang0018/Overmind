@@ -45,7 +45,12 @@ import { Pathing } from "./movement/Pathing";
 import { Overlord } from "./overlords/Overlord";
 import { profile } from "./profiler/decorator";
 import { CombatPlanner } from "./strategy/CombatPlanner";
-import { canSendHighwayCrew, isHighway } from "./strategy/highwayMining";
+import {
+  canSendHighwayCrew,
+  depositScanSettings,
+  isHighway,
+  powerBankScanSettings,
+} from "./strategy/highwayMining";
 import { colonySafeModeReason } from "./strategy/colonyDefense";
 import {
   advanceKeeperMining,
@@ -432,13 +437,14 @@ export class Overseer implements IOverseer {
 
   /** One observer sighting can reveal either kind of highway resource for only a single tick. */
   private handleHighwayMining(colonies: Colony[]) {
-    const { powerCollection: power, depositCollection: deposits } = Memory.settings;
-    if (Game.cpu.bucket <= 8000 || (!power.enabled && !deposits.enabled)) return;
+    const power = powerBankScanSettings();
+    const deposits = depositScanSettings();
+    if (!power && !deposits) return;
     let drilling: Set<string> | undefined;
     let collecting: Set<string> | undefined;
     for (const room of getAllRooms()) {
       if (!isHighway(room.name)) continue;
-      if (power.enabled) {
+      if (power) {
         for (const bank of getRoomPowerBanks(room)) {
           if (
             bank.ticksToDecay <= 4000 ||
@@ -453,7 +459,7 @@ export class Overseer implements IOverseer {
           this.dispatchHighwayMine(colonies, drilling, bank, power.maxRange, DirectivePowerMine);
         }
       }
-      if (deposits.enabled) {
+      if (deposits) {
         for (const deposit of room.find(FIND_DEPOSITS)) {
           if (
             deposit.lastCooldown > deposits.maxCooldown ||

@@ -122,6 +122,42 @@ test("deposit-only observation and discovery require a safe reachable site and a
   assert.equal(Game.flags[flag.name], undefined);
 });
 
+test("power scans do not widen to deposit range or dispatch deposits until bucket exceeds 8000", () => {
+  const { Game, Memory, settings, CommandCenter, colony, objects, bank, pos, target, scan, c } =
+    scenario();
+  const seen: string[] = [];
+  const center = Object.assign(Object.create(CommandCenter.prototype), {
+    colony,
+    pos: colony.pos,
+    observer: { my: true, isActive: () => true, observeRoom: (room: string) => seen.push(room) },
+  });
+  Game.time = 1200;
+  Game.cpu.bucket = 8000;
+  settings.enabled = true;
+  settings.maxRange = 5;
+  center.runObserver();
+  assert.equal(seen.length, 0);
+
+  Memory.settings.powerCollection.enabled = true;
+  Memory.settings.powerCollection.maxRange = 2;
+  objects.bank = { ...bank, pos: pos(target, 12) };
+  for (let i = 0; i < 10; i++) {
+    center.runObserver();
+    Game.time++;
+  }
+  assert.equal(seen.length, 10);
+  // E40N44 through E40N48 are the only highway rooms within two rooms of E38N46.
+  assert.ok(seen.every((room) => /^E40N4[4-8]$/.test(room)));
+  scan();
+  assert.deepEqual(
+    Object.values<TestScope>(Game.flags).map((f) => f.secondaryColor),
+    [c.COLOR_RED],
+  );
+  Game.cpu.bucket = 8001;
+  scan();
+  assert.ok(Object.values<TestScope>(Game.flags).some((f) => f.secondaryColor === c.COLOR_GREEN));
+});
+
 test("a blind manual flag uses an observer or scout, survives lost vision and harvests only when ready", () => {
   const { Game, colony, target, site, register, tick, Roles, unit, actions, deposit, queue, c } =
     scenario();

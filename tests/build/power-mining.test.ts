@@ -24,17 +24,23 @@ test("idle observer scans highways, explicit requests win, and a single visible 
   center.runObserver();
   assert.equal(seen.length, 0);
   Memory.settings.powerCollection.enabled = true;
+  const scan = () => Overmind.overseer.handleHighwayMining([colony]);
+  Game.cpu.bucket = 4000;
+  center.runObserver();
+  scan();
+  assert.equal(seen.length, 0);
+  assert.equal(Object.keys(Game.flags).length, 0);
   center.requestRoomObservation("E37N47");
   center.runObserver();
   assert.deepEqual(seen, ["E37N47"]);
   center.observeRoom = undefined;
+  Game.cpu.bucket = 4001;
   for (let i = 0; i < 80; i++) {
     Game.time++;
     center.runObserver();
   }
   assert.ok(seen.includes(target));
   assert.equal(seen.length, 81);
-  const scan = () => Overmind.overseer.handleHighwayMining([colony]);
   colony.state.bootstrapping = true;
   scan();
   colony.state.bootstrapping = false;
