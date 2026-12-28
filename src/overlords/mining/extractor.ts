@@ -15,7 +15,11 @@ import { DirectiveExtract } from "../../directives/resource/extract";
 import { Pathing } from "../../movement/Pathing";
 import { OverlordPriority } from "../../priorities/priorities_overlords";
 import { profile } from "../../profiler/decorator";
-import { canWorkKeeperSite, retreatFromKeeperSite } from "../../strategy/keeperMining";
+import {
+  avoidMiningDanger,
+  canWorkKeeperSite,
+  retreatFromKeeperSite,
+} from "../../strategy/keeperMining";
 import { Zerg } from "../../zerg/Zerg";
 import { isManagedKeeperRoom } from "../../~settings";
 import { Overlord } from "../Overlord";
@@ -140,7 +144,7 @@ export class ExtractorOverlord extends Overlord {
 
   private handleDrone(drone: Zerg) {
     // Stay safe out there!
-    if (drone.avoidDanger({ timer: 10, dropEnergy: true })) {
+    if (avoidMiningDanger(this.pos, drone)) {
       return;
     }
     // Ensure you are in the assigned room

@@ -326,7 +326,7 @@ test("cleared sites create three energy mines and a mineral extractor with local
     check.equal(queue.length,0);
     check.equal(outputs.length,1);
     const retreats=[];
-    const drone={safelyInRoom:()=>false,goToRoom:r=>retreats.push(r)};
+    const drone={pos:site.pos,safelyInRoom:()=>false,goToRoom:r=>retreats.push(r)};
     site.miners=[drone];
     extract.drones=[drone];
     site.run();
@@ -1001,5 +1001,112 @@ test("a local K patrol lets the crew work beside a contested container outside m
     tick();check.deepEqual(moves,[mining,mining]);
     patrol.pos=pos(keanium,19,31);enemies.push({...hostile,owner:{username:"Source Keeper"}});
     tick();check.deepEqual(moves,[mining,mining]);
+  `);
+});
+
+test("a covered miner dodges a spawning lair locally and resumes mining with a wound", () => {
+  scenario(`
+    const p=pos(sk,33,7), spot=pos(sk,32,8), actions=[];
+    const hostiles=[], crew=[];
+    const room=Game.rooms[sk]={name:sk,memory:{},find:t=>t===FIND_MY_CREEPS?crew:
+      t===FIND_HOSTILE_CREEPS?hostiles:t===FIND_STRUCTURES?[lair]:[]};
+    const lair=objects.lair={id:"lair",structureType:STRUCTURE_KEEPER_LAIR,pos:pos(sk,32,5),ticksToSpawn:8,room};
+    pos(sk).createFlag("patrol",COLOR_PURPLE,COLOR_YELLOW);
+    p.createFlag("mine",COLOR_YELLOW,COLOR_YELLOW);
+    const patrol={pos:pos(sk,32,6),memory:{C:mining,O:"patrol>sourceReaper"},hits:5000,hitsMax:5000,
+      getActiveBodyparts:()=>5};
+    const miner={pos:spot,room,hits:2000,hitsMax:2000,store:{energy:0},
+      memory:{C:mining,O:"mine>mine",role:Roles.drone,_go:{path:"old"}},
+      safelyInRoom:()=>false,goToRoom:n=>actions.push(n),move:d=>actions.push(d),
+      goTo:(o,opts)=>actions.push([o,opts.range]),avoidDanger(){actions.push("generic");return true},
+      harvest(){actions.push("harvest");return OK},getActiveBodyparts:()=>5};
+    crew.push(patrol,miner);
+    const site=Object.assign(Object.create(MiningOverlord.prototype),{pos:p,room,mode:"SK",memory:{},colony:mine,
+      miners:[miner],harvestPos:spot,source:{pos:p,energy:3000},container:{hits:1,hitsMax:1},
+      addRemoveContainer(){},suicideOldMiners(){}});
+    const tick=()=>{Game.time++;actions.length=0;site.run();return actions};
+    spot.getDirectionTo=()=>BOTTOM;
+    Pathing.findFleePath=(start,targets,opts)=>{
+      check.equal(start,spot);check(targets.includes(lair));check(opts.blockExits);check(opts.blockCreeps);
+      return {path:[pos(sk,32,9)]}
+    };
+    check.deepEqual(tick(),[BOTTOM]);
+    check(!miner.memory._go);
+    miner.pos=pos(sk,32,12);
+    check.deepEqual(tick(),[]);
+    lair.ticksToSpawn=undefined;
+    hostiles.push({owner:{username:"Source Keeper"},pos:lair.pos,body:[{type:ATTACK,hits:100}]});
+    check.deepEqual(tick(),[]);
+    hostiles.length=0;lair.ticksToSpawn=299;
+    patrol.hits=2400;
+    miner.hits=1750;miner.memory.avoidDanger={timer:7,fallback:mining};
+    check.deepEqual(tick(),[[spot,0]]);
+    miner.pos=spot;
+    check.deepEqual(tick(),["harvest"]);
+    check(!miner.memory.avoidDanger);
+    patrol.hits=5000;patrol.pos=pos(sk,32,4);
+    check.deepEqual(tick(),[[patrol,1]]);
+    miner.hits=2000;
+    check.deepEqual(tick(),["harvest"]);
+    miner.hits=940;
+    check.deepEqual(tick(),["generic"]);
+    lair.ticksToSpawn=8;
+    check.deepEqual(tick(),[mining]);
+    lair.ticksToSpawn=220;
+    miner.hits=1750;
+    patrol.getActiveBodyparts=part=>part===HEAL?0:5;
+    check.deepEqual(tick(),["generic"]);
+    patrol.getActiveBodyparts=()=>5;
+    hostiles.push({owner:{username:"Invader"},pos:pos(sk,40,40),body:[{type:ATTACK,hits:100}]});
+    check.deepEqual(tick(),[mining]);
+    hostiles[0].owner.username="enemy";
+    check.deepEqual(tick(),[mining]);
+    hostiles.length=0;
+    crew.shift();
+    check.deepEqual(tick(),[mining]);
+  `);
+});
+
+test("local healing uses spare patrol actions without changing combat, self-healing or the next lair", () => {
+  scenario(`
+    const enemies=[],crew=[],actions=[];
+    const room=Game.rooms[sk]={name:sk,find:t=>t===FIND_MY_CREEPS?crew:t===FIND_HOSTILE_CREEPS?enemies:[]};
+    const lair={pos:pos(sk,10,10),ticksToSpawn:75};
+    pos(sk,12,10).createFlag("mine",COLOR_YELLOW,COLOR_YELLOW);
+    pos(second,5,11).createFlag("other",COLOR_YELLOW,COLOR_YELLOW);
+    const unit=(ref,x)=>({memory:{C:mining,O:ref,role:Roles.drone},pos:pos(sk,x,11),hits:1600,hitsMax:2000});
+    const worker=unit("mine>mine",11);
+    crew.push(unit("other>mine",11),{...unit("mine>mineral",11),memory:{C:mining,O:"mine>mineral",role:Roles.transport}},worker);
+    const reaper={room,pos:pos(sk,10,11),hits:5000,hitsMax:5000,
+      getActiveBodyparts:()=>5,canExecute:()=>true,goTo:t=>actions.push(t),
+      healSelfIfPossible(){if(this.hits<this.hitsMax)actions.push("self")},
+      heal:t=>actions.push(["heal",t]),rangedHeal:t=>actions.push(["ranged",t]),
+      move(){},attack:t=>actions.push(["attack",t])};
+    reaper.pos.getDirectionTo=()=>RIGHT;
+    const patrol=Object.assign(Object.create(SourceReaperOverlord.prototype),{pos:lair.pos,room,colony:mine,targetLair:lair});
+    const tick=()=>{Game.time++;actions.length=0;patrol.handleReaper(reaper);return actions};
+    check.deepEqual(tick(),[lair,["heal",worker]]);
+    worker.pos=pos(sk,13,11);
+    check.deepEqual(tick(),[lair,["ranged",worker]]);
+    reaper.hits=4800;
+    check.deepEqual(tick(),[lair,"self"]);
+    reaper.hits=5000;
+    const enemy={owner:{username:"Source Keeper"},pos:pos(sk,11,11),body:[{type:ATTACK,hits:100}]};
+    enemies.push(enemy);
+    check.deepEqual(tick(),[["attack",enemy]]);
+    enemy.pos=pos(sk,13,10);
+    check.deepEqual(tick(),[enemy]);
+    enemies.pop();
+    lair.ticksToSpawn=3;
+    check.deepEqual(tick(),[lair]);
+    lair.ticksToSpawn=40;
+    worker.pos=pos(sk,14,11);
+    check.deepEqual(tick(),[lair]);
+    worker.pos=pos(sk,11,11);
+    reaper.canExecute=()=>false;
+    check.deepEqual(tick(),[lair]);
+    reaper.canExecute=()=>true;
+    Game.shard.name="shard2";
+    check.deepEqual(tick(),[lair]);
   `);
 });

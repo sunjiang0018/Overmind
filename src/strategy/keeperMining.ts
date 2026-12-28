@@ -4,9 +4,12 @@ import {
   getRoomDangerousPlayerHostiles,
   getRoomFleeDefaults,
   getRoomInvaders,
+  getRoomOutpostHostiles,
 } from "../game/Room";
 import { MEM } from "../memory/MemoryKeys";
-import { getRoomMineral } from "../game/RoomStructures";
+import { isPositionOnEdge } from "../game/RoomPosition";
+import { getRoomKeeperLairs, getRoomMineral } from "../game/RoomStructures";
+import { Pathing } from "../movement/Pathing";
 import type { Zerg } from "../zerg/Zerg";
 import {
   isRemoteMiningPaused,
@@ -123,6 +126,19 @@ export function advanceKeeperMining(colony: Colony): void {
   }
 }
 
+// A patrol crossing one outpost en route to another only covers its own room.
+function isLocalPatrol(creep: Creep, roomName: string): boolean {
+  const ref = creep.memory[MEM.OVERLORD];
+  if (creep.memory[MEM.COLONY] !== KEEPER_OUTPOST.home || !ref?.endsWith(">sourceReaper"))
+    return false;
+  const flag = Game.flags[ref.slice(0, -">sourceReaper".length)];
+  return (
+    !!flag &&
+    (flag.memory.setPos ?? flag.pos).roomName === roomName &&
+    creep.getActiveBodyparts(ATTACK) > 0
+  );
+}
+
 /** Open each site independently as the patrol clears it, including after a loss of vision. */
 export function canWorkKeeperSite(pos: RoomPosition, screenedMelee?: Creep): boolean {
   if (!isManagedKeeperRoom(pos.roomName)) return true;
@@ -135,19 +151,9 @@ export function canWorkKeeperSite(pos: RoomPosition, screenedMelee?: Creep): boo
   const room = Game.rooms[pos.roomName];
   return (
     !!room &&
-    getRoomCreeps(room).some((creep) => {
-      const ref = creep.memory[MEM.OVERLORD];
-      if (creep.memory[MEM.COLONY] !== KEEPER_OUTPOST.home || !ref?.endsWith(">sourceReaper"))
-        return false;
-      // A patrol crossing the first outpost on its way to the second cannot cover both.
-      const flag = Game.flags[ref.slice(0, -">sourceReaper".length)];
-      return (
-        flag &&
-        (flag.memory.setPos ?? flag.pos).roomName === pos.roomName &&
-        (!screenedMelee || pos.inRangeTo(creep, 5)) &&
-        creep.getActiveBodyparts(ATTACK) > 0
-      );
-    }) &&
+    getRoomCreeps(room).some(
+      (creep) => isLocalPatrol(creep, room.name) && (!screenedMelee || pos.inRangeTo(creep, 5)),
+    ) &&
     !getRoomInvaders(room).length &&
     !getRoomDangerousPlayerHostiles(room).some((enemy) => enemy !== screenedMelee) &&
     !getRoomFleeDefaults(room).some(
@@ -156,10 +162,92 @@ export function canWorkKeeperSite(pos: RoomPosition, screenedMelee?: Creep): boo
   );
 }
 
+/** Flee the lair before it spawns, then wait outside the danger radius inside this room. */
+function dodgeKeeper(miner: Zerg, room: Room, radius: number): boolean {
+  const threats = getRoomFleeDefaults(room);
+  if (!threats.some((threat) => miner.pos.inRangeTo(threat, radius))) return false;
+  delete miner.memory._go;
+  if (!miner.fatigue) {
+    // Do not block the very tiles the miner must cross to escape.
+    const step = Pathing.findFleePath(miner.pos, threats, {
+      fleeRange: 6,
+      blockExits: true,
+      blockCreeps: true,
+      avoidSK: false,
+    }).path[0];
+    if (step && !isPositionOnEdge(step)) miner.move(miner.pos.getDirectionTo(step));
+  }
+  return true;
+}
+
+/** Only a temporary Keeper hazard under patrol cover allows local shelter. */
+export function shelterFromKeeper(site: RoomPosition, miner: Zerg): boolean {
+  const room = Game.rooms[site.roomName];
+  if (
+    !room ||
+    !isManagedKeeperRoom(site.roomName) ||
+    isRemoteMiningPaused(site.roomName) ||
+    miner.pos.roomName !== site.roomName ||
+    miner.hits < miner.hitsMax / 2 ||
+    getRoomInvaders(room).length ||
+    getRoomDangerousPlayerHostiles(room).length ||
+    !getRoomCreeps(room).some((unit) => isLocalPatrol(unit, room.name)) ||
+    !getRoomFleeDefaults(room).some((threat) => site.inRangeTo(threat, 5))
+  )
+    return false;
+  delete miner.memory.avoidDanger;
+  dodgeKeeper(miner, room, 5);
+  return true;
+}
+
+/** Called only for open sites. A light wound does not prevent working under patrol cover. */
+export function avoidMiningDanger(site: RoomPosition, miner: Zerg): boolean {
+  if (
+    !isManagedKeeperRoom(site.roomName) ||
+    miner.pos.roomName !== site.roomName ||
+    miner.hits < miner.hitsMax / 2
+  )
+    return miner.avoidDanger({ timer: 10, dropEnergy: true });
+
+  const room = Game.rooms[site.roomName];
+  // Open sites may require passing another lair. Match the pathfinder's Keeper exclusion radius.
+  if (dodgeKeeper(miner, room, 3)) return true;
+  if (miner.hits === miner.hitsMax) {
+    delete miner.memory.avoidDanger;
+    return false;
+  }
+
+  const patrol = getRoomCreeps(room).find(
+    (unit) => isLocalPatrol(unit, room.name) && unit.getActiveBodyparts(HEAL) > 0,
+  );
+  if (!patrol) return miner.avoidDanger({ timer: 10, dropEnergy: true });
+  delete miner.memory.avoidDanger;
+  // The miner meets a healthy guard already camping its own lair. Never chase a moving patrol.
+  if (
+    patrol.hits === patrol.hitsMax &&
+    miner.pos.inRangeTo(patrol, 7) &&
+    !getRoomOutpostHostiles(room).length &&
+    (!miner.pos.inRangeTo(patrol, 3) || !miner.pos.isNearTo(site)) &&
+    getRoomKeeperLairs(room).some(
+      (lair) =>
+        (lair.ticksToSpawn ?? 0) > 20 && lair.pos.isNearTo(patrol) && site.inRangeTo(lair, 5),
+    )
+  ) {
+    if (!miner.pos.isNearTo(patrol))
+      miner.goTo(patrol, {
+        range: 1,
+        pathOpts: { maxRooms: 1, blockExits: true, blockCreeps: true, avoidSK: true },
+      });
+    return true;
+  }
+  return false;
+}
+
 export function retreatFromKeeperSite(pos: RoomPosition, drones: Zerg[], home: string): boolean {
   if (canWorkKeeperSite(pos)) return false;
   for (const drone of drones) {
-    if (!drone.spawning && !drone.safelyInRoom(home)) drone.goToRoom(home);
+    if (!drone.spawning && !drone.safelyInRoom(home) && !shelterFromKeeper(pos, drone))
+      drone.goToRoom(home);
   }
   return true;
 }

@@ -5,13 +5,20 @@ import {
   isPositionOnEdge,
   roomPositionFindClosestByLimitedRange,
 } from "../../game/RoomPosition";
-import { getRoomHostiles, getRoomInvaders, getRoomSourceKeepers } from "../../game/Room";
+import {
+  getRoomCreeps,
+  getRoomHostiles,
+  getRoomInvaders,
+  getRoomOutpostHostiles,
+  getRoomSourceKeepers,
+} from "../../game/Room";
 import { getRoomKeeperLairs } from "../../game/RoomStructures";
 import { debug, log } from "../../console/log";
 import { CombatSetups, Roles } from "../../creepSetups/setups";
 import { DirectiveSKOutpost } from "../../directives/colony/outpostSK";
 import { RoomIntel } from "../../intel/RoomIntel";
 import { Mem } from "../../memory/Memory";
+import { MEM } from "../../memory/MemoryKeys";
 import { Movement } from "../../movement/Movement";
 import { OverlordPriority } from "../../priorities/priorities_overlords";
 import { profile } from "../../profiler/decorator";
@@ -110,6 +117,37 @@ export class SourceReaperOverlord extends CombatOverlord {
     this.wishlist(defenderAmount, CombatSetups.hydralisks.sourceKeeper);
   }
 
+  /** Spend only an unused heal action. The patrol never changes its path for a patient. */
+  private healNearbyMiner(reaper: CombatZerg) {
+    const room = reaper.room;
+    if (
+      reaper.hits < reaper.hitsMax ||
+      !isManagedKeeperRoom(room.name) ||
+      (this.targetLair?.ticksToSpawn ?? 0) <= 10 ||
+      getRoomOutpostHostiles(room).length
+    )
+      return;
+    let patient: Creep | undefined;
+    for (const creep of getRoomCreeps(room)) {
+      if (
+        creep.memory.role !== Roles.drone ||
+        creep.memory[MEM.COLONY] !== this.colony.name ||
+        (creep.hitsPredicted ?? creep.hits) >= creep.hitsMax ||
+        !reaper.pos.inRangeTo(creep, 3)
+      )
+        continue;
+      const ref = creep.memory[MEM.OVERLORD];
+      if (!ref || !(ref.endsWith(">mine") || ref.endsWith(">mineral"))) continue;
+      const flag = Game.flags[ref.slice(0, ref.lastIndexOf(">"))];
+      if (!flag || (flag.memory.setPos ?? flag.pos).roomName !== room.name) continue;
+      if (!patient || creep.hits / creep.hitsMax < patient.hits / patient.hitsMax) patient = creep;
+    }
+    if (!patient || !reaper.getActiveBodyparts(HEAL)) return;
+    if (reaper.pos.isNearTo(patient)) {
+      if (reaper.canExecute("heal")) reaper.heal(patient);
+    } else if (reaper.canExecute("rangedHeal")) reaper.rangedHeal(patient);
+  }
+
   private handleReaper(reaper: CombatZerg) {
     const moveOpts: any = { pathOpts: { avoidSK: false } };
 
@@ -184,6 +222,8 @@ export class SourceReaperOverlord extends CombatOverlord {
         } else {
           // travel to next lair
           reaper.goTo(this.targetLair, { range: 1, pathOpts: moveOpts.pathOpts });
+          if (reaper.healSelfIfPossible() === undefined) this.healNearbyMiner(reaper);
+          return;
         }
       }
       reaper.healSelfIfPossible();

@@ -13,7 +13,11 @@ import {
 } from "../../game/RoomPosition";
 import { isTerminalReady, sendTerminalResources } from "../../game/Structures";
 import { OverlordPriority } from "../../priorities/priorities_overlords";
-import { canWorkKeeperSite } from "../../strategy/keeperMining";
+import {
+  avoidMiningDanger,
+  canWorkKeeperSite,
+  shelterFromKeeper,
+} from "../../strategy/keeperMining";
 import type { Zerg } from "../../zerg/Zerg";
 import { isRemoteMiningPaused, KEANIUM_OUTPOST, mineralOutpost } from "../../~settings";
 import { ExtractorOverlord } from "./extractor";
@@ -293,11 +297,17 @@ export class RotatingMineralOverlord extends ExtractorOverlord {
   private mine(unit: Zerg, safe: boolean, access?: GuardedAccess) {
     if (unit.spawning) return;
     const { container, mineral, extractor } = this;
+    const onShift =
+      !this.closing && mineral?.mineralType === this.site.resource && mineral.mineralAmount > 0;
     if (unit.store[this.site.resource] && container && unit.pos.isNearTo(container)) {
       // A movement intent can run alongside the previous tick's harvest transfer.
       unit.transfer(container, this.site.resource);
-      if (!safe) unit.goToRoom(this.colony.name);
+      if (!safe && !(onShift && shelterFromKeeper(this.pos, unit))) unit.goToRoom(this.colony.name);
       return;
+    }
+    if (onShift && !access && unit.pos.roomName === this.pos.roomName) {
+      if (!safe && shelterFromKeeper(this.pos, unit)) return;
+      if (safe && unit.hits < unit.hitsMax && avoidMiningDanger(this.pos, unit)) return;
     }
     if (!safe) return this.waitForPatrol(unit);
     if (

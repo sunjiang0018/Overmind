@@ -25,7 +25,11 @@ import { DirectiveHarvest } from "../../directives/resource/harvest";
 import { Pathing } from "../../movement/Pathing";
 import { OverlordPriority } from "../../priorities/priorities_overlords";
 import { profile } from "../../profiler/decorator";
-import { canWorkKeeperSite, retreatFromKeeperSite } from "../../strategy/keeperMining";
+import {
+  avoidMiningDanger,
+  canWorkKeeperSite,
+  retreatFromKeeperSite,
+} from "../../strategy/keeperMining";
 import { Cartographer, ROOMTYPE_SOURCEKEEPER } from "../../utilities/Cartographer";
 import { getCacheExpiration } from "../../utilities/utils";
 import { Zerg } from "../../zerg/Zerg";
@@ -899,7 +903,7 @@ export class MiningOverlord extends Overlord {
 
   private handleMiner(miner: Zerg) {
     // Stay safe out there!
-    if (miner.avoidDanger({ timer: 10, dropEnergy: true })) {
+    if (avoidMiningDanger(this.pos, miner)) {
       return;
     }
 
