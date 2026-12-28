@@ -389,10 +389,16 @@ export class RoomPlanner {
     }
   }
 
-  /** Keep the factory through RCL8 and move only the future southern tower. */
+  /** Apply room-specific factory placements without modifying the shared bunker layout. */
   private bunkerBuildings(level: number): BuildingPlannerOutput["buildings"] {
     const buildings = bunkerLayout[level]!.buildings;
-    if (level < 7 || !isRcl7SupportTarget(this.colony.name)) return buildings;
+    if (level < 7) return buildings;
+    if (this.colony.name === "E38N46" && Game.shard.name === "shard3") {
+      // The bunker anchor at (34,18) translates this slot to (29,22).
+      return { ...buildings, [STRUCTURE_FACTORY]: { pos: [{ x: 20, y: 29 }] } };
+    }
+    if (!isRcl7SupportTarget(this.colony.name)) return buildings;
+    // E37N46 uses the southern tower slot and moves that tower at RCL8.
     const { factory, rcl8Tower } = RCL7_SUPPORT;
     const towers = buildings[STRUCTURE_TOWER].pos.map((pos) =>
       pos.x === factory.x && pos.y === factory.y ? rcl8Tower : pos,

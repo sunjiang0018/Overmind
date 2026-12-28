@@ -126,6 +126,36 @@ test("E38N46 donates only spare spawn capacity and the two workers refuel in E37
   `);
 });
 
+test("E38N46 keeps its factory site on a bunker recheck without changing the shared layout", () => {
+  scenario(`
+    const center = new RoomPosition(34, 18, donorName);
+    const factory = new RoomPosition(29, 22, donorName);
+    const removed = [];
+    const site = pos => ({pos, structureType: STRUCTURE_FACTORY, owner: {username: MY_USERNAME},
+      remove: () => removed.push(pos)});
+    const misplaced = new RoomPosition(30, 23, donorName);
+    donor.room.find = type => type === FIND_CONSTRUCTION_SITES ? [site(factory), site(misplaced)] : [];
+    donor.memory = {roomPlanner: {active: false, bunkerData: {anchor: center}}};
+    donor.level = donor.controller.level = 8;
+    const home = new RoomPlanner(donor);
+    home.removeMisplacedConstructionSites();
+    check.deepEqual(removed, [misplaced]);
+    check(!home.getStructureMapForBunkerAt(center, 6).factory);
+    for (const level of [7, 8]) {
+      const map = home.getStructureMapForBunkerAt(center, level);
+      check.equal(map.factory.length, 1);
+      check(map.factory[0].isEqualTo(factory));
+      check.equal(Object.values(map).flat().filter(p => p.isEqualTo(factory)).length, 1);
+      check(home.getBunkerStructurePlacement(STRUCTURE_FACTORY, center, level)[0].isEqualTo(factory));
+    }
+    const neighbor = new RoomPlanner({name: "E37N48", memory: {}});
+    check(!neighbor.getStructureMapForBunkerAt({x: 28, y: 8}, 8).factory);
+    check(planner.getStructureMapForBunkerAt(anchor, 8).factory[0].isEqualTo(pos(24, 25)));
+    Game.shard.name = "shard2";
+    check(!home.getStructureMapForBunkerAt(center, 8).factory);
+  `);
+});
+
 test("the planned RCL7 buildings fit the RCL8 bunker and finish across multiple construction batches", () => {
   scenario(`
     const six=planner.getStructureMapForBunkerAt(anchor,6);
