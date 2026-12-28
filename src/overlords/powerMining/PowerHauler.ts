@@ -1,162 +1,128 @@
-import { getStoredPower, getStoreContents } from "../../game/Structures";
-import { getRoomDrops, getRoomPrint, getRoomRuins } from "../../game/Room";
-import { log } from "../../console/log";
 import { Roles, Setups } from "../../creepSetups/setups";
-import { DirectivePowerMine } from "../../directives/resource/powerMine";
+import type { DirectivePowerMine } from "../../directives/resource/powerMine";
+import { roomPositionInRangeToPos } from "../../game/RoomPosition";
 import { OverlordPriority } from "../../priorities/priorities_overlords";
 import { profile } from "../../profiler/decorator";
-import { Tasks } from "../../tasks/Tasks";
-import { Zerg } from "../../zerg/Zerg";
-import { Overlord } from "../Overlord";
-import { flatten, sum } from "es-toolkit";
+import { canSendPowerCrew, powerHaulerCapacity } from "../../strategy/powerMining";
+import type { Zerg } from "../../zerg/Zerg";
+import { Overlord, type OverlordMemory } from "../Overlord";
 
-/**
- * Spawns special-purpose haulers for transporting resources to/from a specified target
- */
+interface PowerHaulMemory extends OverlordMemory {
+  deliveries?: Record<string, { before: number; amount: number }>;
+}
+
 @profile
 export class PowerHaulingOverlord extends Overlord {
+  memory: PowerHaulMemory;
   haulers: Zerg[];
-  directive: DirectivePowerMine;
-  tickToSpawnOn: number;
-  numHaulers: number;
-  totalCollected: number;
 
-  // TODO bug where haulers can come from tiny rooms not ready yet
-  requiredRCL = 6;
-  // Allow time for body to spawn
-  prespawnAmount = 300;
-
-  constructor(directive: DirectivePowerMine, priority = OverlordPriority.collectionUrgent.haul) {
+  constructor(
+    readonly directive: DirectivePowerMine,
+    priority = OverlordPriority.collectionUrgent.haul,
+  ) {
     super(directive, "powerHaul", priority);
-    this.directive = directive;
     this.haulers = this.zerg(Roles.transport);
-    this.totalCollected = this.totalCollected || 0;
-    // Spawn haulers to collect ALL the power at the same time.
-    const haulingPartsNeeded = this.directive.totalResources / CARRY_CAPACITY;
-    // Calculate amount of hauling each hauler provides in a lifetime
-    const haulerCarryParts = Setups.transporters.default.getBodyPotential(CARRY, this.colony);
-    // Calculate number of haulers
-    this.numHaulers = Math.ceil(haulingPartsNeeded / haulerCarryParts);
-    // setup time to request the haulers
-    const route = Game.map.findRoute(this.directive.pos.roomName, this.colony.room.name);
-    const distance = route == -2 ? 50 : route.length * 50;
-    this.tickToSpawnOn =
-      Game.time +
-      (this.directive.calculateRemainingLifespan() || 0) -
-      distance -
-      this.prespawnAmount;
   }
 
-  init() {}
-
-  private handleHauler(hauler: Zerg) {
-    if (sum(Object.values(hauler.store)) == 0) {
-      if (this.directive.memory.state >= 4) {
-        // FIXME: Maybe ditch this and put it as a separate on-finishing method to reassign
-        hauler.say("💀 RIP 💀", true);
-        log.warning(`${hauler.name} is committing suicide as directive is done!`);
-        this.numHaulers = 0;
-        hauler.retire();
-      }
-      // Travel to directive and collect resources
-      if (hauler.inSameRoomAs(this.directive)) {
-        // Pick up drops first
-        if (this.directive.hasDrops) {
-          const allDrops: Resource[] = flatten(Object.values(this.directive.drops ?? {}));
-          const drop = allDrops[0];
-          if (drop) {
-            hauler.task = Tasks.pickup(drop);
-            return;
-          }
-        } else if (this.directive.powerBank) {
-          if (hauler.pos.getRangeTo(this.directive.powerBank) > 4) {
-            hauler.goTo(this.directive.powerBank);
-          } else {
-            hauler.say("🚬", true);
-          }
-          return;
-        } else if (this.room && getRoomRuins(this.room)) {
-          const pb = getRoomRuins(this.room).filter((ruin) => getStoredPower(ruin) > 0);
-          if (pb.length > 0) {
-            hauler.task = Tasks.withdraw(pb[0], RESOURCE_POWER);
-          }
-        } else if (this.room && getRoomDrops(this.room)) {
-          const allDrops: Resource[] = flatten(Object.values(getRoomDrops(this.room) ?? {}));
-          const drop = allDrops[0];
-          if (drop) {
-            hauler.task = Tasks.pickup(drop);
-            return;
-          } else {
-            hauler.say("💀 RIP 💀", true);
-            log.warning(`${hauler.name} is committing suicide!`);
-            hauler.retire();
-            return;
-          }
-        }
-        // Shouldn't reach here
-        log.warning(`${hauler.name} in ${getRoomPrint(hauler.room)}: nothing to collect!`);
-      } else {
-        hauler.goTo(this.directive);
-      }
-    } else {
-      // Travel to colony room and deposit resources
-      if (hauler.inSameRoomAs(this.colony)) {
-        for (const [resourceType, amount] of getStoreContents(hauler.store)) {
-          if (amount == 0) continue;
-          if (resourceType == RESOURCE_ENERGY) {
-            // prefer to put energy in storage
-            if (
-              this.colony.storage &&
-              sum(Object.values(this.colony.storage.store)) < STORAGE_CAPACITY
-            ) {
-              hauler.task = Tasks.transfer(this.colony.storage, resourceType);
-              return;
-            } else if (
-              this.colony.terminal &&
-              sum(Object.values(this.colony.terminal.store)) < TERMINAL_CAPACITY
-            ) {
-              hauler.task = Tasks.transfer(this.colony.terminal, resourceType);
-              return;
-            }
-          } else {
-            // prefer to put minerals in terminal
-            this.directive.memory.totalCollected += hauler.store.power || 0;
-            if (
-              this.colony.terminal &&
-              sum(Object.values(this.colony.terminal.store)) < TERMINAL_CAPACITY
-            ) {
-              hauler.task = Tasks.transfer(this.colony.terminal, resourceType);
-              return;
-            } else if (
-              this.colony.storage &&
-              sum(Object.values(this.colony.storage.store)) < STORAGE_CAPACITY
-            ) {
-              hauler.task = Tasks.transfer(this.colony.storage, resourceType);
-              return;
-            }
-          }
-        }
-        // Shouldn't reach here
-        log.warning(`${hauler.name} in ${getRoomPrint(hauler.room)}: nowhere to put resources!`);
-      } else {
-        hauler.task = Tasks.goToRoom(this.colony.room.name);
-      }
+  get stagedCapacity(): number {
+    let capacity = 0;
+    for (const truck of this.haulers) {
+      if (
+        !truck.spawning &&
+        !truck.store.power &&
+        roomPositionInRangeToPos(truck.pos, this.pos, 3) &&
+        (truck.ticksToLive ?? 0) > this.directive.travel * 2
+      )
+        capacity += truck.store.getFreeCapacity();
     }
+    return capacity;
   }
 
-  checkIfStillCarryingPower() {
-    return this.haulers.find((hauler) => hauler.store.power != undefined && hauler.store.power > 0);
+  init() {
+    // Transfers can fail at resolution even after OK. Confirm only cargo that actually left a live truck.
+    if (this.memory.deliveries) {
+      for (const [name, { before, amount }] of Object.entries(this.memory.deliveries)) {
+        const creep = Game.creeps[name];
+        if (creep)
+          this.directive.memory.totalCollected += Math.max(
+            0,
+            Math.min(amount, before - (creep.store.power || 0)),
+          );
+      }
+      delete this.memory.deliveries;
+    }
+    if (!this.directive.hauling || !canSendPowerCrew(this.colony)) return;
+    const { travel, remainingPower, mining, breakIn } = this.directive;
+    const capacity = powerHaulerCapacity(this.colony);
+    if (!capacity || !remainingPower) return;
+    const arrival =
+      Setups.transporters.default.create(this.colony, true).body.length * CREEP_SPAWN_TIME + travel;
+    if (!mining && remainingPower <= arrival) return;
+
+    let missing = remainingPower;
+    for (const truck of this.haulers) {
+      if (truck.store.power) continue;
+      const outbound = truck.room.name === this.pos.roomName ? 0 : travel;
+      const lifeNeeded = Math.max(outbound, mining ? breakIn : 0) + 2 * travel;
+      if (truck.spawning) missing -= capacity;
+      else if ((truck.ticksToLive ?? 0) > lifeNeeded) missing -= truck.store.getFreeCapacity();
+    }
+    if (missing > 0) {
+      this.wishlist(
+        this.haulers.length + Math.ceil(missing / capacity),
+        Setups.transporters.default,
+        { noLifetimeFilter: true },
+      );
+    }
   }
 
   run() {
-    if (Game.time >= this.tickToSpawnOn && this.directive.memory.state < 4) {
-      this.wishlist(this.numHaulers, Setups.transporters.default);
-    }
-    for (const hauler of this.haulers) {
-      if (hauler.isIdle) {
-        this.handleHauler(hauler);
+    if (!this.haulers.length) return;
+    const { ruin, drop, mining, hauling } = this.directive;
+    let stored = ruin?.store.power || 0;
+    let loose = drop?.amount || 0;
+    const destinations = [this.colony.terminal, this.colony.storage].flatMap((buffer) =>
+      buffer ? [{ buffer, space: buffer.store.getFreeCapacity() }] : [],
+    );
+    // Reassigning a truck changes this.haulers immediately.
+    for (const truck of this.haulers.slice()) {
+      if (truck.spawning) continue;
+      const carried = truck.store.power || 0;
+      if (carried > 0) {
+        const destination = destinations.find((entry) => entry.space > 0);
+        if (!destination) {
+          if (truck.room.name !== this.colony.name) truck.goTo(this.colony.pos, { range: 3 });
+          continue;
+        }
+        const { buffer, space } = destination;
+        if (!truck.pos.isNearTo(buffer)) {
+          truck.goTo(buffer, { range: 1 });
+          continue;
+        }
+        const amount = Math.min(carried, space);
+        if (truck.transfer(buffer, RESOURCE_POWER, amount) === OK) {
+          destination.space -= amount;
+          const deliveries = (this.memory.deliveries ??= {});
+          deliveries[truck.name] = { before: carried, amount };
+        }
+        continue;
       }
-      hauler.run();
+
+      if (!hauling || (truck.ticksToLive ?? 0) <= this.directive.travel * 2) {
+        if (truck.room.name === this.colony.name) truck.reassign(this.colony.overlords.logistics);
+        else truck.goTo(this.colony.pos, { range: 3 });
+        continue;
+      }
+      if (mining) {
+        truck.goTo(this.pos, { range: 3, noPush: true });
+      } else if (!truck.pos.isNearTo(this.pos)) {
+        truck.goTo(this.pos, { range: 1, noPush: true });
+      } else if (ruin && stored > 0) {
+        const take = Math.min(stored, truck.store.getFreeCapacity());
+        if (take && truck.withdraw(ruin, RESOURCE_POWER, take) === OK) stored -= take;
+      } else if (drop && loose > 0 && truck.pickup(drop) === OK) {
+        loose -= truck.store.getFreeCapacity();
+      }
     }
   }
 }

@@ -1,212 +1,119 @@
-import { isPositionOnEdge } from "../../game/RoomPosition";
-import { getRoomPrint } from "../../game/Room";
-import { log } from "../../console/log";
-import { CombatSetups, Roles } from "../../creepSetups/setups";
-import { DirectivePowerMine } from "../../directives/resource/powerMine";
-import { Mem } from "../../memory/Memory";
+import { CombatSetups, Roles, Setups } from "../../creepSetups/setups";
+import type { DirectivePowerMine } from "../../directives/resource/powerMine";
+import { roomPositionInRangeToPos } from "../../game/RoomPosition";
+import { CombatIntel } from "../../intel/CombatIntel";
 import { OverlordPriority } from "../../priorities/priorities_overlords";
 import { profile } from "../../profiler/decorator";
-import { CombatZerg } from "../../zerg/CombatZerg";
-import { Zerg } from "../../zerg/Zerg";
-import { CombatOverlord, CombatOverlordMemory } from "../CombatOverlord";
+import { canSendPowerCrew } from "../../strategy/powerMining";
+import type { Zerg } from "../../zerg/Zerg";
+import { Overlord } from "../Overlord";
 
-interface PowerDrillOverlordMemory extends CombatOverlordMemory {
-  targetPBID?: string;
-}
-
-/**
- * PowerDrillOverlord -- spawns drills and coolant to mine power banks
- */
+/** Keep combat and hauling on the same colony's spawn queue and travel estimate. */
 @profile
-export class PowerDrillOverlord extends CombatOverlord {
-  static requiredRCL = 7;
+export class PowerDrillOverlord extends Overlord {
+  drills: Zerg[];
+  coolant: Zerg[];
+  scouts: Zerg[];
 
-  directive: DirectivePowerMine;
-  memory: PowerDrillOverlordMemory;
-  partnerMap: Map<string, string[]>;
-
-  drills: CombatZerg[];
-  coolant: CombatZerg[];
-
-  constructor(directive: DirectivePowerMine, priority = OverlordPriority.powerMine.drill) {
-    super(directive, "powerDrill", priority, PowerDrillOverlord.requiredRCL);
-    this.directive = directive;
-    this.priority += this.outpostIndex * OverlordPriority.powerMine.roomIncrement;
-    this.drills = this.combatZerg(Roles.drill);
-    this.coolant = this.combatZerg(Roles.coolant);
-    this.memory = Mem.wrap(this.directive.memory, "powerDrill");
-    this.partnerMap = new Map();
+  constructor(
+    readonly directive: DirectivePowerMine,
+    priority = OverlordPriority.powerMine.drill,
+  ) {
+    super(directive, "powerDrill", priority);
+    this.drills = this.zerg(Roles.drill);
+    this.coolant = this.zerg(Roles.coolant);
+    this.scouts = this.zerg(Roles.scout);
   }
 
-  refresh() {
-    super.refresh();
-    this.memory = Mem.wrap(this.directive.memory, "powerDrill");
+  get hasCrew(): boolean {
+    return !!(this.drills.length || this.coolant.length || this.scouts.length);
   }
 
   init() {
-    this.wishlist(1, CombatSetups.drill.default);
-    this.wishlist(2, CombatSetups.coolant.small);
-  }
-
-  private handleDrill(drill: CombatZerg) {
-    if (drill.spawning) {
+    if (!canSendPowerCrew(this.colony)) return;
+    if (this.directive.needsScout) {
+      this.wishlist(1, Setups.scout, { noLifetimeFilter: true });
       return;
     }
-    if (!this.directive.powerBank) {
-      if (!this.room) {
-        // We are not there yet
-      } else {
-        // If power bank is dead
-        if (this.directive.powerBank == undefined && this.directive.memory.state < 2) {
-          Game.notify(`Power bank in ${getRoomPrint(this.room)} is dead.`);
-          drill.say("💀 RIP 💀");
-          const result = drill.retire();
-          if (result == ERR_BUSY) {
-            // drill spawning, find something else to do with them
-          }
-          log.notify(
-            "FINISHED POWER MINING IN " +
-              this.room +
-              " DELETING CREEP at time: " +
-              Game.time.toString() +
-              " result: " +
-              result,
-          );
-          return;
-        }
-      }
-    }
-
-    // Go to power room
-    if (
-      !this.room ||
-      drill.room != this.room ||
-      isPositionOnEdge(drill.pos) ||
-      !this.directive.powerBank
-    ) {
-      // log.debugCreep(drill, `Going to room!`);
-      // log.notify("Drill is moving to power site in " + this.pos.roomName + ".");
-      drill.goTo(this.pos);
-      return;
-    }
-
-    //  Handle killing bank
-    if (drill.pos.isNearTo(this.directive.powerBank)) {
-      this.partnerMap.getOrInsertComputed(drill.name, () => []);
-      PowerDrillOverlord.periodicSay(drill, "Drilling⚒️");
-      drill.attack(this.directive.powerBank);
-    } else {
-      PowerDrillOverlord.periodicSay(drill, "🚗Traveling🚗");
-      drill.goTo(this.directive.powerBank);
+    if (!this.directive.mining) return;
+    // Cover travel and the next wave's spawn time, without replacing a crew that can finish.
+    const { travel, breakIn, memory } = this.directive;
+    const remaining = memory.decayAt! - Game.time;
+    for (const [team, setup, count] of [
+      [this.drills, CombatSetups.drill.default, 1],
+      [this.coolant, CombatSetups.coolant.small, 2],
+    ] as const) {
+      const lead = setup.create(this.colony, true).body.length * CREEP_SPAWN_TIME + travel;
+      if (lead >= remaining) continue;
+      const expiring = team.filter(
+        (unit) => !unit.spawning && (unit.ticksToLive ?? 0) <= Math.min(lead + 100, breakIn + 20),
+      ).length;
+      this.wishlist(count + expiring, setup, { noLifetimeFilter: true });
     }
   }
 
-  private handleCoolant(coolant: CombatZerg) {
-    if (coolant.spawning) {
-      return;
-    }
-    // Go to powerbank room
-    if (!this.room || coolant.room != this.room || isPositionOnEdge(coolant.pos)) {
-      // log.debugCreep(coolant, `Going to room!`);
-      coolant.healSelfIfPossible();
-      coolant.goTo(this.pos);
-      return;
-    } else if (!this.directive.powerBank) {
-      // If power bank is dead
-      Game.notify("Power bank in " + this.room + " is dead.");
-      coolant.say("💀 RIP 💀");
-      coolant.retire();
-      return;
-    }
-    if (coolant.pos.getRangeTo(this.directive.powerBank) > 3) {
-      coolant.goTo(this.directive.powerBank);
-    } else {
-      const activeDrills = this.pos
-        .findInRange(FIND_MY_CREEPS, 1)
-        .filter((creep) => creep.name.includes("drill"));
-      if (activeDrills.length > 0) {
-        const drill = activeDrills[0];
-        coolant.heal(drill);
-        if (coolant.pos.getRangeTo(drill) > 1) {
-          coolant.goTo(drill, { range: 1, noPush: true });
-        }
-      }
-    }
-
-    // else if (coolant.pos.findInRange(FIND_MY_CREEPS, 1).filter(creep => _.contains(creep.name, "drill")).length == 0) {
-    // 	let target = _.sample(_.filter(this.drills, drill => drill.hits < drill.hitsMax));
-    // 	if (target) {
-    // 		coolant.goTo(target, {range: 1, noPush: true});
-    // 	}
-    // }
-    // // else if (coolant.pos.getRangeTo(this.directive.powerBank) == 1) {
-    // // 	coolant.move(Math.round(Math.random()*7) as DirectionConstant);
-    // // }
-    // else {
-    // 	let drill = _.sample(_.filter(this.drills, drill => drill.hits < drill.hitsMax));
-    // 	if (drill) { coolant.goTo(drill); }
-    // }
-    //
-    // coolant.autoHeal();
-  }
-
-  // private findDrillToPartner(coolant: CombatZerg) {
-  // 	let needsHealing = _.min(Array.from(this.partnerMap.keys()), key => this.partnerMap.get(key)!.length);
-  // 	if (this.partnerMap.get(needsHealing)) {
-  // 		this.partnerMap.get(needsHealing)!.concat(coolant.name);
-  // 		coolant.say(needsHealing.toString());
-  // 		coolant.memory.partner = needsHealing;
-  // 	} else {
-  //
-  // 	}
-  // 	//console.log(JSON.stringify(this.partnerMap));
-  // 	// let newPartner = _.sample(_.filter(this.drills, drill => this.room == drill.room));
-  // 	// coolant.memory.partner = newPartner != undefined ? newPartner.name : undefined;
-  // 	coolant.say('Partnering!');
-  // }
-  //
-  // private runPartnerHealing(coolant: CombatZerg) {
-  // 	if (coolant.memory.partner) {
-  // 		let drill = Game.creeps[coolant.memory.partner];
-  // 		if (!drill) {
-  // 			// Partner is dead
-  // 			coolant.memory.partner = undefined;
-  // 			this.findDrillToPartner(coolant)
-  // 		} else if (!coolant.pos.isNearTo(drill)) {
-  // 			PowerDrillOverlord.periodicSay(coolant,'🚗Traveling️');
-  // 			coolant.goTo(drill);
-  // 		} else {
-  // 			PowerDrillOverlord.periodicSay(coolant,'❄️Cooling❄️');
-  // 			coolant.heal(drill);
-  // 		}
-  // 		if (Game.time % 10 == PowerDrillOverlord.getCreepNameOffset(coolant)) {
-  // 			this.findDrillToPartner(coolant);
-  // 		}
-  // 		return;
-  // 	} else {
-  // 		this.findDrillToPartner(coolant);
-  // 	}
-  // }
-
-  static periodicSay(zerg: Zerg, text: string) {
-    if (Game.time % 10 == PowerDrillOverlord.getCreepNameOffset(zerg)) {
-      zerg.say(text, true);
-    }
-  }
-
-  static getCreepNameOffset(zerg: Zerg) {
-    return parseInt(zerg.name.charAt(zerg.name.length - 1), 10) || 0;
+  private recycle(unit: Zerg) {
+    if (unit.spawning) return;
+    const spawn = this.colony.spawns[0];
+    if (!spawn) return;
+    if (unit.pos.isNearTo(spawn)) spawn.recycleCreep(unit.creep);
+    else unit.goTo(spawn, { range: 1 });
   }
 
   run() {
-    this.autoRun(this.drills, (drill) => this.handleDrill(drill));
-    this.autoRun(this.coolant, (coolant) => this.handleCoolant(coolant));
-    if (this.directive.memory.state >= 3) {
-      Game.notify(
-        "DELETING ALL POWER MINING CREEPS BECAUSE STATE IS >= 3 in " + this.directive.print,
-      );
-      this.drills.forEach((drill) => drill.retire());
-      this.coolant.forEach((coolant) => coolant.retire());
+    const { powerBank: bank, mining, needsScout } = this.directive;
+    for (const scout of this.scouts) {
+      if (scout.spawning) continue;
+      if (
+        needsScout ||
+        (mining && !this.drills.some((drill) => drill.room.name === this.pos.roomName))
+      ) {
+        scout.goTo(this.pos, { range: 4 });
+      } else this.recycle(scout);
     }
+    if (!mining) {
+      for (const drill of this.drills) this.recycle(drill);
+      for (const healer of this.coolant) this.recycle(healer);
+      return;
+    }
+
+    // Only one drill takes reflected damage. Replacements wait off the bank until needed.
+    const active =
+      this.drills.find(
+        (drill) =>
+          !drill.spawning && drill.pos.isNearTo(this.pos) && drill.getActiveBodyparts(ATTACK),
+      ) ?? this.drills.find((drill) => !drill.spawning);
+    for (const drill of this.drills) {
+      if (drill.spawning || drill.pos.isNearTo(this.pos)) continue;
+      drill.goTo(this.pos, { range: drill === active ? 1 : 3, noPush: true });
+    }
+
+    let healing = 0;
+    for (const healer of this.coolant) {
+      if (healer.spawning) continue;
+      if (!active || !roomPositionInRangeToPos(active.pos, this.pos, 3)) {
+        if (healer.hits < healer.hitsMax) healer.heal(healer);
+        healer.goTo(this.pos, { range: 3, noPush: true });
+        continue;
+      }
+      if (healer.pos.isNearTo(active)) {
+        if (healer.heal(active) === OK) healing += CombatIntel.getHealAmount(healer);
+      } else {
+        if (
+          roomPositionInRangeToPos(healer.pos, active.pos, 3) &&
+          healer.rangedHeal(active) === OK
+        ) {
+          healing += CombatIntel.getRangedHealAmount(healer);
+        }
+        healer.goTo(active, { range: 1, noPush: true });
+      }
+    }
+    if (!active || !bank || !active.pos.isNearTo(bank)) return;
+    const damage = CombatIntel.getAttackDamage(active);
+    const reflected = damage * POWER_BANK_HIT_BACK;
+    if (!damage || active.hits <= reflected || !healing) return;
+    if (healing < reflected && active.hits < active.hitsMax) return;
+    if (bank.hits <= damage && !this.directive.canFinish(active.ticksToLive ?? 0)) return;
+    active.attack(bank);
   }
 }

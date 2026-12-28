@@ -9,6 +9,7 @@ import {
 } from "./game/RoomStructures";
 import {
   getRoomClaimingPlayerHostiles,
+  getRoomDangerousHostiles,
   getRoomDangerousPlayerHostiles,
   getRoomDrops,
   getRoomFlags,
@@ -43,6 +44,7 @@ import { Pathing } from "./movement/Pathing";
 import { Overlord } from "./overlords/Overlord";
 import { profile } from "./profiler/decorator";
 import { CombatPlanner } from "./strategy/CombatPlanner";
+import { canSendPowerCrew, isPowerHighway } from "./strategy/powerMining";
 import { colonySafeModeReason } from "./strategy/colonyDefense";
 import {
   advanceKeeperMining,
@@ -50,13 +52,7 @@ import {
   keeperSiteUnlocked,
 } from "./strategy/keeperMining";
 import { isRoomExpansionBlocked } from "./strategy/roomExpansionPolicy";
-import {
-  Cartographer,
-  ROOMTYPE_ALLEY,
-  ROOMTYPE_CONTROLLER,
-  ROOMTYPE_CROSSROAD,
-  ROOMTYPE_SOURCEKEEPER,
-} from "./utilities/Cartographer";
+import { Cartographer, ROOMTYPE_CONTROLLER, ROOMTYPE_SOURCEKEEPER } from "./utilities/Cartographer";
 import { isRoomTick } from "./utilities/scheduler";
 import {
   canClaimAnotherRoom,
@@ -106,7 +102,6 @@ export class Overseer implements IOverseer {
     outpostCheckFrequency: onPublicServer() ? 250 : 100,
     outpostDefenseFrequency: 5,
     nukeCheckFrequency: 25,
-    powerCheckFrequency: 25,
     poisonCheckFrequency: 100,
   };
 
@@ -442,33 +437,45 @@ export class Overseer implements IOverseer {
   /**
    * Creates directives to handle mining from nearby power banks
    */
-  private handlePowerMining(room: Room) {
-    const powerSetting = Memory.settings.powerCollection;
-
-    const roomType = Cartographer.roomType(room.name);
-
-    if (powerSetting.enabled && (roomType == ROOMTYPE_ALLEY || roomType == ROOMTYPE_CROSSROAD)) {
-      const powerBank = getRoomPowerBanks(room)[0];
-      if (powerBank && powerBank.ticksToDecay > 4000 && powerBank.power >= powerSetting.minPower) {
-        if (DirectivePowerMine.isPresent(powerBank.pos)) {
-          return;
-        }
-
-        const validColonies = getAllColonies().filter(
-          (colony) =>
-            colony.level >= DirectivePowerMine.requiredRCL &&
-            Game.map.getRoomLinearDistance(colony.name, room.name) <= powerSetting.maxRange,
+  private handlePowerMining(colonies: Colony[]) {
+    const { maxRange, minPower } = Memory.settings.powerCollection;
+    // Reserve the colony as soon as createFlag succeeds. The flag becomes visible next tick.
+    let busy: Set<string> | undefined;
+    for (const room of getAllRooms()) {
+      if (!isPowerHighway(room.name)) continue;
+      for (const bank of getRoomPowerBanks(room)) {
+        if (
+          bank.ticksToDecay <= 4000 ||
+          bank.power < minPower ||
+          DirectivePowerMine.isPresent(bank.pos) ||
+          getRoomDangerousHostiles(room).length
+        )
+          continue;
+        busy ??= new Set(
+          this.getDirectivesOfType(DirectivePowerMine.directiveName).map((d) => d.colony.name),
         );
-        for (const colony of validColonies) {
-          const route = Game.map.findRoute(colony.room, powerBank.room);
-          if (route != ERR_NO_PATH && route.length <= powerSetting.maxRange) {
-            log.info(
-              `FOUND POWER BANK IN RANGE ${route.length}, STARTING MINING ${powerBank.room}`,
-            );
-            DirectivePowerMine.create(powerBank.pos);
-            return;
-          }
+        let home: Colony | undefined;
+        let distance = Infinity;
+        for (const colony of colonies) {
+          if (
+            busy.has(colony.name) ||
+            !canSendPowerCrew(colony) ||
+            Game.map.getRoomLinearDistance(colony.name, room.name) > maxRange
+          )
+            continue;
+          const route = Game.map.findRoute(colony.name, room.name);
+          if (route === ERR_NO_PATH || route.length > maxRange) continue;
+          const travel = Pathing.distance(colony.pos, bank.pos);
+          if (
+            travel == null ||
+            travel >= distance ||
+            !DirectivePowerMine.canReach(colony, bank, travel)
+          )
+            continue;
+          home = colony;
+          distance = travel;
         }
+        if (home && DirectivePowerMine.start(home, bank, distance)) busy.add(home.name);
       }
     }
   }
@@ -614,10 +621,8 @@ export class Overseer implements IOverseer {
     }
 
     if (Memory.settings.powerCollection.enabled && Game.cpu.bucket > 8000) {
-      for (const room of getAllRooms()) {
-        if (isRoomTick(room.name, Overseer.settings.powerCheckFrequency, 4))
-          this.handlePowerMining(room);
-      }
+      // An observer may provide only a single tick of vision.
+      this.handlePowerMining(allColonies);
     }
 
     if (Memory.settings.autoPoison.enabled && canClaimAnotherRoom() && Game.cpu.bucket > 9500) {

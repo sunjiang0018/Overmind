@@ -21,6 +21,7 @@ import { Mem } from "../memory/Memory";
 import { CommandCenterOverlord } from "../overlords/core/manager";
 import { Priority } from "../priorities/priorities";
 import { profile } from "../profiler/decorator";
+import { nextPowerObservation } from "../strategy/powerMining";
 import { Cartographer } from "../utilities/Cartographer";
 import { HiveCluster } from "./_HiveCluster";
 import { compact } from "es-toolkit";
@@ -234,7 +235,9 @@ export class CommandCenter extends HiveCluster {
     if (this.observer) {
       if (this.observeRoom) {
         this.observer.observeRoom(this.observeRoom);
-      } else if (CommandCenter.settings.enableIdleObservation && Game.time % 1000 < 100) {
+        return;
+      }
+      if (CommandCenter.settings.enableIdleObservation && Game.time % 1000 < 100) {
         const axisLength = MAX_OBSERVE_DISTANCE * 2 + 1;
         const dx = (Game.time % axisLength) - MAX_OBSERVE_DISTANCE;
         const dy = Math.floor((Game.time % axisLength ** 2) / axisLength) - MAX_OBSERVE_DISTANCE;
@@ -243,11 +246,17 @@ export class CommandCenter extends HiveCluster {
         }
         const roomToObserve = Cartographer.findRelativeRoomName(this.pos.roomName, dx, dy);
         this.observer.observeRoom(roomToObserve);
-        // // TODO OBSERVER FIX ONLY LOOK AT southwest corner
-        // const dx = Game.time % MAX_OBSERVE_DISTANCE;
-        // const dy = Game.time % (MAX_OBSERVE_DISTANCE ** 2);
-        // const roomToObserve = Cartographer.findRelativeRoomName(this.pos.roomName, dx, dy);
-        this.observer.observeRoom(roomToObserve);
+        return;
+      }
+      const settings = Memory.settings.powerCollection;
+      if (
+        settings.enabled &&
+        Game.cpu.bucket > 8000 &&
+        this.observer.my &&
+        this.observer.isActive()
+      ) {
+        const target = nextPowerObservation(this.colony.name, settings.maxRange);
+        if (target) this.observer.observeRoom(target);
       }
     }
   }

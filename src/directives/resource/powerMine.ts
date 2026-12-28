@@ -1,19 +1,23 @@
-import { getPositionDrops } from "../../game/drops";
-import { MEM } from "../../memory/MemoryKeys";
-import { getRoomHostiles, getRoomPrint, getRoomRuins } from "../../game/Room";
-import {
-  getRoomPositionRoom,
-  isPositionVisible,
-  roomPositionLookForStructure,
-} from "../../game/RoomPosition";
-import { getStoredPower } from "../../game/Structures";
+import type { Colony } from "../../Colony";
 import { log } from "../../console/log";
+import { CombatSetups, Setups } from "../../creepSetups/setups";
+import { getPositionDrops } from "../../game/drops";
+import { getRoomDangerousHostiles } from "../../game/Room";
+import { roomPositionLookForStructure } from "../../game/RoomPosition";
+import { MEM } from "../../memory/MemoryKeys";
+import { Pathing } from "../../movement/Pathing";
 import { PowerDrillOverlord } from "../../overlords/powerMining/PowerDrill";
 import { PowerHaulingOverlord } from "../../overlords/powerMining/PowerHauler";
 import { profile } from "../../profiler/decorator";
-import { calculateFormationStrength } from "../../utilities/creepUtils";
+import {
+  powerHaulerCapacity,
+  powerMineDamage,
+  powerMineRCL,
+  powerSpawnTime,
+} from "../../strategy/powerMining";
 import { Directive } from "../Directive";
 
+// Keep the existing flag state numbers across global resets.
 export enum PowerMineState {
   init = 0,
   miningStarted = 1,
@@ -23,221 +27,223 @@ export enum PowerMineState {
 }
 
 interface DirectivePowerMineMemory extends FlagMemory {
-  totalResources?: PowerMineState;
-  /* TODO make an enum
-		0: init
-		1: mining started
-		2: mining near done, hauling started
-		3: mining done
-		4: hauling picking is complete
-	 */
-  state: number;
+  state: PowerMineState;
   totalCollected: number;
-  expirationTime: number;
+  totalResources?: number;
+  bankId?: Id<StructurePowerBank>;
+  hits?: number;
+  decayAt?: number;
+  travel?: number;
+  retryPathAt?: number;
+  waitingSince?: number;
 }
 
-/**
- * PowerMining directive: kills power banks and collects the resources.
- */
+/** A yellow/red flag owns one bank, the power on its tile and the return trip. */
 @profile
 export class DirectivePowerMine extends Directive {
   static directiveName = "powerMine";
   static color = COLOR_YELLOW;
   static secondaryColor = COLOR_RED;
-  static requiredRCL = 7;
-
-  private _powerBank: StructurePowerBank | undefined;
+  static requiredRCL = powerMineRCL;
 
   memory: DirectivePowerMineMemory;
+  drill: PowerDrillOverlord;
+  haul: PowerHaulingOverlord;
+  powerBank?: StructurePowerBank;
+  ruin?: Ruin;
+  drop?: Resource;
+  needsScout = false;
+
+  static canReach(colony: Colony, bank: StructurePowerBank, travel: number): boolean {
+    const damage = powerMineDamage(colony);
+    const spawn =
+      powerSpawnTime(CombatSetups.drill.default.create(colony, true).body.length, 1, 1) +
+      powerSpawnTime(
+        CombatSetups.coolant.small.create(colony, true).body.length,
+        2,
+        colony.spawns.length,
+      );
+    return (
+      damage > 0 &&
+      3 * travel + spawn < CREEP_LIFE_TIME &&
+      Math.ceil(bank.hits / damage) + spawn + travel < bank.ticksToDecay
+    );
+  }
+
+  static start(home: Colony, bank: StructurePowerBank, travel: number): boolean {
+    const memory: DirectivePowerMineMemory = {
+      [MEM.COLONY]: home.name,
+      state: PowerMineState.miningStarted,
+      bankId: bank.id,
+      totalCollected: 0,
+      totalResources: bank.power,
+      hits: bank.hits,
+      decayAt: Game.time + bank.ticksToDecay,
+      travel,
+    };
+    return typeof this.create(bank.pos, { memory }) === "string";
+  }
 
   constructor(flag: Flag) {
-    super(flag, (colony) => colony.level >= DirectivePowerMine.requiredRCL);
-    this._powerBank = this.powerBank;
-    this.memory.state = this.memory.state || 0;
-    this.memory[MEM.EXPIRATION] =
-      this.memory[MEM.EXPIRATION] ||
-      Game.time + (this.powerBank ? this.powerBank.ticksToDecay + 1000 : 5500);
-    this.memory.totalCollected = this.memory.totalCollected || 0;
+    super(flag, (colony) => colony.level >= powerMineRCL);
+    this.memory.state ??= PowerMineState.init;
+    this.memory.totalCollected ??= 0;
   }
 
   spawnMoarOverlords() {
-    if (this.memory.state < 3) {
-      this.overlords.powerMine = new PowerDrillOverlord(this);
-    }
-    if (this.memory.state > 1) {
-      this.overlords.powerHaul = new PowerHaulingOverlord(this);
-    }
+    // Both rosters must be live when a phase changes between Overmind rebuilds.
+    this.drill = this.overlords.powerMine = new PowerDrillOverlord(this);
+    this.haul = this.overlords.powerHaul = new PowerHaulingOverlord(this);
   }
 
-  get drops(): Record<string, Resource[]> {
-    return getPositionDrops(this.pos);
+  get travel(): number {
+    return this.memory.travel ?? 0;
   }
 
-  get hasDrops(): boolean {
-    return Object.keys(this.drops).length > 0;
-  }
-
-  get powerBank(): StructurePowerBank | undefined {
-    if (isPositionVisible(this.pos)) {
-      this._powerBank =
-        this._powerBank || !!this.flag.room
-          ? (roomPositionLookForStructure(
-              this.flag.pos,
-              STRUCTURE_POWER_BANK,
-            ) as StructurePowerBank)
-          : undefined;
-      return this._powerBank;
-    }
-  }
-
-  /**
-   * Total amount of resources remaining to be transported; cached into memory in case room loses visibility
-   */
-  get totalResources() {
-    if (isPositionVisible(this.pos)) {
-      // update total amount remaining
-      this.memory.totalResources = this.powerBank
-        ? this.powerBank.power
-        : this.memory.totalResources;
-    }
-    if (this.memory.totalResources == undefined) {
-      return 5000; // pick some non-zero number so that powerMiners will spawn
-    }
-    return this.memory.totalResources;
-  }
-
-  calculateRemainingLifespan() {
-    if (!this.room) {
-      return undefined;
-    } else if (this.powerBank == undefined) {
-      return 0;
-    } else {
-      const tally = calculateFormationStrength(this.powerBank.pos.findInRange(FIND_MY_CREEPS, 4));
-      const healStrength: number = tally.heal * HEAL_POWER || 0;
-      const attackStrength: number = tally.attack * ATTACK_POWER || 0;
-      // PB have 50% hitback, avg damage is attack strength if its enough healing, otherwise healing
-      const avgDamagePerTick = Math.min(attackStrength, healStrength * 2);
-      return this.powerBank.hits / avgDamagePerTick;
-    }
-  }
-
-  // TODO FIXME XXX
-  manageState() {
-    const currentState = this.memory.state;
-    log.debug(
-      `Managing state ${currentState} of directive ${this.print} with PB ${this.powerBank}`,
+  get mining(): boolean {
+    return (
+      this.memory.travel != null &&
+      this.memory.state < PowerMineState.miningDone &&
+      !!this.memory.hits &&
+      (this.memory.decayAt ?? 0) > Game.time
     );
-    if (currentState == 0 && this.powerBank && this.powerBank.hits < this.powerBank.hitsMax) {
+  }
+
+  get hauling(): boolean {
+    return (
+      this.memory.travel != null &&
+      (this.memory.state === PowerMineState.haulingStarted ||
+        this.memory.state === PowerMineState.miningDone)
+    );
+  }
+
+  get remainingPower(): number {
+    if (this.mining) return this.memory.totalResources ?? 0;
+    return (this.ruin?.store.power || 0) + (this.drop?.amount || 0);
+  }
+
+  get breakIn(): number {
+    const damage = powerMineDamage(this.colony);
+    return damage ? Math.ceil((this.memory.hits ?? 0) / damage) : Infinity;
+  }
+
+  /** Wait for enough nearby free capacity, but never lose the bank to decay or a dying drill. */
+  canFinish(drillLife: number): boolean {
+    if (this.haul.stagedCapacity >= this.remainingPower) return true;
+    const since = (this.memory.waitingSince ??= Game.time);
+    return (
+      (this.memory.decayAt ?? 0) - Game.time <= 10 ||
+      drillLife <= 5 ||
+      Game.time - since >= this.travel + CREEP_SPAWN_TIME * MAX_CREEP_SIZE
+    );
+  }
+
+  private observe() {
+    this.powerBank = undefined;
+    this.ruin = undefined;
+    this.drop = undefined;
+    this.needsScout = false;
+    const memory = this.memory;
+    if (memory.state === PowerMineState.haulingComplete) return;
+    if (!this.room) {
+      // Losing vision while a wave is on the road is not evidence of destruction.
+      if (Game.time >= (memory.decayAt ?? this.memory[MEM.TICK]! + POWER_BANK_DECAY)) {
+        memory.state = PowerMineState.haulingComplete;
+        return;
+      }
+      const { commandCenter, observer, name } = this.colony;
       if (
-        this.powerBank.pos.findInRange(FIND_MY_CREEPS, 3).length == 0 &&
-        this.powerBank.pos.findInRange(FIND_HOSTILE_CREEPS, 3).length > 0
+        commandCenter &&
+        observer?.my &&
+        observer.isActive() &&
+        Game.map.getRoomLinearDistance(name, this.pos.roomName) <= OBSERVER_RANGE
       ) {
-        // Power bank is damage but we didn't mine it
-        log.alert(
-          `Power bank mining ${this.print} competing with ${getRoomHostiles(this.powerBank.room)[0].owner.username}.`,
-        );
-        // this.remove();
-      } else {
-        // Set to mining started
-        this.memory.state = 1;
+        commandCenter.requestRoomObservation(this.pos.roomName);
+      } else if (!memory.hits && !this.haul.haulers.length) {
+        this.needsScout = true;
       }
-    } else if (
-      (currentState == 0 || currentState == 1) &&
-      this.room &&
-      (!this.powerBank || this.powerBank.hits < 500000)
-    ) {
-      Game.notify("Activating spawning haulers for power mining in room " + this.pos.roomName);
-      log.info("Activating spawning haulers for power mining in room " + this.pos.roomName);
-      this.memory.state = 2;
-    } else if (
-      currentState == 2 &&
-      this.room &&
-      !this.powerBank &&
-      (this.hasDrops || getRoomRuins(this.room).length == 0)
-    ) {
-      Game.notify(
-        `Mining is complete for ${this.print} in ${getRoomPrint(this.room)} at time ${Game.time}`,
-      );
-      log.alert(
-        `Mining is complete for ${this.print} in ${getRoomPrint(this.room)} at time ${Game.time}`,
-      );
-      this.memory.state = 3;
-      // TODO reassign them to guard the bank
-      delete this.overlords.powerMine;
-      this._powerBank = undefined; // This might be fluff
-    } else if (
-      (currentState == 0 || currentState == 1 || currentState == 2) &&
-      this.room &&
-      isPositionVisible(this.pos) &&
-      !this.powerBank
-    ) {
-      if (!this.hasDrops && getRoomRuins(this.room).length == 0) {
-        // TODO this had an error where it triggered incorrectly
-        Game.notify(
-          `WE FAILED. SORRY CHIEF, COULDN'T FINISH POWER MINING IN ${this.print} ` +
-            `DELETING Directive at time ${Game.time}`,
-        );
-        log.error(
-          `WE FAILED. SORRY CHIEF, COULDN'T FINISH POWER MINING IN ${this.room} ` +
-            `DELETING Directive at time: ${Game.time}`,
-        );
-        this.remove();
-      } else {
-        // If somehow there is no bank but there is drops where bank was
-        Game.notify(
-          `Somehow the power bank died early in ${this.room} at state ${currentState}, ` +
-            `setting state to 3 ${Game.time}`,
-        );
-        this.memory.state = 3;
-      }
-    } else if (
-      currentState == 3 &&
-      this.room &&
-      isPositionVisible(this.pos) &&
-      !this.hasDrops &&
-      !getRoomRuins(this.room).some((ruin) => getStoredPower(ruin) > 0)
-    ) {
-      Game.notify(
-        `Hauler pickup is complete for ${this.print} in ${getRoomPrint(this.room)} at time ${Game.time}`,
-      );
-      // Hauler pickup is now complete
-      log.alert(
-        `Hauler pickup is complete for ${this.print} in ${getRoomPrint(this.room)} at time ${Game.time}`,
-      );
-      this.memory.state = 4;
-      // TODO  Stop spawning haulers
-    } else if (
-      currentState == 4 &&
-      this.overlords.powerHaul &&
-      (this.overlords.powerHaul as PowerHaulingOverlord).checkIfStillCarryingPower() == undefined
-    ) {
-      // TODO Doesn't give enough time to pick up power
-      log.notify(`Hauling complete for ${this.print} at time ${Game.time}. Final power collected was\x20
-			${this.memory.totalCollected} out of ${this.memory.totalResources}`);
-      this.remove();
-    } else {
-      log.debug(`Power mining ${this.print} is in state ${currentState}`);
-      // Todo this isn't error but needs other stuff
+      return;
     }
+
+    if (getRoomDangerousHostiles(this.room).length) {
+      memory.state = PowerMineState.haulingComplete;
+      return;
+    }
+    const bank = roomPositionLookForStructure(this.pos, STRUCTURE_POWER_BANK) as
+      | StructurePowerBank
+      | undefined;
+    if (bank && (!memory.bankId || bank.id === memory.bankId)) {
+      this.powerBank = bank;
+      memory.bankId = bank.id;
+      memory.totalResources = bank.power;
+      memory.hits = bank.hits;
+      memory.decayAt = Game.time + bank.ticksToDecay;
+      if (memory.state === PowerMineState.init) memory.state = PowerMineState.miningStarted;
+      return;
+    }
+
+    this.ruin = this.pos
+      .lookFor(LOOK_RUINS)
+      .find(
+        (ruin) =>
+          ruin.structure.structureType === STRUCTURE_POWER_BANK &&
+          (!memory.bankId || ruin.structure.id === memory.bankId) &&
+          ruin.store.power > 0,
+      );
+    this.drop = getPositionDrops(this.pos)[RESOURCE_POWER]?.[0];
+    memory.hits = 0;
+    memory.state = PowerMineState.miningDone;
+    memory.totalResources ??= this.remainingPower;
+    if (!this.remainingPower) memory.state = PowerMineState.haulingComplete;
   }
 
   init(): void {
-    let alert;
-    if (getRoomPositionRoom(this.pos) && !!this.powerBank) {
-      alert = `PM ${this.memory.state} ${this.totalResources} P${Math.floor(
-        (100 * this.powerBank.hits) / this.powerBank.hitsMax,
-      )}% @ ${this.powerBank.ticksToDecay}TTL`;
-    } else {
-      alert = `PowerMine ${this.memory.state} ${this.totalResources}`;
+    this.observe();
+    const memory = this.memory;
+    if (memory.state === PowerMineState.haulingComplete) return;
+    if (memory.travel == null) {
+      if (Game.time >= (memory.retryPathAt ?? 0)) {
+        memory.travel = Pathing.distance(this.colony.pos, this.pos);
+        if (memory.travel == null) memory.retryPathAt = Game.time + 25;
+        else delete memory.retryPathAt;
+      }
+      if (memory.travel == null) {
+        this.needsScout = false;
+        return;
+      }
     }
-    this.alert(alert);
+    if (this.mining) {
+      const remaining = memory.decayAt! - Game.time;
+      if (
+        this.breakIn >= remaining ||
+        (!this.drill.drills.length &&
+          this.powerBank &&
+          !DirectivePowerMine.canReach(this.colony, this.powerBank, this.travel))
+      ) {
+        memory.state = PowerMineState.haulingComplete;
+        return;
+      }
+      const count = Math.ceil(this.remainingPower / powerHaulerCapacity(this.colony));
+      const body = Setups.transporters.default.create(this.colony, true).body;
+      const lead = powerSpawnTime(body.length, count, this.colony.spawns.length) + this.travel + 75;
+      if (this.breakIn <= lead) memory.state = PowerMineState.haulingStarted;
+    }
+    this.alert(
+      `Power ${memory.totalCollected}/${memory.totalResources ?? "?"} · ${PowerMineState[memory.state]}`,
+    );
   }
 
   run(): void {
-    // Check frequently when almost mined and occasionally otherwise
-    const frequency = this.memory.state == 2 ? 1 : 21;
-    if (Game.time % frequency == 0) {
-      this.manageState();
-    }
+    if (
+      this.memory.state !== PowerMineState.haulingComplete ||
+      this.memory.persistent ||
+      this.drill.hasCrew ||
+      this.haul.haulers.length
+    )
+      return;
+    log.info(
+      `${this.print} returned ${this.memory.totalCollected} of ${this.memory.totalResources ?? 0} power`,
+    );
+    this.remove();
   }
 }
