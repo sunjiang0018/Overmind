@@ -16,6 +16,13 @@ const mineralPairs: [MineralConstant, CommodityConstant][] = [
   [RESOURCE_CATALYST, RESOURCE_PURIFIER],
 ];
 
+const depositProducts = [
+  [RESOURCE_SILICON, RESOURCE_WIRE],
+  [RESOURCE_BIOMASS, RESOURCE_CELL],
+  [RESOURCE_METAL, RESOURCE_ALLOY],
+  [RESOURCE_MIST, RESOURCE_CONDENSATE],
+] as const;
+
 const managedResources = new Set<ResourceConstant>([
   RESOURCE_ENERGY,
   RESOURCE_BATTERY,
@@ -199,6 +206,23 @@ export class FactoryProduction extends HiveCluster {
         if (order) return order;
       }
     }
+    // Process delivered loads in whole batches. Explicit targets also cap automatic production.
+    const deposits = this.colony.memory.factoryDeposits;
+    if (deposits) {
+      for (const [raw, product] of depositProducts) {
+        if (!deposits[raw] || targets?.[product] !== undefined) continue;
+        const recipe = COMMODITIES[product];
+        const batches = Math.floor(deposits[raw] / recipe.components[raw]);
+        if (!batches) continue;
+        const order = this.commodityPlan(
+          factory,
+          stock,
+          product,
+          stock(product) + batches * recipe.amount,
+        );
+        if (order) return order;
+      }
+    }
     for (const [raw, packed] of mineralPairs) {
       const surplus = stock(raw) - mineral.compressAbove;
       if (surplus <= 0) continue;
@@ -326,6 +350,18 @@ export class FactoryProduction extends HiveCluster {
     const result = factory.produce(this.product);
     if (result === OK) {
       this.rememberCargo(this.product);
+      // An explicit order can use a delivered load too. Do not schedule those inputs twice.
+      const pending = this.colony.memory.factoryDeposits;
+      if (pending) {
+        for (const [raw, product] of depositProducts) {
+          if (this.product !== product || !pending[raw]) continue;
+          const remaining = pending[raw] - recipe.components[raw];
+          if (remaining > 0) pending[raw] = remaining;
+          else delete pending[raw];
+          if (!Object.keys(pending).length) delete this.colony.memory.factoryDeposits;
+          break;
+        }
+      }
     } else if (Game.time % 20 === 0) {
       log.warning(`${this.print} could not produce ${this.product} (${result})`);
     }

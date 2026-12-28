@@ -130,11 +130,16 @@ test("outpost patrols are staggered; an observed threat is handled on that room 
 test("routine directive checks are spaced out while home defense and bootstrapping run every tick", () => {
   const context: TestScope = scheduleContext();
   const colony = { name: "E58S42" };
+  let highwayScans = 0;
   Object.assign(context, {
     LATEST_BUILD_TICK: -1,
     getAllColonies: () => [colony],
     _: { forEach: <T>(items: T[], fn: (item: T) => void) => items.forEach(fn) },
-    Memory: { settings: { powerCollection: {}, autoPoison: {} } },
+    getAllRooms: () => {
+      highwayScans++;
+      return [];
+    },
+    Memory: { settings: { powerCollection: {}, depositCollection: {}, autoPoison: {} } },
     getAutonomyLevel: () => 0,
     Autonomy: { Manual: 0 },
     onPublicServer: () => true,
@@ -142,7 +147,7 @@ test("routine directive checks are spaced out while home defense and bootstrappi
   const Subject = loadClass(
     "src/Overseer.ts",
     "Overseer",
-    ["settings", "placeDirectives"],
+    ["settings", "placeDirectives", "handleHighwayMining"],
     context,
   );
   context.Overseer = Subject;
@@ -160,8 +165,12 @@ test("routine directive checks are spaced out while home defense and bootstrappi
   }
   for (let tick = 0; tick < 100; tick++) {
     context.Game.time = tick;
+    context.Game.cpu = { bucket: tick < 75 ? 9000 : 8000 };
+    context.Memory.settings.depositCollection.enabled = tick >= 25;
+    context.Memory.settings.powerCollection.enabled = tick >= 50;
     subject.placeDirectives();
   }
+  assert.equal(highwayScans, 50);
   assert.equal(counts.handleBootstrapping, 100);
   assert.equal(counts.handleColonyInvasions, 100);
   assert.equal(counts.handleNukeResponse, 4);

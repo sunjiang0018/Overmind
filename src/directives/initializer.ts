@@ -17,6 +17,7 @@ import { DirectiveHarass } from "./offense/harass";
 import { DirectivePairDestroy } from "./offense/pairDestroy";
 import { DirectiveSwarmDestroy } from "./offense/swarmDestroy";
 import { DirectiveBaseOperator } from "./powerCreeps/baseOperator";
+import { DirectiveDepositMine } from "./resource/depositMine";
 import { DirectiveExtract } from "./resource/extract";
 import { DirectiveHarvest } from "./resource/harvest";
 import { DirectiveHaul } from "./resource/haul";
@@ -116,6 +117,8 @@ export function DirectiveWrapper(flag: Flag): Directive | undefined {
           return new DirectiveHaul(flag);
         case COLOR_RED:
           return new DirectivePowerMine(flag);
+        case COLOR_GREEN:
+          return new DirectiveDepositMine(flag);
       }
       break;
 

@@ -4,7 +4,7 @@ import { roomPositionInRangeToPos } from "../../game/RoomPosition";
 import { CombatIntel } from "../../intel/CombatIntel";
 import { OverlordPriority } from "../../priorities/priorities_overlords";
 import { profile } from "../../profiler/decorator";
-import { canSendPowerCrew } from "../../strategy/powerMining";
+import { canSendHighwayCrew } from "../../strategy/highwayMining";
 import type { Zerg } from "../../zerg/Zerg";
 import { Overlord } from "../Overlord";
 
@@ -30,7 +30,7 @@ export class PowerDrillOverlord extends Overlord {
   }
 
   init() {
-    if (!canSendPowerCrew(this.colony)) return;
+    if (!canSendHighwayCrew(this.colony)) return;
     if (this.directive.needsScout) {
       this.wishlist(1, Setups.scout, { noLifetimeFilter: true });
       return;

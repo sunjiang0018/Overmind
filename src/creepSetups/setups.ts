@@ -14,6 +14,7 @@ import { CreepSetup } from "./CreepSetup";
 export const Roles = {
   // Civilian roles
   drone: "drone",
+  depositMiner: "depositMiner",
   filler: "filler",
   claim: "infestor",
   pioneer: "pioneer",
@@ -42,6 +43,12 @@ export const Roles = {
  * This object contains categorized default body setups for various types of creeps
  */
 export const Setups = {
+  // One full-speed miner hauls its own load while the deposit cools down.
+  depositMiner: new CreepSetup(Roles.depositMiner, {
+    pattern: [WORK, WORK, CARRY, CARRY, CARRY, MOVE, MOVE, MOVE, MOVE, MOVE],
+    sizeLimit: 5,
+  }),
+
   drones: {
     extractor: new CreepSetup(Roles.drone, {
       pattern: [WORK, WORK, MOVE],

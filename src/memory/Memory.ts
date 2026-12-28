@@ -192,6 +192,12 @@ export class Mem {
           maxRange: 5,
           minPower: 5000,
         },
+        depositCollection: {
+          enabled: false,
+          maxRange: 5,
+          maxCooldown: 50,
+          maxStock: 3000,
+        },
         autoPoison: {
           enabled: false,
           maxRange: 4,

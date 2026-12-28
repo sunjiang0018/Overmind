@@ -65,6 +65,12 @@ declare global {
         maxRange: number;
         minPower: number;
       };
+      depositCollection: {
+        enabled: boolean;
+        maxRange: number;
+        maxCooldown: number;
+        maxStock: number;
+      };
       autoPoison: {
         enabled: boolean;
         maxRange: number;
@@ -124,6 +130,8 @@ declare global {
     keeperRedeploy?: boolean;
     oxygenDeposit?: number;
     mineralDeposit?: number;
+    depositReturning?: boolean;
+    depositTransfer?: number;
     [MEM.OVERLORD]: string | null;
     [MEM.COLONY]: string | null;
     role: string;

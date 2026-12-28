@@ -9,12 +9,8 @@ import { Pathing } from "../../movement/Pathing";
 import { PowerDrillOverlord } from "../../overlords/powerMining/PowerDrill";
 import { PowerHaulingOverlord } from "../../overlords/powerMining/PowerHauler";
 import { profile } from "../../profiler/decorator";
-import {
-  powerHaulerCapacity,
-  powerMineDamage,
-  powerMineRCL,
-  powerSpawnTime,
-} from "../../strategy/powerMining";
+import { powerHaulerCapacity, powerMineDamage, powerSpawnTime } from "../../strategy/powerMining";
+import { highwayMineRCL, requestHighwayVision } from "../../strategy/highwayMining";
 import { Directive } from "../Directive";
 
 // Keep the existing flag state numbers across global resets.
@@ -44,7 +40,7 @@ export class DirectivePowerMine extends Directive {
   static directiveName = "powerMine";
   static color = COLOR_YELLOW;
   static secondaryColor = COLOR_RED;
-  static requiredRCL = powerMineRCL;
+  static requiredRCL = highwayMineRCL;
 
   memory: DirectivePowerMineMemory;
   drill: PowerDrillOverlord;
@@ -85,7 +81,7 @@ export class DirectivePowerMine extends Directive {
   }
 
   constructor(flag: Flag) {
-    super(flag, (colony) => colony.level >= powerMineRCL);
+    super(flag, (colony) => colony.level >= highwayMineRCL);
     this.memory.state ??= PowerMineState.init;
     this.memory.totalCollected ??= 0;
   }
@@ -151,15 +147,11 @@ export class DirectivePowerMine extends Directive {
         memory.state = PowerMineState.haulingComplete;
         return;
       }
-      const { commandCenter, observer, name } = this.colony;
       if (
-        commandCenter &&
-        observer?.my &&
-        observer.isActive() &&
-        Game.map.getRoomLinearDistance(name, this.pos.roomName) <= OBSERVER_RANGE
+        !requestHighwayVision(this.colony, this.pos.roomName) &&
+        !memory.hits &&
+        !this.haul.haulers.length
       ) {
-        commandCenter.requestRoomObservation(this.pos.roomName);
-      } else if (!memory.hits && !this.haul.haulers.length) {
         this.needsScout = true;
       }
       return;

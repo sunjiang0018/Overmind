@@ -357,6 +357,55 @@ test("local orders make missing bars, process deposits and stop at the first who
   assert.equal(colony.memory.factoryCargo, undefined);
 });
 
+test("the mobile fleet processes only delivered batches of all four highway resources", () => {
+  const { colony, storage, terminal, factory, products, simulate } = scenario();
+  const inputs = [
+    ["silicon", "U", "wire"],
+    ["biomass", "L", "cell"],
+    ["metal", "Z", "alloy"],
+    ["mist", "K", "condensate"],
+  ];
+  storage.store.energy = 200000;
+  colony.memory.factoryDeposits = {};
+  for (const [raw, mineral] of inputs) {
+    storage.store[mineral] = 7500;
+    terminal.store[raw] = 500;
+    colony.memory.factoryDeposits[raw] = 250;
+  }
+  simulate(280);
+  for (const [raw, mineral, product] of inputs) {
+    assert.equal(products.filter((name) => name === product).length, 2);
+    assert.equal(storage.store[product], 40);
+    assert.equal(storage.store[mineral], 7000);
+    assert.equal(terminal.store[raw], 300);
+    assert.equal(colony.memory.factoryDeposits[raw], 50);
+  }
+  assert.equal(factory.store.getUsedCapacity(), 0);
+  assert.equal(colony.memory.factory, undefined);
+});
+
+test("explicit factory orders take priority and cap automatic batches even after a failed intent", () => {
+  const { colony, storage, factory, products, simulate, context } = scenario();
+  storage.store.energy = 200000;
+  storage.store.U = 7500;
+  storage.store.silicon = 300;
+  colony.memory.factoryDeposits = { silicon: 200 };
+  colony.memory.factory = { targets: { wire: 20 } };
+  const produce = factory.produce;
+  factory.produce = () => context.ERR_BUSY;
+  simulate(15);
+  assert.equal(colony.memory.factoryDeposits.silicon, 200);
+  factory.produce = produce;
+  simulate(80);
+  assert.deepEqual(products, ["utrium_bar", "wire"]);
+  assert.equal(colony.memory.factoryDeposits.silicon, 100);
+  delete colony.memory.factory;
+  simulate(50);
+  assert.deepEqual(products, ["utrium_bar", "wire", "wire"]);
+  assert.equal(colony.memory.factoryDeposits, undefined);
+  assert.equal(storage.store.silicon, 100);
+});
+
 test("commodity orders reserve space for all inputs and collect cancelled batches after a reset", () => {
   const { colony, storage, factory, init, simulate } = scenario();
   storage.store.energy = 200000;

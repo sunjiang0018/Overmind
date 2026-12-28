@@ -3,7 +3,8 @@ import type { DirectivePowerMine } from "../../directives/resource/powerMine";
 import { roomPositionInRangeToPos } from "../../game/RoomPosition";
 import { OverlordPriority } from "../../priorities/priorities_overlords";
 import { profile } from "../../profiler/decorator";
-import { canSendPowerCrew, powerHaulerCapacity } from "../../strategy/powerMining";
+import { canSendHighwayCrew } from "../../strategy/highwayMining";
+import { powerHaulerCapacity } from "../../strategy/powerMining";
 import type { Zerg } from "../../zerg/Zerg";
 import { Overlord, type OverlordMemory } from "../Overlord";
 
@@ -51,7 +52,7 @@ export class PowerHaulingOverlord extends Overlord {
       }
       delete this.memory.deliveries;
     }
-    if (!this.directive.hauling || !canSendPowerCrew(this.colony)) return;
+    if (!this.directive.hauling || !canSendHighwayCrew(this.colony)) return;
     const { travel, remainingPower, mining, breakIn } = this.directive;
     const capacity = powerHaulerCapacity(this.colony);
     if (!capacity || !remainingPower) return;

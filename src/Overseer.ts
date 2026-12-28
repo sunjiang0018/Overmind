@@ -31,6 +31,7 @@ import { DirectiveInvasionDefense } from "./directives/defense/invasionDefense";
 import { DirectiveOutpostDefense } from "./directives/defense/outpostDefense";
 import { Directive } from "./directives/Directive";
 import { Notifier } from "./directives/Notifier";
+import { DirectiveDepositMine } from "./directives/resource/depositMine";
 import { DirectiveExtract } from "./directives/resource/extract";
 import { DirectiveHarvest } from "./directives/resource/harvest";
 import { DirectivePowerMine } from "./directives/resource/powerMine";
@@ -44,7 +45,7 @@ import { Pathing } from "./movement/Pathing";
 import { Overlord } from "./overlords/Overlord";
 import { profile } from "./profiler/decorator";
 import { CombatPlanner } from "./strategy/CombatPlanner";
-import { canSendPowerCrew, isPowerHighway } from "./strategy/powerMining";
+import { canSendHighwayCrew, isHighway } from "./strategy/highwayMining";
 import { colonySafeModeReason } from "./strategy/colonyDefense";
 import {
   advanceKeeperMining,
@@ -434,50 +435,83 @@ export class Overseer implements IOverseer {
     }
   }
 
-  /**
-   * Creates directives to handle mining from nearby power banks
-   */
-  private handlePowerMining(colonies: Colony[]) {
-    const { maxRange, minPower } = Memory.settings.powerCollection;
-    // Reserve the colony as soon as createFlag succeeds. The flag becomes visible next tick.
-    let busy: Set<string> | undefined;
+  /** One observer sighting can reveal either kind of highway resource for only a single tick. */
+  private handleHighwayMining(colonies: Colony[]) {
+    const { powerCollection: power, depositCollection: deposits } = Memory.settings;
+    if (Game.cpu.bucket <= 8000 || (!power.enabled && !deposits.enabled)) return;
+    let drilling: Set<string> | undefined;
+    let collecting: Set<string> | undefined;
     for (const room of getAllRooms()) {
-      if (!isPowerHighway(room.name)) continue;
-      for (const bank of getRoomPowerBanks(room)) {
-        if (
-          bank.ticksToDecay <= 4000 ||
-          bank.power < minPower ||
-          DirectivePowerMine.isPresent(bank.pos) ||
-          getRoomDangerousHostiles(room).length
-        )
-          continue;
-        busy ??= new Set(
-          this.getDirectivesOfType(DirectivePowerMine.directiveName).map((d) => d.colony.name),
-        );
-        let home: Colony | undefined;
-        let distance = Infinity;
-        for (const colony of colonies) {
+      if (!isHighway(room.name)) continue;
+      if (power.enabled) {
+        for (const bank of getRoomPowerBanks(room)) {
           if (
-            busy.has(colony.name) ||
-            !canSendPowerCrew(colony) ||
-            Game.map.getRoomLinearDistance(colony.name, room.name) > maxRange
+            bank.ticksToDecay <= 4000 ||
+            bank.power < power.minPower ||
+            DirectivePowerMine.isPresent(bank.pos) ||
+            getRoomDangerousHostiles(room).length
           )
             continue;
-          const route = Game.map.findRoute(colony.name, room.name);
-          if (route === ERR_NO_PATH || route.length > maxRange) continue;
-          const travel = Pathing.distance(colony.pos, bank.pos);
-          if (
-            travel == null ||
-            travel >= distance ||
-            !DirectivePowerMine.canReach(colony, bank, travel)
-          )
-            continue;
-          home = colony;
-          distance = travel;
+          drilling ??= new Set(
+            this.getDirectivesOfType(DirectivePowerMine.directiveName).map((d) => d.colony.name),
+          );
+          this.dispatchHighwayMine(colonies, drilling, bank, power.maxRange, DirectivePowerMine);
         }
-        if (home && DirectivePowerMine.start(home, bank, distance)) busy.add(home.name);
+      }
+      if (deposits.enabled) {
+        for (const deposit of room.find(FIND_DEPOSITS)) {
+          if (
+            deposit.lastCooldown > deposits.maxCooldown ||
+            DirectiveDepositMine.isPresent(deposit.pos) ||
+            getRoomDangerousHostiles(room).length
+          )
+            continue;
+          collecting ??= new Set(
+            this.getDirectivesOfType(DirectiveDepositMine.directiveName).map((d) => d.colony.name),
+          );
+          this.dispatchHighwayMine(
+            colonies,
+            collecting,
+            deposit,
+            deposits.maxRange,
+            DirectiveDepositMine,
+          );
+        }
       }
     }
+  }
+
+  private dispatchHighwayMine<T extends StructurePowerBank | Deposit>(
+    colonies: Colony[],
+    busy: Set<string>,
+    site: T,
+    maxRange: number,
+    directive: {
+      canCollect?(colony: Colony, site: T): boolean;
+      canReach(colony: Colony, site: T, travel: number): boolean;
+      start(colony: Colony, site: T, travel: number): boolean;
+    },
+  ) {
+    let home: Colony | undefined;
+    let distance = Infinity;
+    for (const colony of colonies) {
+      if (
+        busy.has(colony.name) ||
+        !canSendHighwayCrew(colony) ||
+        (directive.canCollect && !directive.canCollect(colony, site)) ||
+        Game.map.getRoomLinearDistance(colony.name, site.pos.roomName) > maxRange
+      )
+        continue;
+      const route = Game.map.findRoute(colony.name, site.pos.roomName);
+      if (route === ERR_NO_PATH || route.length > maxRange) continue;
+      const travel = Pathing.distance(colony.pos, site.pos);
+      if (travel == null || travel >= distance || !directive.canReach(colony, site, travel))
+        continue;
+      home = colony;
+      distance = travel;
+    }
+    // Reserve the colony as soon as createFlag succeeds. The flag becomes visible next tick.
+    if (home && directive.start(home, site, distance)) busy.add(home.name);
   }
 
   private computePossibleOutposts(colony: Colony, depth = 3): string[] {
@@ -620,10 +654,7 @@ export class Overseer implements IOverseer {
       }
     }
 
-    if (Memory.settings.powerCollection.enabled && Game.cpu.bucket > 8000) {
-      // An observer may provide only a single tick of vision.
-      this.handlePowerMining(allColonies);
-    }
+    this.handleHighwayMining(allColonies);
 
     if (Memory.settings.autoPoison.enabled && canClaimAnotherRoom() && Game.cpu.bucket > 9500) {
       this.handleAutoPoisoning();

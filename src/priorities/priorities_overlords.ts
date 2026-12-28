@@ -109,6 +109,8 @@ export let OverlordPriority = {
     roomIncrement: 5,
   },
 
+  depositMine: 1060,
+
   tasks: {
     // Non-urgent tasks, such as collection from a deserted storage
     haul: 1100,

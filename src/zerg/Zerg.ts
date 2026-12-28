@@ -223,7 +223,7 @@ export class Zerg extends AnyZerg {
     return this.creep.generateSafeMode(target);
   }
 
-  harvest(source: Source | Mineral) {
+  harvest(source: Source | Mineral | Deposit) {
     const result = this.creep.harvest(source);
     if (!this.actionLog.harvest) this.actionLog.harvest = result == OK;
     return result;

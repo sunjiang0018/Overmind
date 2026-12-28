@@ -108,6 +108,8 @@ export interface ColonyMemory {
   };
   /** Additional goods awaiting collection, even after the production order is cancelled. */
   factoryCargo?: ResourceConstant[];
+  /** Confirmed highway deliveries still available for automatic processing. */
+  factoryDeposits?: Partial<Record<DepositConstant, number>>;
   defcon: {
     level: number;
     tick: number;
