@@ -1,26 +1,46 @@
-import { getRoomHostiles } from "../../game/Room";
-import { getRoomPowerSpawn } from "../../game/RoomStructures";
-import { roomPositionInRangeToPos } from "../../game/RoomPosition";
 import { log } from "../../console/log";
+import { roomPositionInRangeToPos } from "../../game/RoomPosition";
 import { profile } from "../../profiler/decorator";
 import { Directive } from "../Directive";
-import { DirectiveNukeResponse } from "../situational/nukeResponse";
-import { GenerateOps } from "./powers/generateOps";
-import { OperateExtension } from "./powers/operateExtension";
+import { operatorTarget, reserveTarget } from "./operatorPowers";
 
 interface DirectiveBaseOperatorMemory extends FlagMemory {
-  powerPriorities: PowerConstant[];
+  powerPriorities?: PowerConstant[];
 }
 
-export enum types {
-  opgen,
-  baseoperator,
-  basedefender,
+const renewBelow = 900;
+const minimumBucket = 5000;
+const priorities: PowerConstant[] = [
+  PWR_OPERATE_TOWER,
+  PWR_OPERATE_FACTORY,
+  PWR_GENERATE_OPS,
+  PWR_OPERATE_EXTENSION,
+  PWR_REGEN_SOURCE,
+  PWR_REGEN_MINERAL,
+  PWR_OPERATE_STORAGE,
+  PWR_OPERATE_SPAWN,
+  PWR_OPERATE_LAB,
+];
+
+// Earlier versions wrote this list into every new flag, including flags with no user overrides.
+const legacyDefaults = [
+  PWR_GENERATE_OPS,
+  PWR_REGEN_SOURCE,
+  PWR_OPERATE_TOWER,
+  PWR_OPERATE_STORAGE,
+  PWR_OPERATE_LAB,
+  PWR_OPERATE_SPAWN,
+  PWR_OPERATE_EXTENSION,
+  PWR_REGEN_MINERAL,
+];
+
+function approach(creep: PowerCreep, target: RoomObject, range: number): boolean {
+  if (roomPositionInRangeToPos(creep.pos, target.pos, range)) return false;
+  creep.moveTo(target, { range, ignoreRoads: true, swampCost: 1, reusePath: 5 });
+  return true;
 }
 
-/**
- * Simple directive to run a power creep where the flag name is the power creep name
- */
+/** A cyan/purple flag assigns an existing operator by name to an owned room. */
 @profile
 export class DirectiveBaseOperator extends Directive {
   static directiveName = "BaseOperator";
@@ -29,145 +49,150 @@ export class DirectiveBaseOperator extends Directive {
 
   memory: DirectiveBaseOperatorMemory;
 
-  // Power Creep Hack
-  // powerCreep: PowerCreep;
-  powerCreepName: string;
-
-  defaultPowerPriorities: PowerConstant[] = [
-    PWR_GENERATE_OPS,
-    PWR_REGEN_SOURCE,
-    PWR_OPERATE_TOWER,
-    PWR_OPERATE_STORAGE,
-    PWR_OPERATE_LAB,
-    PWR_OPERATE_SPAWN,
-    PWR_OPERATE_EXTENSION,
-    PWR_REGEN_MINERAL,
-  ];
-
-  constructor(flag: Flag) {
-    super(flag);
-    const powerCreep = Game.powerCreeps[flag.name];
-    if (!powerCreep) {
-      log.error(`Power Creep not found for ${this.print}, deleting directive`);
-      this.remove();
+  private get powerPriorities(): PowerConstant[] {
+    const saved = this.memory.powerPriorities;
+    if (Array.isArray(saved)) {
+      const legacy =
+        saved.length === legacyDefaults.length &&
+        saved.every((power, index) => power === legacyDefaults[index]);
+      if (!legacy) return saved;
     }
-    this.memory.powerPriorities = this.memory.powerPriorities || this.defaultPowerPriorities;
+    return this.name === "BaseDefender" ? [PWR_OPERATE_TERMINAL, ...priorities] : priorities;
+  }
+
+  private get operator(): PowerCreep | undefined {
+    const creep = Game.powerCreeps[this.name];
+    if (
+      !creep?.my ||
+      creep.deleteTime ||
+      !this.room?.controller?.my ||
+      this.colony.name !== this.pos.roomName ||
+      (creep.shard && creep.shard !== Game.shard.name)
+    )
+      return;
+    return creep;
   }
 
   spawnMoarOverlords() {}
 
-  init(): void {}
+  init(): void {
+    const creep = this.operator;
+    if (!creep || !this.colony.factoryProduction) return;
+    const skill = creep.powers[PWR_OPERATE_FACTORY];
+    if (
+      !skill?.level ||
+      skill.cooldown ||
+      !creep.ticksToLive ||
+      creep.ticksToLive < renewBelow ||
+      Game.cpu.bucket < minimumBucket ||
+      creep.room?.name !== this.pos.roomName ||
+      !this.room?.controller?.isPowerEnabled ||
+      !this.powerPriorities.includes(PWR_OPERATE_FACTORY)
+    )
+      return;
 
-  // Wrapped powerCreep methods ==================================================================================
-
-  renew(powerCreep: PowerCreep, powerSource: StructurePowerBank | StructurePowerSpawn) {
-    if (roomPositionInRangeToPos(powerCreep.pos, powerSource.pos, 1)) {
-      return powerCreep.renew(powerSource);
-    } else {
-      return powerCreep.moveTo(powerSource, {
-        ignoreRoads: true,
-        range: 1,
-        swampCost: 1,
-        reusePath: 0,
-      });
+    const { storage, terminal, factoryProduction } = this.colony;
+    const held = creep.store.ops || 0;
+    const available = (storage?.store.ops || 0) + (terminal?.store.ops || 0);
+    if (
+      held + Math.min(available, creep.store.getFreeCapacity()) >=
+      POWER_INFO[PWR_OPERATE_FACTORY].ops
+    ) {
+      factoryProduction.offerOperator(creep.name, skill.level);
     }
   }
 
-  enablePower(powerCreep: PowerCreep, controller: StructureController) {
-    log.alert(`Trying to enable power for ${controller} with `);
-    if (roomPositionInRangeToPos(powerCreep.pos, controller.pos, 1)) {
-      return powerCreep.enableRoom(controller);
-    } else {
-      // let path = powerCreep.pos.findPathTo(controller, {ignoreRoads: true, range: 1, swampCost: 1});
-      // log.alert(`Trying to enable power for ${controller} with ${JSON.stringify(path)}`);
-      // return powerCreep.moveByPath(path);
-      return powerCreep.moveTo(controller.pos, {
-        ignoreRoads: true,
-        range: 1,
-        swampCost: 1,
-        reusePath: 0,
-      });
+  private report(action: string, result: ScreepsReturnCode) {
+    if (result !== OK && Game.time % 20 === 0) {
+      log.warning(`${this.print} ${action} failed (${result})`);
     }
   }
 
-  usePower(powerCreep: PowerCreep, power: PowerConstant) {
-    // console.log(`The power constant is ${power}`)
-    switch (power) {
-      case PWR_GENERATE_OPS:
-        return new GenerateOps(powerCreep);
-      case PWR_OPERATE_EXTENSION:
-        return new OperateExtension(powerCreep);
-    }
-  }
-
-  runPowers(powerCreep: PowerCreep) {
-    const priorities = this.memory.powerPriorities;
-    for (const powerId in priorities) {
-      const powerToUse = this.usePower(powerCreep, priorities[powerId]);
-      if (powerToUse && powerToUse.operatePower()) {
-        break;
+  /** Return false when no supply is available so cheaper powers can still run. */
+  private replenish(creep: PowerCreep, missing: number): boolean {
+    for (const source of [this.colony.storage, this.colony.terminal]) {
+      const amount = Math.min(missing, creep.store.getFreeCapacity(), source?.store.ops || 0);
+      if (!source || !amount) continue;
+      if (!approach(creep, source, 1)) {
+        this.report("withdraw ops", creep.withdraw(source, RESOURCE_OPS, amount));
       }
+      return true;
     }
+    return false;
+  }
+
+  private depositSurplus(creep: PowerCreep) {
+    const held = creep.store.ops || 0;
+    if (held < creep.store.getCapacity() * 0.9) return;
+    const reserve = Math.min(
+      POWER_INFO[PWR_OPERATE_FACTORY].ops,
+      Math.floor(creep.store.getCapacity() / 2),
+    );
+    for (const destination of [this.colony.storage, this.colony.terminal]) {
+      if (!destination) continue;
+      const amount = Math.min(held - reserve, destination.store.getFreeCapacity());
+      if (amount <= 0) continue;
+      if (!approach(creep, destination, 1)) {
+        this.report("deposit ops", creep.transfer(destination, RESOURCE_OPS, amount));
+      }
+      return;
+    }
+  }
+
+  private runPowers(creep: PowerCreep) {
+    for (const power of this.powerPriorities) {
+      const skill = creep.powers[power];
+      if (!skill?.level || skill.cooldown) continue;
+      if (power === PWR_GENERATE_OPS) {
+        if (creep.store.getFreeCapacity() < POWER_INFO[power].effect[skill.level - 1]) continue;
+        this.report("generate ops", creep.usePower(power));
+        return;
+      }
+      const target = operatorTarget(this.colony, creep.name, power);
+      if (!target) continue;
+      const { ops, range }: (typeof POWER_INFO)[number] = POWER_INFO[power];
+      if (!range) continue;
+      const cost = Array.isArray(ops) ? ops[skill.level - 1] : (ops ?? 0);
+      const missing = cost - (creep.store.ops || 0);
+      if (missing > 0) {
+        if (this.replenish(creep, missing)) return;
+        continue;
+      }
+      if (approach(creep, target, range)) return;
+      const result = creep.usePower(power, target);
+      if (result === OK) reserveTarget(target, power);
+      this.report(`use power ${power}`, result);
+      return;
+    }
+    this.depositSurplus(creep);
   }
 
   run(): void {
-    const powerCreep = Game.powerCreeps[this.flag.name];
-    if (
-      !powerCreep ||
-      (Game.cpu.bucket < 5000 && (!powerCreep.ticksToLive || powerCreep.ticksToLive > 500))
-    ) {
-      this.powerCreepName = this.flag.name;
-      // console.log('Not running power creep because not defined or bucket is low');
+    const creep = this.operator;
+    const controller = this.room?.controller;
+    if (!creep || !controller) return;
+    const spawn = this.colony.powerSpawn;
+    const canSpawn = spawn?.my && spawn.isActive();
+    // Survival takes priority over CPU throttling, room activation and all powers.
+    if (creep.ticksToLive && creep.ticksToLive < renewBelow && canSpawn) {
+      if (!approach(creep, spawn, 1)) this.report("renew", creep.renew(spawn));
       return;
     }
-
-    if (powerCreep.name == "BaseDefender" && powerCreep.room && powerCreep.room.terminal) {
-      powerCreep.usePower(PWR_OPERATE_TERMINAL, powerCreep.room.terminal);
-    }
-
-    if (powerCreep.name == "activate") {
-      console.log("Power creep move is " + JSON.stringify(powerCreep.memory));
-    }
-
-    // console.log(`Running power creep ${JSON.stringify(powerCreep)}
-    // with ttl ${powerCreep.ticksToLive} with ${this.room!.powerSpawn}`);
-    const powerSpawn = this.room && getRoomPowerSpawn(this.room);
-    if (!this.room) {
+    if (Game.cpu.bucket < minimumBucket) return;
+    if (!creep.ticksToLive) {
+      if (!creep.shard && !creep.spawnCooldownTime && canSpawn) {
+        this.report("spawn", creep.spawn(spawn));
+      }
       return;
-    } else if (!powerCreep.ticksToLive && this.room && powerSpawn) {
-      // Spawn creep
-      const res = powerCreep.spawn(powerSpawn);
-      log.alert(`Running ${powerCreep} with spawn of ${res}`);
-    } else if (this.room.controller && !this.room.controller.isPowerEnabled) {
-      // Enable power
-      const res = this.enablePower(powerCreep, this.room.controller);
-      log.alert(`Running ${powerCreep} with enable power of ${res}`);
-    } else if (powerCreep && powerCreep.ticksToLive && powerCreep.ticksToLive < 900 && powerSpawn) {
-      const res = this.renew(powerCreep, powerSpawn);
-      log.alert(`Running ${powerCreep} with renew of ${res}`);
-    } else {
-      this.runPowers(powerCreep);
-      // log.alert(`Running ${powerCreep} with power of ${res}`);
     }
-
-    if (
-      getRoomHostiles(this.room).length > 2 ||
-      (powerCreep.pos && DirectiveNukeResponse.isPresent(powerCreep.pos.roomName))
-    ) {
-      const towersToBoost = this.colony.towers.filter(
-        (tower) => !tower.effects || tower.effects.length == 0,
-      );
-      if (towersToBoost.length > 0) {
-        powerCreep.usePower(PWR_OPERATE_TOWER, towersToBoost[0]);
-      }
-      if (
-        (!powerCreep.store.ops || powerCreep.store.ops < 20) &&
-        this.room.storage &&
-        this.room.storage.store.ops &&
-        this.room.storage.store.ops > 100
-      ) {
-        powerCreep.withdraw(this.room.storage, RESOURCE_OPS, 100);
-      }
+    if (!controller.isPowerEnabled) {
+      if (!approach(creep, controller, 1)) this.report("enable room", creep.enableRoom(controller));
+      return;
     }
+    if (creep.room?.name !== this.pos.roomName) {
+      approach(creep, this.flag, 1);
+      return;
+    }
+    this.runPowers(creep);
   }
 }

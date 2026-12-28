@@ -49,6 +49,14 @@ export function getStructureLinkStoreCapacity(structure: StructureLink): number 
   return getEnergyCapacity(structure);
 }
 
+export function getLabReactionAmount(lab: StructureLab): number {
+  const boost = lab.effects?.find((effect) => effect.effect === PWR_OPERATE_LAB);
+  if (boost?.effect === PWR_OPERATE_LAB && boost.ticksRemaining > 0) {
+    return LAB_REACTION_AMOUNT + POWER_INFO[PWR_OPERATE_LAB].effect[boost.level - 1];
+  }
+  return LAB_REACTION_AMOUNT;
+}
+
 export function getStoreContents(store: ResourceAmounts): [ResourceConstant, number][] {
   return Object.entries(store) as [ResourceConstant, number][];
 }

@@ -143,3 +143,49 @@ test("empty boost labs request the full reservation and each non-move boost is c
   });
   assert.deepEqual(choices, ["LHO2", "KHO2"]);
 });
+
+test("operated labs account for larger reactions and unload unusable remainders", () => {
+  const { context } = loadBundle(path.resolve("dist/main.js"));
+  const { EvolutionChamber, LabStatus } = vm.runInContext(
+    "({ EvolutionChamber, LabStatus })",
+    context,
+  );
+  const amount =
+    context.LAB_REACTION_AMOUNT + context.POWER_INFO[context.PWR_OPERATE_LAB].effect[1];
+  const calls: string[] = [];
+  const productLab = (id: string) => ({
+    id,
+    cooldown: 0,
+    mineralType: "UH",
+    store: createStore({ UH: 0 }, { UH: 3000 }),
+    effects: [{ effect: context.PWR_OPERATE_LAB, level: 2, ticksRemaining: 5 }],
+    runReaction() {
+      calls.push(id);
+      return context.OK;
+    },
+  });
+  const chamber = Object.assign(Object.create(EvolutionChamber.prototype), {
+    memory: {
+      status: LabStatus.Synthesizing,
+      statusTick: context.Game.time,
+      activeReaction: { mineralType: "UH", amount: 100 },
+      stats: { totalProduction: {} },
+    },
+    reagentLabs: [
+      { mineralType: "U", store: { U: amount + 5 } },
+      { mineralType: "H", store: { H: amount + 5 } },
+    ],
+    productLabs: [productLab("first"), productLab("second"), productLab("reserved")],
+    labReservations: { reserved: { mineralType: "XUH2O", amount: 50 } },
+    stats() {},
+  });
+  assert.equal(chamber.activeProductLabs.length, 2);
+  chamber.run();
+  assert.deepEqual(calls, ["first"]);
+  assert.equal(chamber.memory.stats.totalProduction.UH, amount);
+  context.Game.time++;
+  chamber.reagentLabs[0].store.U = 5;
+  chamber.reagentLabs[1].store.H = 5;
+  chamber.initLabStatus();
+  assert.equal(chamber.memory.status, LabStatus.UnloadingLabs);
+});

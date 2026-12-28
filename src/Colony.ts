@@ -100,6 +100,14 @@ export interface BunkerData {
 
 export interface ColonyMemory {
   colonyDefense?: ColonyDefenseSettings;
+  /** Local stock targets in priority order. Example: { targets: { wire: 200, composite: 40 } }. */
+  factory?: {
+    targets: Partial<Record<CommodityConstant, number>>;
+    /** Explicit permission to permanently level an unlevelled factory. */
+    assignLevel?: 1 | 2 | 3 | 4 | 5;
+  };
+  /** Additional goods awaiting collection, even after the production order is cancelled. */
+  factoryCargo?: ResourceConstant[];
   defcon: {
     level: number;
     tick: number;

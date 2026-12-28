@@ -104,6 +104,7 @@ test("product labs unload full or incorrect minerals while empty labs keep loadi
     {
       Priority: { NormalLow: 1 },
       LabStatus: { UnloadingLabs: 4 },
+      getLabReactionAmount: createGameRuntime().load("Structures").getLabReactionAmount,
     },
   );
   probe.memory = { activeReaction: { mineralType: "OH" }, status: 3 };
@@ -120,8 +121,12 @@ test("product labs unload full or incorrect minerals while empty labs keep loadi
     wrong = lab("ZK", 10),
     partial = lab("OH", 100),
     empty = lab(undefined, 0);
-  probe.registerProductLabRequests([empty, partial, full, wrong]);
-  assert.deepEqual(requests, [full, wrong]);
+  const operated = {
+    ...lab("OH", 2995),
+    effects: [{ effect: constants.PWR_OPERATE_LAB, level: 1, ticksRemaining: 15 }],
+  };
+  probe.registerProductLabRequests([empty, partial, full, wrong, operated, lab("OH", 2995)]);
+  assert.deepEqual(requests, [full, wrong, operated]);
   requests.length = 0;
   probe.memory.status = 4;
   probe.registerProductLabRequests([empty, partial]);

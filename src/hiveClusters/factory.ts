@@ -27,7 +27,30 @@ interface FactoryPlan {
   cycles: number;
 }
 
-/** Basic recipes use no operator. Only count material that local transporters can actually reach. */
+// Stop at raw resources. Following their unpacking recipes would create cycles.
+const rawMaterials = new Set<string>([
+  RESOURCE_ENERGY,
+  RESOURCE_GHODIUM,
+  ...mineralPairs.map(([raw]) => raw),
+]);
+
+function isCommodity(resource: string): resource is CommodityConstant {
+  return Object.hasOwn(COMMODITIES, resource) && !rawMaterials.has(resource);
+}
+
+function isOperated(factory: StructureFactory, level: number): boolean {
+  return (
+    factory.level === level &&
+    !!factory.effects?.some(
+      (effect) =>
+        effect.effect === PWR_OPERATE_FACTORY &&
+        effect.level === level &&
+        effect.ticksRemaining > 0,
+    )
+  );
+}
+
+/** Only count material that local transporters can actually reach. */
 @profile
 export class FactoryProduction extends HiveCluster {
   static settings = {
@@ -37,6 +60,7 @@ export class FactoryProduction extends HiveCluster {
   };
 
   private product?: CommoditiesTypes;
+  private operator?: string;
 
   constructor(colony: Colony, factory: StructureFactory) {
     super(colony, factory, "factoryProduction");
@@ -45,9 +69,27 @@ export class FactoryProduction extends HiveCluster {
   refresh() {
     this.room = this.colony.room;
     this.product = undefined;
+    this.operator = undefined;
   }
 
   spawnMoarOverlords() {} // Serviced by the colony's mobile transporters.
+
+  /** Directives offer eligible operators before the colony plans this tick's production. */
+  offerOperator(name: string, level: number) {
+    const { factory, memory } = this.colony;
+    if (factory && level === (factory.level || memory.factory?.assignLevel)) {
+      this.operator ??= name;
+    }
+  }
+
+  operationTarget(name: string): StructureFactory | undefined {
+    const { factory } = this.colony;
+    if (this.operator !== name || !factory || !this.product || factory.cooldown) return;
+    const recipe = COMMODITIES[this.product];
+    if (recipe.level && !isOperated(factory, recipe.level) && this.ready(factory, recipe)) {
+      return factory;
+    }
+  }
 
   /** Count cargo already bound for a buffer against deficits, never as available ingredients. */
   private inbound(resource: ResourceConstant): number {
@@ -66,6 +108,43 @@ export class FactoryProduction extends HiveCluster {
       }
     }
     return amount;
+  }
+
+  /** Work backwards one batch at a time. Other factory levels must supply their own products. */
+  private commodityPlan(
+    factory: StructureFactory,
+    stock: (resource: ResourceConstant) => number,
+    product: CommodityConstant,
+    target: number,
+  ): FactoryPlan | undefined {
+    const recipe = COMMODITIES[product];
+    const missing = target - stock(product) - this.inbound(product);
+    if (missing <= 0) return;
+    if (recipe.level && !isOperated(factory, recipe.level)) {
+      const level = factory.level || this.colony.memory.factory?.assignLevel;
+      if (recipe.level !== level || !this.operator) return;
+    }
+
+    const { bufferCycles, energy, mineral } = FactoryProduction.settings;
+    let cycles = Math.min(bufferCycles, Math.ceil(missing / recipe.amount));
+    let prerequisite: FactoryPlan | undefined;
+    for (const [resource, amount] of getStoreContents(recipe.components)) {
+      const reserve =
+        resource === RESOURCE_ENERGY
+          ? energy.unpackBelow
+          : rawMaterials.has(resource)
+            ? mineral.unpackBelow
+            : 0;
+      const available = stock(resource) - reserve;
+      if (available < amount) {
+        if (!isCommodity(resource)) return;
+        const next = this.commodityPlan(factory, stock, resource, amount);
+        if (!next) return;
+        prerequisite ??= next;
+      }
+      cycles = Math.min(cycles, Math.floor(available / amount));
+    }
+    return prerequisite ?? { product, cycles };
   }
 
   private plan(factory: StructureFactory): FactoryPlan | undefined {
@@ -112,6 +191,14 @@ export class FactoryProduction extends HiveCluster {
       );
       if (cycles > 0) return { product: raw, cycles };
     }
+    const targets = this.colony.memory.factory?.targets;
+    if (targets) {
+      for (const [product, target] of Object.entries(targets)) {
+        if (!isCommodity(product) || !Number.isSafeInteger(target) || target <= 0) continue;
+        const order = this.commodityPlan(factory, stock, product, target);
+        if (order) return order;
+      }
+    }
     for (const [raw, packed] of mineralPairs) {
       const surplus = stock(raw) - mineral.compressAbove;
       if (surplus <= 0) continue;
@@ -132,13 +219,34 @@ export class FactoryProduction extends HiveCluster {
     if (cycles > 0) return { product: RESOURCE_BATTERY, cycles };
   }
 
+  /** Track additional cargo until it leaves, including after a reset or a cancelled order. */
+  private rememberCargo(resource: ResourceConstant) {
+    if (managedResources.has(resource)) return;
+    const cargo = (this.colony.memory.factoryCargo ??= []);
+    if (!cargo.includes(resource)) cargo.push(resource);
+  }
+
   private registerRequests(factory: StructureFactory, plan?: FactoryPlan) {
     // The target cache includes the second leg of a withdraw/transfer chain. Re-plan after it lands.
     if (getTargetedBy(factory).length) return;
-    const { storage, terminal, logisticsNetwork } = this.colony;
+    const { storage, terminal, logisticsNetwork, memory } = this.colony;
+    if (memory.factoryCargo) {
+      memory.factoryCargo = memory.factoryCargo.filter((resource) => factory.store[resource]);
+      if (!memory.factoryCargo.length) delete memory.factoryCargo;
+    }
     const recipe = plan && COMMODITIES[plan.product];
     const components: ResourceAmounts = recipe?.components ?? {};
+    const inputs = getStoreContents(components);
     const free = factory.store.getFreeCapacity();
+    let missing = 0;
+    let consumed = 0;
+    for (const [resource, amount] of inputs) {
+      const stored = factory.store[resource] || 0;
+      if (stored) this.rememberCargo(resource);
+      missing += Math.max(0, amount - stored);
+      consumed += amount;
+    }
+    const blocked = !!recipe && (free < missing || free - missing + consumed < recipe.amount);
     const space = Math.max(
       storage?.store.getFreeCapacity() ?? 0,
       terminal?.store.getFreeCapacity() ?? 0,
@@ -147,15 +255,20 @@ export class FactoryProduction extends HiveCluster {
     for (const [resourceType, stored] of getStoreContents(factory.store)) {
       if (!stored || !space) continue;
       // Leave unrelated cargo alone unless it blocks this recipe.
-      if (!managedResources.has(resourceType) && (!recipe || free >= recipe.amount)) continue;
+      if (
+        !managedResources.has(resourceType) &&
+        !memory.factoryCargo?.includes(resourceType) &&
+        !blocked
+      )
+        continue;
       // Keep staged ingredients and consolidate small outputs until the batch ends or space runs low.
-      const keep = (components[resourceType] ?? 0) * (plan?.cycles ?? 0);
+      const keep = (components[resourceType] ?? 0) * (blocked ? 1 : (plan?.cycles ?? 0));
       if (stored <= keep) continue;
       if (
         resourceType === plan?.product &&
         recipe &&
         stored < recipe.amount * FactoryProduction.settings.bufferCycles &&
-        free >= recipe.amount
+        !blocked
       )
         continue;
       const amount = Math.min(stored - keep, space);
@@ -163,10 +276,13 @@ export class FactoryProduction extends HiveCluster {
       return;
     }
     if (!plan || !free) return;
-    for (const [resourceType, perCycle] of getStoreContents(components)) {
+    for (const [resourceType, perCycle] of inputs) {
       const stored = factory.store[resourceType] || 0;
       if (stored >= perCycle) continue;
-      const amount = Math.min(perCycle * plan.cycles - stored, free);
+      // Reserve space for the rest of the first recipe before staging extra cycles.
+      const amount = Math.min(perCycle * plan.cycles - stored, free - missing + perCycle - stored);
+      if (amount <= 0) return;
+      this.rememberCargo(resourceType);
       logisticsNetwork.requestInput(factory, { resourceType, amount, multiplier });
       return;
     }
@@ -191,18 +307,26 @@ export class FactoryProduction extends HiveCluster {
     this.product = plan?.product;
   }
 
+  private ready(factory: StructureFactory, recipe: CommodityEntry): boolean {
+    let space = factory.store.getFreeCapacity();
+    for (const [resource, amount] of getStoreContents(recipe.components)) {
+      if ((factory.store[resource] || 0) < amount) return false;
+      space += amount;
+    }
+    return space >= recipe.amount;
+  }
+
   run() {
     const factory = this.colony.factory;
     if (!factory || !this.product || factory.cooldown) return;
     const recipe = COMMODITIES[this.product];
-    let space = factory.store.getFreeCapacity();
-    for (const [resource, amount] of getStoreContents(recipe.components)) {
-      if ((factory.store[resource] || 0) < amount) return;
-      space += amount;
-    }
-    if (space < recipe.amount) return;
+    // A successful usePower intent only becomes visible on the following tick.
+    if (recipe.level && !isOperated(factory, recipe.level)) return;
+    if (!this.ready(factory, recipe)) return;
     const result = factory.produce(this.product);
-    if (result !== OK && Game.time % 20 === 0) {
+    if (result === OK) {
+      this.rememberCargo(this.product);
+    } else if (Game.time % 20 === 0) {
       log.warning(`${this.print} could not produce ${this.product} (${result})`);
     }
   }

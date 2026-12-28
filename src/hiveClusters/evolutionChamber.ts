@@ -3,7 +3,7 @@ import {
   getRoomPositionPrint,
   roomPositionLookForStructure,
 } from "../game/RoomPosition";
-import { getEnergyCapacity, getStoredEnergy } from "../game/Structures";
+import { getEnergyCapacity, getLabReactionAmount, getStoredEnergy } from "../game/Structures";
 import { $ } from "../caching/GlobalCache";
 import { Colony } from "../Colony";
 import { log } from "../console/log";
@@ -215,16 +215,18 @@ export class EvolutionChamber extends HiveCluster {
         }
         break;
 
-      case LabStatus.Synthesizing:
+      case LabStatus.Synthesizing: {
+        const available = this.reagentStock;
+        const labs = this.activeProductLabs;
         if (
-          this.reagentLabs.some(
-            (lab) => !lab.mineralType || lab.store[lab.mineralType] < LAB_REACTION_AMOUNT,
-          )
+          available < LAB_REACTION_AMOUNT ||
+          (labs.length && !labs.some((lab) => getLabReactionAmount(lab) <= available))
         ) {
           this.memory.status = LabStatus.UnloadingLabs;
           this.memory.statusTick = Game.time;
         }
         break;
+      }
 
       case LabStatus.UnloadingLabs:
         const unloadLabs = this.labs.filter((lab) => !this.labReservations[lab.id]);
@@ -323,7 +325,8 @@ export class EvolutionChamber extends HiveCluster {
       for (const lab of labs) {
         const labHasWrongMineral =
           lab.mineralType != mineralType && lab.store[lab.mineralType!] > 0;
-        const labIsFull = lab.store.getFreeCapacity(lab.mineralType || mineralType) === 0;
+        const labIsFull =
+          lab.mineralType && lab.store.getFreeCapacity(lab.mineralType) < getLabReactionAmount(lab);
         // Empty out incorrect minerals or if it's time to unload or if lab is full
         if (
           (this.memory.status == LabStatus.UnloadingLabs && lab.store[lab.mineralType!] > 0) ||
@@ -629,6 +632,21 @@ export class EvolutionChamber extends HiveCluster {
     }
   }
 
+  /** Only reaction labs are eligible for operator support. */
+  get activeProductLabs(): StructureLab[] {
+    return this.memory.status === LabStatus.Synthesizing
+      ? this.productLabs.filter((lab) => !this.labReservations[lab.id])
+      : [];
+  }
+
+  private get reagentStock(): number {
+    const [a, b] = this.reagentLabs;
+    return Math.min(
+      a?.mineralType ? a.store[a.mineralType] : 0,
+      b?.mineralType ? b.store[b.mineralType] : 0,
+    );
+  }
+
   run(): void {
     if (this.memory.suspendReactionsUntil && Game.time > this.memory.suspendReactionsUntil) {
       delete this.memory.suspendReactionsUntil;
@@ -652,20 +670,21 @@ export class EvolutionChamber extends HiveCluster {
     }
 
     // Run the reactions
-    if (this.memory.status == LabStatus.Synthesizing) {
+    if (this.memory.status == LabStatus.Synthesizing && this.memory.activeReaction) {
       const [lab1, lab2] = this.reagentLabs;
-      for (const lab of this.productLabs) {
-        if (lab.cooldown == 0 && !this.labReservations[lab.id]) {
+      const product = this.memory.activeReaction.mineralType;
+      let available = this.reagentStock;
+      for (const lab of this.activeProductLabs) {
+        if (lab.cooldown == 0) {
+          const amount = getLabReactionAmount(lab);
+          if (available < amount || (lab.store.getFreeCapacity(product) ?? 0) < amount) continue;
           const result = lab.runReaction(lab1, lab2);
           if (result == OK) {
-            // update total production amount in memory
-            const product = this.memory.activeReaction
-              ? this.memory.activeReaction.mineralType
-              : "ERROR";
+            available -= amount;
             if (!this.memory.stats.totalProduction[product]) {
               this.memory.stats.totalProduction[product] = 0;
             }
-            this.memory.stats.totalProduction[product] += LAB_REACTION_AMOUNT;
+            this.memory.stats.totalProduction[product] += amount;
           } else {
             log.warning(
               `${this.print}: couldn't run reaction for lab @ ${getRoomPositionPrint(lab.pos)}! (${result})`,

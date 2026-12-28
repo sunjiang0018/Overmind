@@ -3,6 +3,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { test } from "vite-plus/test";
 import { loadBundle } from "../helpers/screeps-runtime";
+import { bindOperator } from "../helpers/operator";
 import { createStore } from "../helpers/store";
 import type { TestScope } from "../helpers/types";
 
@@ -29,12 +30,24 @@ function scenario() {
     room,
     pos: pos(24, 25),
     my: true,
+    level: undefined as number | undefined,
+    effects: [] as { effect: number; level: number; ticksRemaining: number }[],
     isActive: () => true,
     store: createStore({}, context.FACTORY_CAPACITY),
     cooldown: 0,
     produce(product: string) {
       const recipe = COMMODITIES[product];
-      assert.equal(recipe.level, undefined);
+      if (recipe.level) {
+        assert.equal(this.level, recipe.level);
+        assert.ok(
+          factory.effects.some(
+            (effect) =>
+              effect.effect === context.PWR_OPERATE_FACTORY &&
+              effect.level === this.level &&
+              effect.ticksRemaining > 0,
+          ),
+        );
+      }
       assert.equal(this.cooldown, 0);
       for (const [resource, amount] of Object.entries<number>(recipe.components)) {
         assert.ok(this.store[resource] >= amount);
@@ -63,7 +76,7 @@ function scenario() {
   const objects: TestScope = { storage, terminal, factory };
   Game.getObjectById = (id: string) => objects[id] ?? null;
   const network = (colony.logisticsNetwork = new LogisticsNetwork(colony));
-  const production = new FactoryProduction(colony, factory);
+  const production = (colony.factoryProduction = new FactoryProduction(colony, factory));
   const logistics = Object.assign(Object.create(TransportOverlord.prototype), { colony });
   const move = (source: TestScope, destination: TestScope, resource: string, amount: number) => {
     assert.ok(amount > 0 && amount <= source.store[resource]);
@@ -99,6 +112,10 @@ function scenario() {
     hauler.refresh();
     network.refresh();
     production.refresh();
+    for (const operator of Object.values<TestScope>(Overmind.directives)) {
+      operator.refresh();
+      operator.init();
+    }
     production.init();
     assert.ok(network.requests.length <= 1);
     return network.requests[0];
@@ -106,12 +123,14 @@ function scenario() {
   function simulate(ticks: number) {
     for (let i = 0; i < ticks; i++) {
       const order = init();
+      for (const operator of Object.values<TestScope>(Overmind.directives)) operator.run();
       if (hauler.isIdle && order) logistics.handleSmolTransporter(hauler);
       production.run();
       if (hauler.hasValidTask) assert.equal(hauler.run(), context.OK);
     }
   }
   return {
+    context,
     colony,
     factory,
     storage,
@@ -318,4 +337,191 @@ test("inactive or missing factories, recovery and evacuation do not schedule fac
   init();
   production.run();
   assert.deepEqual(products, ["battery"]);
+});
+
+test("local orders make missing bars, process deposits and stop at the first whole batch above target", () => {
+  const { colony, storage, terminal, factory, products, simulate } = scenario();
+  colony.memory.factory = { targets: { invalid: 1, energy: 1, wire: 21 } };
+  storage.store.energy = 100280;
+  storage.store.U = 7500;
+  terminal.store.silicon = 200;
+  factory.store.mist = 75;
+  simulate(85);
+  assert.deepEqual(products, ["utrium_bar", "wire", "wire"]);
+  assert.equal(storage.store.energy, 100000);
+  assert.equal(storage.store.U, 7000);
+  assert.equal(storage.store.utrium_bar, 60);
+  assert.equal(storage.store.wire, 40);
+  assert.equal(factory.store.mist, 75);
+  assert.equal(factory.store.getUsedCapacity(), 75);
+  assert.equal(colony.memory.factoryCargo, undefined);
+});
+
+test("commodity orders reserve space for all inputs and collect cancelled batches after a reset", () => {
+  const { colony, storage, factory, init, simulate } = scenario();
+  storage.store.energy = 200000;
+  storage.store.silicon = 400;
+  storage.store.utrium_bar = 80;
+  factory.store.mist = 49900;
+  colony.memory.factory = { targets: { wire: 80 } };
+  assert.equal(init().resourceType, "mist");
+  factory.store.mist = 0;
+  factory.store.silicon = 400;
+  init();
+  const restored = scenario();
+  restored.colony.memory = JSON.parse(JSON.stringify(colony.memory));
+  delete restored.colony.memory.factory;
+  restored.storage.store.energy = 200000;
+  restored.factory.store.silicon = 400;
+  restored.factory.store.mist = 100;
+  restored.simulate(10);
+  assert.equal(restored.storage.store.silicon, 400);
+  assert.equal(restored.factory.store.mist, 100);
+  assert.equal(restored.colony.memory.factoryCargo, undefined);
+  simulate(75);
+  assert.equal(storage.store.wire, 80);
+});
+
+function poweredFactory() {
+  const world = scenario();
+  const { context, colony, storage, factory } = world;
+  const { creep, actions, flag } = bindOperator(context, colony);
+  const power = context.PWR_OPERATE_FACTORY;
+  colony.level = 8;
+  colony.memory.factory = { targets: { composite: 20 } };
+  storage.store.energy = 200000;
+  Object.assign(factory.store, context.COMMODITIES.composite.components);
+  creep.powers[power] = { level: 1, cooldown: 0 };
+  creep.store.ops = context.POWER_INFO[power].ops;
+  return { ...world, creep, actions, flag, power };
+}
+
+test("first use needs explicit permission, exactly matching levels and one ready batch", () => {
+  const { colony, factory, creep, actions, products, simulate, power, flag } = poweredFactory();
+  simulate(1);
+  colony.memory.factory.assignLevel = 2;
+  simulate(1);
+  colony.memory.factory.assignLevel = 1;
+  factory.level = 2;
+  simulate(1);
+  factory.level = undefined;
+  creep.powers[power].level = 3;
+  simulate(1);
+  creep.powers[power].level = 1;
+  creep.powers[power].cooldown = 8;
+  simulate(1);
+  creep.powers[power].cooldown = 0;
+  flag.memory.powerPriorities = [];
+  simulate(1);
+  delete flag.memory.powerPriorities;
+  factory.cooldown = 2;
+  simulate(1);
+  assert.deepEqual(actions, []);
+  assert.deepEqual(products, []);
+  simulate(20);
+  assert.ok(actions.length > 0);
+  assert.deepEqual(actions[0], ["use", power, factory]);
+  assert.deepEqual(products, []);
+});
+
+test("only one operator spends OPS, failed casts retry and production waits for the actual effect", () => {
+  const { context, colony, factory, creep, actions, products, power, simulate, storage } =
+    poweredFactory();
+  factory.level = 1;
+  const second = bindOperator(context, colony, "Operator2");
+  second.creep.powers[power] = { level: 1, cooldown: 0 };
+  second.creep.store.ops = 100;
+  const use = creep.usePower;
+  creep.usePower = () => context.ERR_NOT_ENOUGH_RESOURCES;
+  simulate(1);
+  assert.deepEqual(products, []);
+  creep.usePower = use;
+  simulate(1);
+  assert.deepEqual(actions, [["use", power, factory]]);
+  assert.deepEqual(products, []);
+  factory.effects = [{ effect: power, level: 1, ticksRemaining: 1000 }];
+  simulate(12);
+  assert.deepEqual(products, ["composite"]);
+  assert.equal(storage.store.composite, 20);
+  assert.equal(actions.length, 1);
+  assert.deepEqual(second.actions, []);
+});
+
+test("a pre-operated factory can run without a flag, but wrong, expired or unrelated effects never qualify", () => {
+  const { colony, factory, storage, products, context, simulate } = scenario();
+  storage.store.energy = 200000;
+  colony.memory.factory = { targets: { crystal: 6 } };
+  factory.level = 2;
+  Object.assign(factory.store, context.COMMODITIES.crystal.components);
+  factory.effects = [
+    { effect: context.PWR_OPERATE_FACTORY, level: 2, ticksRemaining: 0 },
+    { effect: context.PWR_OPERATE_FACTORY, level: 1, ticksRemaining: 45 },
+    { effect: context.PWR_OPERATE_STORAGE, level: 2, ticksRemaining: 45 },
+  ];
+  simulate(1);
+  assert.deepEqual(products, []);
+  factory.effects[0].ticksRemaining = 50;
+  simulate(30);
+  assert.deepEqual(products, ["crystal"]);
+  assert.equal(storage.store.crystal, 6);
+});
+
+test("the assigned operator collects only missing OPS before moving into factory range", () => {
+  const { context, factory, terminal, actions, creep, power, simulate } = poweredFactory();
+  factory.level = 1;
+  creep.store.ops = 60;
+  terminal.store.ops = 50;
+  simulate(1);
+  assert.deepEqual(actions.shift(), ["withdraw", terminal, "ops", 40]);
+  creep.store.ops += 40;
+  creep.pos = new context.RoomPosition(14, 14, creep.room.name);
+  simulate(1);
+  assert.deepEqual(actions.shift(), ["move", factory, context.POWER_INFO[power].range]);
+  creep.pos = factory.pos;
+  simulate(1);
+  assert.deepEqual(actions, [["use", power, factory]]);
+});
+
+test("all commodity recipes accept exactly one local batch and deliver the product", () => {
+  const { context } = scenario();
+  const rawMaterials = ["energy", "H", "O", "U", "L", "K", "Z", "X", "G"];
+  for (const [product, recipe] of Object.entries<CommodityEntry>(context.COMMODITIES)) {
+    if (rawMaterials.includes(product)) continue;
+    const { colony, factory, storage, simulate, products } = scenario();
+    colony.memory.factory = { targets: { [product]: recipe.amount } };
+    if (recipe.level) {
+      factory.level = recipe.level;
+      factory.effects = [
+        { effect: context.PWR_OPERATE_FACTORY, level: recipe.level, ticksRemaining: 1000 },
+      ];
+    }
+    for (const raw of rawMaterials) storage.store[raw] = raw === "energy" ? 100000 : 7000;
+    for (const [resource, amount] of Object.entries(recipe.components)) {
+      storage.store[resource] = (storage.store[resource] || 0) + amount;
+    }
+    simulate(40);
+    assert.deepEqual(products, [product], product);
+    assert.equal(storage.store[product], recipe.amount, product);
+    assert.equal(storage.store.energy, 100000, product);
+    assert.equal(factory.store.getUsedCapacity(), 0, product);
+  }
+});
+
+test("a missing lower-level component skips an order without blocking another local recipe", () => {
+  const { colony, context, storage, factory, products, simulate } = scenario();
+  factory.level = 2;
+  factory.effects = [{ effect: context.PWR_OPERATE_FACTORY, level: 2, ticksRemaining: 1000 }];
+  colony.memory.factory = { targets: { transistor: 1, wire: 20 } };
+  storage.store.energy = 200000;
+  storage.store.silicon = 100;
+  storage.store.utrium_bar = 20;
+  storage.store.reductant = 85;
+  simulate(30);
+  assert.deepEqual(products, ["wire"]);
+  assert.equal(storage.store.wire, 20);
+  storage.store.switch = 4;
+  simulate(30);
+  assert.deepEqual(products, ["wire", "transistor"]);
+  assert.equal(storage.store.transistor, 1);
+  assert.equal(storage.store.wire, 5);
 });
