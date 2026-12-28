@@ -116,6 +116,7 @@ export const OXYGEN_OUTPOST = {
 export const KEANIUM_OUTPOST = {
   room: "E35N44",
   stagingRoom: "E35N45",
+  boostDonor: "E38N46",
   mineral: { x: 17, y: 34 },
   resource: RESOURCE_KEANIUM,
   returnTicks: 330,
@@ -144,19 +145,18 @@ export const KEEPER_ROOMS: Record<
   [KEANIUM_OUTPOST.room]: KEANIUM_OUTPOST,
 };
 
-/** Each SK flag commands its own patrol. Workers and freight belong to the mining colony. */
+/** One colony owns all SK operations. Each outpost still commands its own patrol. */
 export const KEEPER_OUTPOST = {
   shard: "shard3",
-  mining: "E37N46",
-  defense: "E38N46",
+  home: "E37N46",
 } as const;
 
-export function isSharedKeeperRoom(roomName: string): boolean {
+export function isManagedKeeperRoom(roomName: string): boolean {
   return Object.hasOwn(KEEPER_ROOMS, roomName) && Game.shard.name === KEEPER_OUTPOST.shard;
 }
 
 export function mineralOutpost(roomName: string): MineralOutpost | undefined {
-  const plan = isSharedKeeperRoom(roomName) && KEEPER_ROOMS[roomName];
+  const plan = isManagedKeeperRoom(roomName) && KEEPER_ROOMS[roomName];
   return plan && "mineral" in plan ? plan : undefined;
 }
 

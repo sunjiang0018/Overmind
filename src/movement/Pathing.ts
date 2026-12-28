@@ -46,21 +46,8 @@ function keaniumRoute(from: string, to: string): Route | undefined {
     Game.shard.name !== KEEPER_OUTPOST.shard
   )
     return;
-  const rooms = [
-    KEEPER_OUTPOST.defense,
-    KEEPER_OUTPOST.mining,
-    "E36N46",
-    "E36N45",
-    stagingRoom,
-    target,
-  ];
-  const outbound = [
-    FIND_EXIT_LEFT,
-    FIND_EXIT_LEFT,
-    FIND_EXIT_BOTTOM,
-    FIND_EXIT_LEFT,
-    FIND_EXIT_BOTTOM,
-  ] as const;
+  const rooms = [KEEPER_OUTPOST.home, "E36N46", "E36N45", stagingRoom, target];
+  const outbound = [FIND_EXIT_LEFT, FIND_EXIT_BOTTOM, FIND_EXIT_LEFT, FIND_EXIT_BOTTOM] as const;
   const start = rooms.indexOf(from),
     end = rooms.indexOf(to);
   if (start < 0 || end < 0) return;

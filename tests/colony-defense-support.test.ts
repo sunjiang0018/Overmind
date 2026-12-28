@@ -724,7 +724,7 @@ test("colony workers prioritize configured defenses without changing the parent 
     "../../utilities/colonyRetreat": { runColonyRetreat: () => false },
     "../../strategy/colonyDefense": policyFunctions,
     "../../strategy/keeperMining": { canWorkKeeperSite: () => true },
-    "../../~settings": { isSharedKeeperRoom: () => false },
+    "../../~settings": { isManagedKeeperRoom: () => false },
     "../Overlord": { Overlord: class {} },
     "../../tasks/Tasks": { Tasks: { build: (target: TestScope) => ({ name: "build", target }) } },
     "../../tasks/instances/build": { buildTaskName: "build" },

@@ -19,7 +19,7 @@ import { CombatTargeting } from "../../targeting/CombatTargeting";
 import { CombatZerg } from "../../zerg/CombatZerg";
 import {
   isRemoteMiningPaused,
-  isSharedKeeperRoom,
+  isManagedKeeperRoom,
   KEEPER_ROOMS,
   KEANIUM_OUTPOST,
 } from "../../~settings";
@@ -51,11 +51,11 @@ export class SourceReaperOverlord extends CombatOverlord {
       "sourceReaper",
       priority,
       SourceReaperOverlord.requiredRCL,
-      isSharedKeeperRoom(directive.pos.roomName) && directive.pos.roomName === KEANIUM_OUTPOST.room
+      isManagedKeeperRoom(directive.pos.roomName) && directive.pos.roomName === KEANIUM_OUTPOST.room
         ? 300
         : undefined,
     );
-    if (isSharedKeeperRoom(this.pos.roomName)) {
+    if (isManagedKeeperRoom(this.pos.roomName)) {
       this.priority = OverlordPriority.outpostDefense.guard;
     } else {
       this.priority += this.outpostIndex * OverlordPriority.remoteSKRoom.roomIncrement;
@@ -73,7 +73,7 @@ export class SourceReaperOverlord extends CombatOverlord {
     if (!this.targetLair || (this.targetLair.ticksToSpawn || Infinity) >= 299) {
       if (this.room) {
         // Keep the patrol on the selected sites even when another lair has a live keeper.
-        const plan = isSharedKeeperRoom(this.room.name) && KEEPER_ROOMS[this.room.name];
+        const plan = isManagedKeeperRoom(this.room.name) && KEEPER_ROOMS[this.room.name];
         const sites = plan && ("mineral" in plan ? [plan.mineral] : plan.sourceOrder);
         const lairs = getRoomKeeperLairs(this.room).filter(
           (lair) =>

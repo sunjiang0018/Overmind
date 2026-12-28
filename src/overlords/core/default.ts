@@ -3,7 +3,7 @@ import { OverlordPriority } from "../../priorities/priorities_overlords";
 import { profile } from "../../profiler/decorator";
 import { MEM } from "../../memory/MemoryKeys";
 import { isPausedKeeperCrew } from "../../strategy/remoteMining";
-import { isRemoteMiningPaused, isSharedKeeperRoom } from "../../~settings";
+import { isRemoteMiningPaused, isManagedKeeperRoom } from "../../~settings";
 import { getOverlord } from "../../zerg/AnyZerg";
 import { Zerg } from "../../zerg/Zerg";
 import { Overlord } from "../Overlord";
@@ -41,7 +41,7 @@ export class DefaultOverlord extends Overlord {
         if (!isPausedKeeperCrew(flag)) continue;
       } else {
         if (!ref?.endsWith(">outpostDefense")) continue;
-        if (isSharedKeeperRoom(zerg.pos.roomName) && isRemoteMiningPaused(zerg.pos.roomName)) {
+        if (isManagedKeeperRoom(zerg.pos.roomName) && isRemoteMiningPaused(zerg.pos.roomName)) {
           zerg.memory.colonyRetreatRoom = this.colony.name;
         }
         if (zerg.memory.colonyRetreatRoom !== this.colony.name) continue;

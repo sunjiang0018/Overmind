@@ -23,7 +23,7 @@ import { Overlord } from "../Overlord";
 import { isColonyDefenseActive } from "../../strategy/colonyDefense";
 import { canWorkKeeperSite } from "../../strategy/keeperMining";
 import { runColonyRetreat } from "../../utilities/colonyRetreat";
-import { isSharedKeeperRoom, KEANIUM_OUTPOST } from "../../~settings";
+import { isManagedKeeperRoom, KEANIUM_OUTPOST } from "../../~settings";
 import { min, minBy, sortBy } from "es-toolkit/compat";
 import { remove, sum, sumBy } from "es-toolkit";
 
@@ -121,7 +121,7 @@ export class WorkerOverlord extends Overlord {
       // Energy miners and the K crew build their own containers.
       if (
         site.structureType === STRUCTURE_CONTAINER &&
-        isSharedKeeperRoom(site.pos.roomName) &&
+        isManagedKeeperRoom(site.pos.roomName) &&
         (site.pos.roomName === KEANIUM_OUTPOST.room || site.pos.findInRange(FIND_SOURCES, 1).length)
       )
         return false;
@@ -376,7 +376,8 @@ export class WorkerOverlord extends Overlord {
     const safeSites = this.constructionSites.filter((site) => canWorkKeeperSite(site.pos));
     if (!safeSites.length) return false;
     const containers = safeSites.filter(
-      (site) => site.structureType === STRUCTURE_CONTAINER && isSharedKeeperRoom(site.pos.roomName),
+      (site) =>
+        site.structureType === STRUCTURE_CONTAINER && isManagedKeeperRoom(site.pos.roomName),
     );
     if (containers.length) {
       worker.task = Tasks.build(roomPositionFindClosestByMultiRoomRange(worker.pos, containers)!);

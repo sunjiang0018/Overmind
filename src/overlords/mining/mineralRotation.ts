@@ -15,12 +15,7 @@ import { isTerminalReady, sendTerminalResources } from "../../game/Structures";
 import { OverlordPriority } from "../../priorities/priorities_overlords";
 import { canWorkKeeperSite } from "../../strategy/keeperMining";
 import type { Zerg } from "../../zerg/Zerg";
-import {
-  isRemoteMiningPaused,
-  KEANIUM_OUTPOST,
-  KEEPER_OUTPOST,
-  mineralOutpost,
-} from "../../~settings";
+import { isRemoteMiningPaused, KEANIUM_OUTPOST, mineralOutpost } from "../../~settings";
 import { ExtractorOverlord } from "./extractor";
 
 // Allow for traffic and replacement spawns on the longer K route.
@@ -83,7 +78,7 @@ export class RotatingMineralOverlord extends ExtractorOverlord {
       return;
     }
     // Request a complete set from the other colony, then wait for confirmed stock.
-    const donor = Game.rooms[KEEPER_OUTPOST.defense]?.terminal;
+    const donor = Game.rooms[KEANIUM_OUTPOST.boostDonor]?.terminal;
     const amount = Math.max(TERMINAL_MIN_SEND, missing);
     if (
       donor &&

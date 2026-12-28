@@ -10,7 +10,7 @@ import { getRoomMineral } from "../game/RoomStructures";
 import type { Zerg } from "../zerg/Zerg";
 import {
   isRemoteMiningPaused,
-  isSharedKeeperRoom,
+  isManagedKeeperRoom,
   KEEPER_OUTPOST,
   KEEPER_ROOMS,
   KEANIUM_OUTPOST,
@@ -20,7 +20,7 @@ import {
 /** Restrict mining flags only. Roads, containers and passing haulers use the normal safety check. */
 export function keeperSiteUnlocked(pos: ProtoPos, mineral = false): boolean {
   if (isRemoteMiningPaused(pos.roomName)) return false;
-  const plan = isSharedKeeperRoom(pos.roomName) && KEEPER_ROOMS[pos.roomName];
+  const plan = isManagedKeeperRoom(pos.roomName) && KEEPER_ROOMS[pos.roomName];
   if (!plan) return true;
   if ("mineral" in plan) {
     return mineral && pos.x === plan.mineral.x && pos.y === plan.mineral.y;
@@ -88,7 +88,7 @@ export function advanceMineralRotation(): void {
 
 /** Advance one step per rebuild, only after each earlier mine has a working miner and output. */
 export function advanceKeeperMining(colony: Colony): void {
-  if (Game.shard.name !== KEEPER_OUTPOST.shard || colony.name !== KEEPER_OUTPOST.mining) return;
+  if (Game.shard.name !== KEEPER_OUTPOST.shard || colony.name !== KEEPER_OUTPOST.home) return;
   for (const roomName of colony.roomNames) {
     const plan = KEEPER_ROOMS[roomName];
     if (
@@ -125,7 +125,7 @@ export function advanceKeeperMining(colony: Colony): void {
 
 /** Open each site independently as the patrol clears it, including after a loss of vision. */
 export function canWorkKeeperSite(pos: RoomPosition, screenedMelee?: Creep): boolean {
-  if (!isSharedKeeperRoom(pos.roomName)) return true;
+  if (!isManagedKeeperRoom(pos.roomName)) return true;
   if (isRemoteMiningPaused(pos.roomName)) return false;
   if (
     screenedMelee &&
@@ -137,7 +137,7 @@ export function canWorkKeeperSite(pos: RoomPosition, screenedMelee?: Creep): boo
     !!room &&
     getRoomCreeps(room).some((creep) => {
       const ref = creep.memory[MEM.OVERLORD];
-      if (creep.memory[MEM.COLONY] !== KEEPER_OUTPOST.defense || !ref?.endsWith(">sourceReaper"))
+      if (creep.memory[MEM.COLONY] !== KEEPER_OUTPOST.home || !ref?.endsWith(">sourceReaper"))
         return false;
       // A patrol crossing the first outpost on its way to the second cannot cover both.
       const flag = Game.flags[ref.slice(0, -">sourceReaper".length)];

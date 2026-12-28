@@ -17,7 +17,7 @@ import { OverlordPriority } from "../../priorities/priorities_overlords";
 import { profile } from "../../profiler/decorator";
 import { canWorkKeeperSite, retreatFromKeeperSite } from "../../strategy/keeperMining";
 import { Zerg } from "../../zerg/Zerg";
-import { isSharedKeeperRoom } from "../../~settings";
+import { isManagedKeeperRoom } from "../../~settings";
 import { Overlord } from "../Overlord";
 
 const BUILD_OUTPUT_FREQUENCY = 15;
@@ -129,7 +129,7 @@ export class ExtractorOverlord extends Overlord {
             ExtractorOverlord.settings.maxDrones,
           )
         : 0;
-    if (amount && !this.drones.length && isSharedKeeperRoom(this.pos.roomName)) {
+    if (amount && !this.drones.length && isManagedKeeperRoom(this.pos.roomName)) {
       this.wishlist(1, Setups.drones.extractor, {
         priority: OverlordPriority.remoteSKRoom.firstMineral,
       });

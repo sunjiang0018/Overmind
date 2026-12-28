@@ -22,8 +22,8 @@ import { ExpansionPlanner } from "./strategy/ExpansionPlanner";
 import { advanceMineralRotation } from "./strategy/keeperMining";
 import {
   miningOutpostsByColony,
+  prepareMiningCrews,
   prepareMiningFlag,
-  recallPausedMiners,
 } from "./strategy/remoteMining";
 import { alignedNewline } from "./utilities/stringConstants";
 import { PowerZerg } from "./zerg/PowerZerg";
@@ -111,8 +111,8 @@ export default class Overmind implements IOvermind {
 
   build(): void {
     log.debug("Rebuilding Overmind object!");
+    prepareMiningCrews();
     advanceMineralRotation();
-    recallPausedMiners();
     this.cache.build();
     this.registerColonies();
     this.registerDirectives();

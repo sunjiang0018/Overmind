@@ -8,7 +8,7 @@ import { Mem } from "../memory/Memory";
 import { Pathing } from "../movement/Pathing";
 import { profile } from "../profiler/decorator";
 import { getCacheExpiration, onPublicServer } from "../utilities/utils";
-import { isSharedKeeperRoom, KEEPER_OUTPOST } from "../~settings";
+import { isManagedKeeperRoom, KEEPER_OUTPOST } from "../~settings";
 import { compact, sum } from "es-toolkit";
 import { defaults, max, minBy } from "es-toolkit/compat";
 
@@ -78,21 +78,20 @@ export class SpawnGroup {
     }
     this.memory = Mem.wrap(Memory.rooms[this.roomName], "spawnGroup", getDefaultSpawnGroupMemory);
     this.ref = initializer.ref + ":SG";
-    this.stats = {
-      avgDistance:
-        sum(Object.values(this.memory.distances ?? {})) /
-          Object.keys(this.memory.distances ?? {}).length || 100,
-    };
     this.requests = [];
     this.settings = defaults(settings, defaultSettings) as SpawnGroupSettings;
-    const assigned = isSharedKeeperRoom(this.roomName) ? KEEPER_OUTPOST.defense : undefined;
+    const assigned = isManagedKeeperRoom(this.roomName) ? KEEPER_OUTPOST.home : undefined;
     if (
       Game.time >= this.memory.expiration ||
       (assigned && (this.memory.colonies.length !== 1 || this.memory.colonies[0] !== assigned))
     ) {
       this.recalculateColonies(assigned);
     }
-    // Compute stats
+    this.stats = {
+      avgDistance:
+        sum(Object.values(this.memory.distances ?? {})) /
+          Object.keys(this.memory.distances ?? {}).length || 100,
+    };
     this.colonyNames = (this.memory.colonies || []).filter(
       (roomName) =>
         this.memory.distances[roomName] <= this.settings.maxPathDistance &&

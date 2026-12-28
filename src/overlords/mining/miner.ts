@@ -29,7 +29,7 @@ import { canWorkKeeperSite, retreatFromKeeperSite } from "../../strategy/keeperM
 import { Cartographer, ROOMTYPE_SOURCEKEEPER } from "../../utilities/Cartographer";
 import { getCacheExpiration } from "../../utilities/utils";
 import { Zerg } from "../../zerg/Zerg";
-import { getPlannedMiningLinks, isSharedKeeperRoom } from "../../~settings";
+import { getPlannedMiningLinks, isManagedKeeperRoom } from "../../~settings";
 import { Overlord, OverlordMemory } from "../Overlord";
 import { compact, sum, sumBy, uniq } from "es-toolkit";
 
@@ -474,7 +474,7 @@ export class MiningOverlord extends Overlord {
         this.pos.roomName !== this.colony.name &&
         this.colony.isRoomActive(this.pos.roomName);
       let priority = this.priority;
-      if (isSharedKeeperRoom(this.pos.roomName)) {
+      if (isManagedKeeperRoom(this.pos.roomName)) {
         priority = prioritizeOutpost
           ? OverlordPriority.remoteSKRoom.recoveryMine
           : OverlordPriority.remoteSKRoom.priorityMine;
@@ -664,7 +664,7 @@ export class MiningOverlord extends Overlord {
    */
   private skMiningActions(miner: Zerg) {
     // Approach mining site
-    if (this.goToMiningSite(miner, isSharedKeeperRoom(this.pos.roomName))) return;
+    if (this.goToMiningSite(miner, isManagedKeeperRoom(this.pos.roomName))) return;
 
     // Sleep until your source regens
     if (this.isSleeping(miner)) return;

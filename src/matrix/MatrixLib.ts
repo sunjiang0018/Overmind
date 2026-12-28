@@ -29,7 +29,7 @@ import { profile } from "../profiler/decorator";
 import { Cartographer, ROOMTYPE_SOURCEKEEPER } from "../utilities/Cartographer";
 import { packCoordList, unpackPosList } from "../utilities/packrat";
 import { color, isAlly, rgbToHex } from "../utilities/utils";
-import { isSharedKeeperRoom } from "../~settings";
+import { isManagedKeeperRoom } from "../~settings";
 import { max } from "es-toolkit/compat";
 import { compact } from "es-toolkit";
 
@@ -97,7 +97,7 @@ const keeperObstacles = createTickCache((room: Room) => {
   const directive = Overmind.overseer
     .getDirectivesInRoom(room.name)
     .find((dir) => dir.directiveName === "outpostSK");
-  const patrolled = directive && isSharedKeeperRoom(room.name);
+  const patrolled = directive && isManagedKeeperRoom(room.name);
   const positions: RoomPosition[] = [];
   if (patrolled || !(directive && directive.age > 2500)) {
     for (const keeper of getRoomSourceKeepers(room)) positions.push(keeper.pos);
@@ -139,7 +139,7 @@ export class MatrixLib {
 
   /** Check the upcoming segment against the same live threats as the pathfinder. */
   static keeperBlocksPath(pos: RoomPosition, path: string, offset: number): boolean {
-    if (!isSharedKeeperRoom(pos.roomName)) return false;
+    if (!isManagedKeeperRoom(pos.roomName)) return false;
     const room = Game.rooms[pos.roomName];
     if (!room) return false;
     const lookahead = Math.min(3, path.length - offset);
@@ -174,7 +174,7 @@ export class MatrixLib {
     const room = Game.rooms[pos.roomName];
     if (
       !room ||
-      !isSharedKeeperRoom(pos.roomName) ||
+      !isManagedKeeperRoom(pos.roomName) ||
       Cartographer.roomType(pos.roomName) !== ROOMTYPE_SOURCEKEEPER ||
       pos.x === 0 ||
       pos.y === 0 ||
@@ -213,7 +213,7 @@ export class MatrixLib {
     };
     const key = MatrixLib.generateMatrixOptionsHash(options);
     const keeperKey =
-      room && options.avoidSK && isSharedKeeperRoom(roomName) ? keeperMatrixKey(room) : undefined;
+      room && options.avoidSK && isManagedKeeperRoom(roomName) ? keeperMatrixKey(room) : undefined;
     let entry = MatrixCache[key];
     if (
       !entry ||

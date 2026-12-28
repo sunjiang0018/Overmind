@@ -27,7 +27,7 @@ import { canWorkKeeperSite } from "../../strategy/keeperMining";
 import { TaskCollectMine } from "../../tasks/instances/collectMine";
 import { Tasks } from "../../tasks/Tasks";
 import { Zerg } from "../../zerg/Zerg";
-import { isRemoteMiningPaused, isSharedKeeperRoom } from "../../~settings";
+import { isRemoteMiningPaused, isManagedKeeperRoom } from "../../~settings";
 import { DEFAULT_PRESPAWN, Overlord, OverlordMemory } from "../Overlord";
 import { compact, sum, sumBy } from "es-toolkit";
 
@@ -552,7 +552,7 @@ export class TransportOverlord extends Overlord {
     // A pickup can outlive the patrol that made it safe. Keep any cargo already aboard.
     if (
       target &&
-      isSharedKeeperRoom(target.roomName) &&
+      isManagedKeeperRoom(target.roomName) &&
       !canWorkKeeperSite(derefRoomPosition(target))
     ) {
       transporter.task = null;

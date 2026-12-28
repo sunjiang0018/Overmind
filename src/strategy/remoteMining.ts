@@ -10,7 +10,7 @@ import { MEM } from "../memory/MemoryKeys";
 import {
   mineralOutpost,
   isRemoteMiningPaused,
-  isSharedKeeperRoom,
+  isManagedKeeperRoom,
   KEEPER_OUTPOST,
 } from "../~settings";
 import { canWorkKeeperSite, keeperSiteUnlocked } from "./keeperMining";
@@ -21,88 +21,103 @@ export function miningOutpostsByColony(flags: Flag[]): Record<string, string[]> 
   for (const flag of flags) {
     const room = (flag.memory.setPos ?? flag.pos).roomName;
     if (isRemoteMiningPaused(room)) continue;
-    const shared = isSharedKeeperRoom(room);
-    if (shared && !DirectiveSKOutpost.filter(flag)) continue;
-    const home = shared ? KEEPER_OUTPOST.mining : flag.memory[MEM.COLONY];
+    const keeper = isManagedKeeperRoom(room);
+    if (keeper && !DirectiveSKOutpost.filter(flag)) continue;
+    const home = keeper ? KEEPER_OUTPOST.home : flag.memory[MEM.COLONY];
     if (!home) continue;
     const rooms = (outposts[home] ??= []);
-    if (shared) rooms.unshift(room);
+    if (keeper) rooms.unshift(room);
     else rooms.push(room);
   }
   return outposts;
 }
 
+function isKeeperDefenseFlag(flag: Flag): boolean {
+  return (
+    DirectiveSKOutpost.filter(flag) ||
+    DirectiveGuard.filter(flag) ||
+    DirectiveOutpostDefense.filter(flag)
+  );
+}
+
+function isMiningFlag(flag: Flag): boolean {
+  return DirectiveHarvest.filter(flag) || DirectiveExtract.filter(flag);
+}
+
 export function isPausedKeeperCrew(flag: Flag): boolean {
   const room = (flag.memory.setPos ?? flag.pos).roomName;
   return (
-    isSharedKeeperRoom(room) &&
+    isManagedKeeperRoom(room) &&
     isRemoteMiningPaused(room) &&
-    ((mineralOutpost(room) && DirectiveExtract.filter(flag)) ||
-      DirectiveSKOutpost.filter(flag) ||
-      DirectiveGuard.filter(flag) ||
-      DirectiveOutpostDefense.filter(flag))
+    (isKeeperDefenseFlag(flag) || (!!mineralOutpost(room) && DirectiveExtract.filter(flag)))
   );
 }
 
 /** Resolve both staged and landed flags before the directive constructor reads cached ownership. */
 export function prepareMiningFlag(flag: Flag): boolean {
-  const room = (flag.memory.setPos ?? flag.pos).roomName;
-  if (isPausedKeeperCrew(flag)) return false;
-  if (
-    isRemoteMiningPaused(room) &&
-    (DirectiveOutpost.filter(flag) ||
-      DirectiveHarvest.filter(flag) ||
-      DirectiveExtract.filter(flag))
-  )
-    return false;
-  if (isSharedKeeperRoom(room)) {
-    if (DirectiveOutpost.filter(flag)) return false; // No controller to reserve in an SK room.
-    if (
-      DirectiveSKOutpost.filter(flag) ||
-      DirectiveOutpostDefense.filter(flag) ||
-      DirectiveGuard.filter(flag)
-    ) {
-      if (!Overmind.colonies[KEEPER_OUTPOST.defense]) return false;
-      flag.memory[MEM.COLONY] = KEEPER_OUTPOST.defense;
-    } else if (DirectiveHarvest.filter(flag) || DirectiveExtract.filter(flag)) {
-      if (
-        !Overmind.colonies[KEEPER_OUTPOST.mining] ||
-        !keeperSiteUnlocked(flag.memory.setPos ?? flag.pos, DirectiveExtract.filter(flag))
-      )
-        return false;
-      flag.memory[MEM.COLONY] = KEEPER_OUTPOST.mining;
-    }
+  const pos = flag.memory.setPos ?? flag.pos;
+  const room = pos.roomName;
+  if (!isManagedKeeperRoom(room)) {
+    if (!isRemoteMiningPaused(room)) return true;
+    return !DirectiveOutpost.filter(flag) && !isMiningFlag(flag);
   }
-  return true;
+  if (DirectiveOutpost.filter(flag)) return false; // No controller to reserve in an SK room.
+  const mining = isMiningFlag(flag);
+  if (!mining && !isKeeperDefenseFlag(flag)) return true;
+
+  const { home } = KEEPER_OUTPOST;
+  if (!Overmind.colonies[home]) return false;
+  if (flag.memory[MEM.COLONY] !== home) {
+    flag.memory[MEM.COLONY] = home;
+    delete flag.memory[MEM.DISTANCE];
+  }
+  delete flag.memory.recalcColonyOnTick;
+  return mining
+    ? keeperSiteUnlocked(pos, DirectiveExtract.filter(flag))
+    : !isRemoteMiningPaused(room);
 }
 
-export function recallPausedMiners(): void {
+/** Adopt existing SK crews before GameCache indexes them, then handle paused mines and redeployment. */
+export function prepareMiningCrews(): void {
   const recalled: Creep[] = [];
   const assigned = new Set<string>();
+  const { home: keeperHome, shard } = KEEPER_OUTPOST;
+  const canAdopt = Game.shard.name === shard && Game.rooms[keeperHome]?.controller?.my;
   for (const creep of Object.values(Game.creeps)) {
     const memory = creep.memory;
+    const ref = memory[MEM.OVERLORD];
+    const checkOwner = canAdopt && memory[MEM.COLONY] !== keeperHome;
+    const flag =
+      ref &&
+      (checkOwner || memory.role === Roles.drone) &&
+      Game.flags[ref.slice(0, ref.lastIndexOf(">"))];
+    if (
+      checkOwner &&
+      flag &&
+      isManagedKeeperRoom((flag.memory.setPos ?? flag.pos).roomName) &&
+      (isKeeperDefenseFlag(flag) || isMiningFlag(flag))
+    ) {
+      if (memory.colonyRetreatRoom && memory.colonyRetreatRoom === memory[MEM.COLONY]) {
+        memory.colonyRetreatRoom = keeperHome;
+        delete memory._go;
+      }
+      memory[MEM.COLONY] = keeperHome;
+    }
     const home = memory[MEM.COLONY];
     if (!home) continue;
-    if (memory.role === Roles.drone) {
-      const flag = Game.flags[memory[MEM.OVERLORD]?.split(">")[0] ?? ""];
-      const room = flag && (flag.memory.setPos ?? flag.pos).roomName;
-      if (
-        flag &&
-        !mineralOutpost(room) &&
-        (DirectiveHarvest.filter(flag) || DirectiveExtract.filter(flag)) &&
-        isRemoteMiningPaused(room)
-      ) {
+    if (memory.role === Roles.drone && flag && isMiningFlag(flag)) {
+      const room = (flag.memory.setPos ?? flag.pos).roomName;
+      if (!mineralOutpost(room) && isRemoteMiningPaused(room)) {
         // Work at home until the patrol opens a site.
         memory.role = Roles.worker;
         memory[MEM.OVERLORD] = home + ">worker";
         memory.colonyRetreatRoom = home;
-        memory.keeperRedeploy = home === KEEPER_OUTPOST.mining;
+        memory.keeperRedeploy = home === keeperHome;
         delete memory.sleepUntil;
       }
     }
-    const ref = memory[MEM.OVERLORD];
     if (memory.role === Roles.drone && ref) assigned.add(ref);
-    if (memory.role === Roles.worker && memory.keeperRedeploy && home === KEEPER_OUTPOST.mining)
+    if (memory.role === Roles.worker && memory.keeperRedeploy && home === keeperHome)
       recalled.push(creep);
     if (memory.role !== Roles.transport && memory.role !== Roles.worker) continue;
     for (let task = memory.task; task; task = task._parent) {
@@ -123,9 +138,9 @@ export function recallPausedMiners(): void {
       }
     }
   }
-  if (!recalled.length || Game.shard.name !== KEEPER_OUTPOST.shard) return;
+  if (!recalled.length || Game.shard.name !== shard) return;
   for (const flag of Object.values(Game.flags)) {
-    if (!isSharedKeeperRoom(flag.pos.roomName) || !DirectiveHarvest.filter(flag)) continue;
+    if (!isManagedKeeperRoom(flag.pos.roomName) || !DirectiveHarvest.filter(flag)) continue;
     const ref = flag.name + ">mine";
     if (assigned.has(ref) || !keeperSiteUnlocked(flag.pos) || !canWorkKeeperSite(flag.pos))
       continue;

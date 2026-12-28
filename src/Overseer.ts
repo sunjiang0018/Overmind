@@ -64,7 +64,7 @@ import {
 import {
   mineralOutpost,
   isRemoteMiningPaused,
-  isSharedKeeperRoom,
+  isManagedKeeperRoom,
   KEEPER_OUTPOST,
   KEEPER_ROOMS,
   MUON,
@@ -303,13 +303,8 @@ export class Overseer implements IOverseer {
   // Run phase methods ===============================================================================================
 
   private placeKeeperOutpost(): void {
-    const { shard, mining, defense } = KEEPER_OUTPOST;
-    if (
-      Game.shard.name !== shard ||
-      !Overmind.colonies[mining] ||
-      !(Overmind.colonies[defense]?.level >= 7)
-    )
-      return;
+    const { shard, home } = KEEPER_OUTPOST;
+    if (Game.shard.name !== shard || !(Overmind.colonies[home]?.level >= 7)) return;
     for (const room of Object.keys(KEEPER_ROOMS)) {
       if (isRemoteMiningPaused(room) || DirectiveSKOutpost.isPresent(room)) continue;
       const site = mineralOutpost(room);
@@ -317,7 +312,7 @@ export class Overseer implements IOverseer {
         ? new RoomPosition(site.mineral.x, site.mineral.y, room)
         : Pathing.findPathablePosition(room);
       DirectiveSKOutpost.createIfNotPresent(pos, "room", {
-        memory: { [MEM.COLONY]: defense },
+        memory: { [MEM.COLONY]: home },
       });
     }
   }
@@ -543,9 +538,9 @@ export class Overseer implements IOverseer {
   }
 
   private handleNewOutposts(colony: Colony) {
-    // Give the shared mines time to open before automatically adding more outposts.
+    // Give the SK mines time to open before automatically adding more outposts.
     for (const roomName of colony.roomNames) {
-      if (!isSharedKeeperRoom(roomName) || mineralOutpost(roomName)) continue;
+      if (!isManagedKeeperRoom(roomName) || mineralOutpost(roomName)) continue;
       const room = Game.rooms[roomName];
       if (!room) return;
       const staffed = Object.values(colony.miningSites).filter(
