@@ -15,7 +15,6 @@ import {
 import { $ } from "../caching/GlobalCache";
 import { Colony } from "../Colony";
 import { log } from "../console/log";
-import { TraderJoe } from "../logistics/TradeNetwork";
 import { TransportRequestGroup } from "../logistics/TransportRequestGroup";
 import { Mem } from "../memory/Memory";
 import { CommandCenterOverlord } from "../overlords/core/manager";
@@ -58,6 +57,7 @@ export class CommandCenter extends HiveCluster {
     enableIdleObservation: true,
     linksTransmitAt: LINK_CAPACITY - 100,
     refillTowersBelow: 750,
+    powerEnergyReserve: 300000,
   };
 
   constructor(colony: Colony, storage: StructureStorage) {
@@ -188,20 +188,8 @@ export class CommandCenter extends HiveCluster {
     );
     refillTowers.forEach((tower) => this.transportRequests.requestInput(tower, Priority.High));
 
-    // Refill power spawn
-    if (this.powerSpawn && !this.colony.prioritizesController) {
-      if (getStoredEnergy(this.powerSpawn) < getEnergyCapacity(this.powerSpawn) * 0.5) {
-        this.transportRequests.requestInput(this.powerSpawn, Priority.NormalLow);
-      } else if (
-        getStoredPower(this.powerSpawn) < getPowerCapacity(this.powerSpawn) * 0.5 &&
-        this.terminal &&
-        getStoredPower(this.terminal) >= 100
-      ) {
-        this.transportRequests.requestInput(this.powerSpawn, Priority.NormalLow, {
-          resourceType: RESOURCE_POWER,
-        });
-      }
-    }
+    this.registerPowerSpawnRequests();
+
     // Refill nuker with low priority
     if (this.nuker) {
       if (
@@ -263,26 +251,64 @@ export class CommandCenter extends HiveCluster {
     }
   }
 
-  private runPowerSpawn() {
+  // Only count energy the manager can withdraw. Other colony assets include labs and factory stock.
+  private get powerEnergySurplus(): number {
+    return (
+      (this.storage.store.energy ?? 0) +
+      (this.terminal?.store.energy ?? 0) -
+      CommandCenter.settings.powerEnergyReserve
+    );
+  }
+
+  private get activePowerSpawn(): StructurePowerSpawn | undefined {
+    const { state } = this.colony;
     if (
-      this.powerSpawn &&
-      !this.colony.prioritizesController &&
-      this.storage &&
-      this.colony.assets.energy > 300000 &&
-      this.powerSpawn.store.energy >= 50 &&
-      this.powerSpawn.store.power > 0
-    ) {
-      if (Game.market.credits < TraderJoe.settings.market.credits.canBuyAbove) {
-        // We need to get enough credits that we can start to buy things. Since mineral prices have plunged
-        // recently, often the only way to do this without net losing credits (after factoring in the
-        // energy -> credits of transaction costs) is to sell excess energy. Power processing eats up a
-        // huge amount of energy, so we're going to disable it below a certain threshold.
-        return;
-      }
-      if (Game.time % 20 == 0) {
-        log.info(`Processing power in ${getRoomPrint(this.room)}`);
-      }
-      this.powerSpawn.processPower();
+      !this.powerSpawn?.my ||
+      !this.storage ||
+      state.bootstrapping ||
+      state.isEvacuating ||
+      state.isRebuilding ||
+      this.powerEnergySurplus < 0 ||
+      !this.powerSpawn.isActive()
+    )
+      return;
+    return this.powerSpawn;
+  }
+
+  private registerPowerSpawnRequests(): void {
+    const spawn = this.activePowerSpawn;
+    if (!spawn) return;
+    const power = getStoredPower(spawn) ?? 0;
+    const energy = getStoredEnergy(spawn) ?? 0;
+    const surplus = this.powerEnergySurplus;
+    // Fuel only the power already delivered, including a partial final load.
+    const energyCapacity = getEnergyCapacity(spawn);
+    const energyTarget = Math.min(energyCapacity, power * POWER_SPAWN_ENERGY_RATIO);
+    if (energy < energyTarget && energy < energyCapacity / 2) {
+      this.transportRequests.requestInput(spawn, Priority.NormalLow, {
+        amount: Math.min(energyTarget - energy, surplus),
+      });
+      return;
+    }
+
+    const powerCapacity = getPowerCapacity(spawn);
+    if (power >= powerCapacity / 2 || energy + surplus < POWER_SPAWN_ENERGY_RATIO) return;
+    const available = (getStoredPower(this.storage) ?? 0) + (this.terminal?.store.power ?? 0);
+    if (available > 0) {
+      this.transportRequests.requestInput(spawn, Priority.NormalLow, {
+        resourceType: RESOURCE_POWER,
+        amount: Math.min(available, powerCapacity - power),
+      });
+    }
+  }
+
+  private runPowerSpawn(): void {
+    const spawn = this.activePowerSpawn;
+    if (!spawn || !spawn.store.power || spawn.store.energy < POWER_SPAWN_ENERGY_RATIO) return;
+    const result = spawn.processPower();
+    if (Game.time % 20 === 0) {
+      if (result === OK) log.info(`Processing power in ${getRoomPrint(this.room)}`);
+      else log.warning(`Could not process power in ${getRoomPrint(this.room)} (${result})`);
     }
   }
 
