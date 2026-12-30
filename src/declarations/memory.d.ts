@@ -64,6 +64,7 @@ declare global {
         enabled: boolean;
         maxRange: number;
         minPower: number;
+        minBucket?: number;
       };
       depositCollection: {
         enabled: boolean;

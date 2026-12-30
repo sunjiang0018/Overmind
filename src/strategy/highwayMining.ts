@@ -5,7 +5,7 @@ export const highwayMineRCL = 7;
 
 export function powerBankScanSettings() {
   const settings = Memory.settings.powerCollection;
-  return settings.enabled && Game.cpu.bucket > 4000 ? settings : undefined;
+  return settings.enabled && Game.cpu.bucket > (settings.minBucket ?? 4000) ? settings : undefined;
 }
 
 export function depositScanSettings() {

@@ -23,9 +23,9 @@ test("E45N50 needs a viable return, two full truck boosts and the normal dispatc
   Pathing.distance = () => 580;
   assert.equal(scan(3224), undefined);
   Pathing.distance = () => 430;
-  Game.cpu.bucket = 4000;
+  Game.cpu.bucket = 3000;
   assert.equal(scan(3224), undefined);
-  Game.cpu.bucket = 4001;
+  Game.cpu.bucket = 3001;
   Game.map.findRoute = () => Array(13);
   assert.equal(scan(3224), undefined);
   Game.map.findRoute = () => Array(11);

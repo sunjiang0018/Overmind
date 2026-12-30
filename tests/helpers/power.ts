@@ -42,6 +42,7 @@ export function powerScenario() {
     boostingLabs.push(moveLab);
     storage.store.ZO = 960;
     Memory.settings.powerCollection.maxRange = 12;
+    Memory.settings.powerCollection.minBucket = 3000;
     Game.map.findRoute = () => Array(11);
     world.Pathing.distance = () => 430;
     bank.power = 2880;
