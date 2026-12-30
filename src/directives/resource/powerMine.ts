@@ -1,6 +1,6 @@
 import type { Colony } from "../../Colony";
 import { log } from "../../console/log";
-import { CombatSetups, Setups } from "../../creepSetups/setups";
+import { Setups } from "../../creepSetups/setups";
 import { getPositionDrops } from "../../game/drops";
 import { getRoomDangerousHostiles } from "../../game/Room";
 import { roomPositionLookForStructure } from "../../game/RoomPosition";
@@ -9,7 +9,14 @@ import { Pathing } from "../../movement/Pathing";
 import { PowerDrillOverlord } from "../../overlords/powerMining/PowerDrill";
 import { PowerHaulingOverlord } from "../../overlords/powerMining/PowerHauler";
 import { profile } from "../../profiler/decorator";
-import { powerHaulerCapacity, powerMineDamage, powerSpawnTime } from "../../strategy/powerMining";
+import {
+  planPowerMine,
+  powerHaulerCapacity,
+  powerMineDamage,
+  powerSpawnTime,
+  type PowerMineBoosts,
+  type PowerMinePlan,
+} from "../../strategy/powerMining";
 import { highwayMineRCL, requestHighwayVision } from "../../strategy/highwayMining";
 import { Directive } from "../Directive";
 
@@ -32,6 +39,7 @@ interface DirectivePowerMineMemory extends FlagMemory {
   travel?: number;
   retryPathAt?: number;
   waitingSince?: number;
+  boosts?: PowerMineBoosts;
 }
 
 /** A yellow/red flag owns one bank, the power on its tile and the return trip. */
@@ -50,23 +58,16 @@ export class DirectivePowerMine extends Directive {
   drop?: Resource;
   needsScout = false;
 
-  static canReach(colony: Colony, bank: StructurePowerBank, travel: number): boolean {
-    const damage = powerMineDamage(colony);
-    const spawn =
-      powerSpawnTime(CombatSetups.drill.default.create(colony, true).body.length, 1, 1) +
-      powerSpawnTime(
-        CombatSetups.coolant.small.create(colony, true).body.length,
-        2,
-        colony.spawns.length,
-      );
-    return (
-      damage > 0 &&
-      3 * travel + spawn < CREEP_LIFE_TIME &&
-      Math.ceil(bank.hits / damage) + spawn + travel < bank.ticksToDecay
-    );
+  static plan(colony: Colony, bank: StructurePowerBank, travel: number) {
+    return planPowerMine(colony, bank.hits, bank.ticksToDecay, travel);
   }
 
-  static start(home: Colony, bank: StructurePowerBank, travel: number): boolean {
+  static start(
+    home: Colony,
+    bank: StructurePowerBank,
+    travel: number,
+    plan: PowerMinePlan,
+  ): boolean {
     const memory: DirectivePowerMineMemory = {
       [MEM.COLONY]: home.name,
       state: PowerMineState.miningStarted,
@@ -76,6 +77,7 @@ export class DirectivePowerMine extends Directive {
       hits: bank.hits,
       decayAt: Game.time + bank.ticksToDecay,
       travel,
+      boosts: plan.boosts,
     };
     return typeof this.create(bank.pos, { memory }) === "string";
   }
@@ -119,7 +121,7 @@ export class DirectivePowerMine extends Directive {
   }
 
   get breakIn(): number {
-    const damage = powerMineDamage(this.colony);
+    const damage = this.drill.activeDamage ?? powerMineDamage(this.colony, this.memory.boosts);
     return damage ? Math.ceil((this.memory.hits ?? 0) / damage) : Infinity;
   }
 
@@ -206,12 +208,21 @@ export class DirectivePowerMine extends Directive {
     }
     if (this.mining) {
       const remaining = memory.decayAt! - Game.time;
-      if (
-        this.breakIn >= remaining ||
-        (!this.drill.drills.length &&
-          this.powerBank &&
-          !DirectivePowerMine.canReach(this.colony, this.powerBank, this.travel))
-      ) {
+      // Manual flags and queued missions use the same deadline. Never change compounds mid-wave.
+      if (!this.drill.drills.length && !this.drill.coolant.length) {
+        const plan = planPowerMine(this.colony, memory.hits!, remaining, this.travel);
+        if (!plan) {
+          memory.state = PowerMineState.haulingComplete;
+          return;
+        }
+        memory.boosts = plan.boosts;
+      }
+      if (memory.boosts && !this.drill.prepareBoosts(memory.boosts)) {
+        log.warning(`${this.print} could not finish boosting before departure`);
+        memory.state = PowerMineState.haulingComplete;
+        return;
+      }
+      if (this.breakIn >= remaining) {
         memory.state = PowerMineState.haulingComplete;
         return;
       }

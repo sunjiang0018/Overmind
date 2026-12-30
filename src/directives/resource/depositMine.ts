@@ -65,8 +65,8 @@ export class DirectiveDepositMine extends Directive {
     );
   }
 
-  static canReach(colony: Colony, deposit: Deposit, travel: number): boolean {
-    return canDispatch(colony, travel, deposit.ticksToDecay);
+  static plan(colony: Colony, deposit: Deposit, travel: number) {
+    return canDispatch(colony, travel, deposit.ticksToDecay) ? { tier: 0 } : undefined;
   }
 
   static start(colony: Colony, deposit: Deposit, travel: number): boolean {

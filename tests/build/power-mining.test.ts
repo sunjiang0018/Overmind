@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vite-plus/test";
 import { highwayScenario as scenario } from "../helpers/highway";
+import { powerScenario } from "../helpers/power";
 import { createStore } from "../helpers/store";
 import type { TestScope } from "../helpers/types";
 
@@ -50,9 +51,9 @@ test("idle observer scans highways, explicit requests win, and a single visible 
   bank.power = 200;
   scan();
   bank.power = 5000;
-  bank.ticksToDecay = 4000;
+  bank.ticksToDecay = 2000;
   scan();
-  bank.ticksToDecay = 4500;
+  bank.ticksToDecay = 4000;
   Pathing.distance = () => undefined;
   scan();
   assert.equal(Object.keys(Game.flags).length, 0);
@@ -303,6 +304,18 @@ test("loose power survives a reset and an empty tile or expired bank does not sp
 });
 
 test("a full 2M bank supports successive unboosted waves and one timed convoy", () => {
+  runConvoy(4800, 3);
+});
+
+test("two UH waves hand over a full bank and return the entire load before the trucks expire", () => {
+  runConvoy(2300, 2, ["UH", "LO"]);
+});
+
+test("one UH2O wave breaks a short-lived bank and calls the convoy in time", () => {
+  runConvoy(1750, 1, ["UH2O", "LHO2"]);
+});
+
+function runConvoy(lifetime: number, waves: number, boosts?: [string, string]) {
   const {
     Game,
     c,
@@ -320,7 +333,19 @@ test("a full 2M bank supports successive unboosted waves and one timed convoy", 
     tile,
     objects,
     terminal,
-  } = scenario();
+    attackLab,
+    healLab,
+    intents,
+    storage,
+  } = powerScenario();
+  bank.ticksToDecay = lifetime;
+  if (boosts) {
+    attackLab.mineralType = boosts[0];
+    healLab.mineralType = boosts[1];
+    attackLab.store[boosts[0]] = storage.store[boosts[0]];
+    healLab.store[boosts[1]] = terminal.store[boosts[1]];
+    storage.store[boosts[0]] = terminal.store[boosts[1]] = 0;
+  }
   const travel = 210;
   const mission = register({ C: name, travel });
   const spawned: string[] = [];
@@ -339,7 +364,22 @@ test("a full 2M bank supports successive unboosted waves and one timed convoy", 
       if (elapsed >= creep.arrival) creep.pos = pos(target, 24);
       if (elapsed >= creep.returnAt) creep.pos = pos(name);
     }
+    intents.length = 0;
     tick(mission);
+    // Only one successful boost per lab resolves on the next tick.
+    const used = new Set<string>();
+    for (const [id, mineral] of intents) {
+      assert.ok(!used.has(mineral));
+      used.add(mineral);
+      const creep = Game.creeps[id];
+      const lab = creep.memory.role === Roles.drill ? attackLab : healLab;
+      assert.equal(mineral, lab.mineralType);
+      lab.store[mineral] -= creep.body.length * c.LAB_BOOST_MINERAL;
+      lab.store.energy -= creep.body.length * c.LAB_BOOST_ENERGY;
+      assert.ok(lab.store[mineral] >= 0 && lab.store.energy >= 0);
+      for (const part of creep.body) part.boost = mineral;
+      creep.arrival = elapsed + 1 + travel;
+    }
     for (const request of queue) {
       const slot = slots.findIndex((free) => free <= elapsed);
       if (slot === -1) break;
@@ -349,7 +389,7 @@ test("a full 2M bank supports successive unboosted waves and one timed convoy", 
       const creep = unit(role + spawned.length, role, pos(name));
       creep.spawning = true;
       creep.born = slots[slot] = elapsed + c.CREEP_SPAWN_TIME * body.length;
-      creep.arrival = creep.born + travel;
+      creep.arrival = boosts && role !== Roles.transport ? Infinity : creep.born + travel;
     }
     for (const [action, id, object, , amount] of actions as [
       string,
@@ -360,7 +400,9 @@ test("a full 2M bank supports successive unboosted waves and one timed convoy", 
     ][]) {
       const creep = Game.creeps[id];
       if (action === "attack") {
-        const damage = creep.getActiveBodyparts(c.ATTACK) * c.ATTACK_POWER;
+        assert.ok(bank.ticksToDecay > 0);
+        const multiplier = c.BOOSTS.attack[creep.body[0].boost]?.attack ?? 1;
+        const damage = creep.getActiveBodyparts(c.ATTACK) * c.ATTACK_POWER * multiplier;
         creep.hits -= damage * c.POWER_BANK_HIT_BACK;
         assert.ok(creep.hits > 0);
         bank.hits -= damage;
@@ -389,13 +431,14 @@ test("a full 2M bank supports successive unboosted waves and one timed convoy", 
     for (const [action, id, patient] of actions as [string, string, TestScope][]) {
       if (action !== "heal" && action !== "ranged") continue;
       const healing = action === "heal" ? c.HEAL_POWER : c.RANGED_HEAL_POWER;
-      const amount = Game.creeps[id].getActiveBodyparts(c.HEAL) * healing;
+      const multiplier = c.BOOSTS.heal[Game.creeps[id].body[0].boost]?.heal ?? 1;
+      const amount = Game.creeps[id].getActiveBodyparts(c.HEAL) * healing * multiplier;
       patient.hits = Math.min(patient.hitsMax, patient.hits + amount);
     }
   }
   assert.equal(terminal.store.power, 5000);
   assert.equal(mission.memory.totalCollected, 5000);
   assert.equal(spawned.filter((role) => role === Roles.transport).length, 4);
-  assert.equal(spawned.filter((role) => role === Roles.drill).length, 3);
+  assert.equal(spawned.filter((role) => role === Roles.drill).length, waves);
   assert.equal(Game.flags.PB, undefined);
-});
+}

@@ -162,7 +162,10 @@ export function highwayScenario() {
     const managers = Object.values<TestScope>(directive.overlords);
     for (const manager of managers) manager.refresh();
     directive.init();
-    for (const manager of managers) manager.init();
+    for (const manager of managers) {
+      manager.preInit();
+      manager.init();
+    }
     directive.run();
     for (const manager of managers) manager.run();
     return queue.map((request) => request.setup.role);

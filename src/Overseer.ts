@@ -447,7 +447,6 @@ export class Overseer implements IOverseer {
       if (power) {
         for (const bank of getRoomPowerBanks(room)) {
           if (
-            bank.ticksToDecay <= 4000 ||
             bank.power < power.minPower ||
             DirectivePowerMine.isPresent(bank.pos) ||
             getRoomDangerousHostiles(room).length
@@ -482,19 +481,21 @@ export class Overseer implements IOverseer {
     }
   }
 
-  private dispatchHighwayMine<T extends StructurePowerBank | Deposit>(
+  private dispatchHighwayMine<
+    T extends StructurePowerBank | Deposit,
+    Plan extends { tier: number },
+  >(
     colonies: Colony[],
     busy: Set<string>,
     site: T,
     maxRange: number,
     directive: {
       canCollect?(colony: Colony, site: T): boolean;
-      canReach(colony: Colony, site: T, travel: number): boolean;
-      start(colony: Colony, site: T, travel: number): boolean;
+      plan(colony: Colony, site: T, travel: number): Plan | undefined;
+      start(colony: Colony, site: T, travel: number, plan: Plan): boolean;
     },
   ) {
-    let home: Colony | undefined;
-    let distance = Infinity;
+    let best: { home: Colony; travel: number; plan: Plan } | undefined;
     for (const colony of colonies) {
       if (
         busy.has(colony.name) ||
@@ -506,13 +507,20 @@ export class Overseer implements IOverseer {
       const route = Game.map.findRoute(colony.name, site.pos.roomName);
       if (route === ERR_NO_PATH || route.length > maxRange) continue;
       const travel = Pathing.distance(colony.pos, site.pos);
-      if (travel == null || travel >= distance || !directive.canReach(colony, site, travel))
-        continue;
-      home = colony;
-      distance = travel;
+      if (travel == null || (best?.plan.tier === 0 && best.travel <= travel)) continue;
+      const plan = directive.plan(colony, site, travel);
+      if (!plan) continue;
+      // Prefer an unboosted crew, then the lowest feasible tier, then the shortest route.
+      if (
+        !best ||
+        plan.tier < best.plan.tier ||
+        (plan.tier === best.plan.tier && travel < best.travel)
+      ) {
+        best = { home: colony, travel, plan };
+      }
     }
     // Reserve the colony as soon as createFlag succeeds. The flag becomes visible next tick.
-    if (home && directive.start(home, site, distance)) busy.add(home.name);
+    if (best && directive.start(best.home, site, best.travel, best.plan)) busy.add(best.home.name);
   }
 
   private computePossibleOutposts(colony: Colony, depth = 3): string[] {
