@@ -122,6 +122,56 @@ test("deposit-only observation and discovery require a safe reachable site and a
   assert.equal(Game.flags[flag.name], undefined);
 });
 
+test("the deposit bucket override gates both observation and dispatch independently of power", () => {
+  const {
+    Game,
+    Memory,
+    settings,
+    CommandCenter,
+    colony,
+    objects,
+    bank,
+    pos,
+    target,
+    scan,
+    c,
+    Overmind,
+    tick,
+    Roles,
+  } = scenario();
+  const seen: string[] = [];
+  const center = Object.assign(Object.create(CommandCenter.prototype), {
+    colony,
+    pos: colony.pos,
+    observer: { my: true, isActive: () => true, observeRoom: (room: string) => seen.push(room) },
+  });
+  Object.assign(settings, { enabled: true, maxRange: 8, minBucket: 3000 });
+  Object.assign(Memory.settings.powerCollection, { enabled: true, minBucket: 4000, maxRange: 12 });
+  objects.bank = { ...bank, pos: pos(target, 12) };
+  Game.time = 1200;
+  Game.cpu.bucket = 3000;
+  center.runObserver();
+  scan();
+  assert.equal(seen.length, 0);
+  assert.equal(Object.keys(Game.flags).length, 0);
+
+  Game.time++;
+  Game.cpu.bucket = 3001;
+  center.runObserver();
+  assert.equal(seen.length, 1);
+  Game.map.findRoute = () => Array(9);
+  scan();
+  assert.equal(Object.keys(Game.flags).length, 0);
+  Game.map.findRoute = () => Array(8);
+  scan();
+  const flags = Object.values<TestScope>(Game.flags);
+  assert.equal(flags.length, 1);
+  assert.equal(flags[0].secondaryColor, c.COLOR_GREEN);
+  assert.equal(flags[0].memory.automatic, true);
+  Overmind.registerDirectives(true);
+  assert.deepEqual(tick(Overmind.directives[flags[0].name]), [Roles.depositMiner]);
+});
+
 test("power scans do not widen to deposit range or dispatch deposits until bucket exceeds 8000", () => {
   const { Game, Memory, settings, CommandCenter, colony, objects, bank, pos, target, scan, c } =
     scenario();

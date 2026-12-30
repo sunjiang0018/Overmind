@@ -69,6 +69,7 @@ declare global {
       depositCollection: {
         enabled: boolean;
         maxRange: number;
+        minBucket?: number;
         maxCooldown: number;
         maxStock: number;
       };

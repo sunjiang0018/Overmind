@@ -10,7 +10,7 @@ export function powerBankScanSettings() {
 
 export function depositScanSettings() {
   const settings = Memory.settings.depositCollection;
-  return settings.enabled && Game.cpu.bucket > 8000 ? settings : undefined;
+  return settings.enabled && Game.cpu.bucket > (settings.minBucket ?? 8000) ? settings : undefined;
 }
 
 export function canSendHighwayCrew(colony: Colony): boolean {
