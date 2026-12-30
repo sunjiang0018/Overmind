@@ -7,15 +7,14 @@ import { profile } from "../../profiler/decorator";
 import { canSendHighwayCrew } from "../../strategy/highwayMining";
 import { powerBoostWait, type PowerMineBoosts } from "../../strategy/powerMining";
 import type { Zerg } from "../../zerg/Zerg";
-import { Overlord } from "../Overlord";
+import { PowerMiningOverlord } from "./PowerMiningOverlord";
 
 /** Keep combat and hauling on the same colony's spawn queue and travel estimate. */
 @profile
-export class PowerDrillOverlord extends Overlord {
+export class PowerDrillOverlord extends PowerMiningOverlord {
   drills: Zerg[];
   coolant: Zerg[];
   scouts: Zerg[];
-  private readonly usedBoostLabs = new Set<string>();
 
   constructor(
     readonly directive: DirectivePowerMine,
@@ -43,37 +42,20 @@ export class PowerDrillOverlord extends Overlord {
     return drill && CombatIntel.getAttackDamage(drill);
   }
 
-  /** Pin exact compounds before Overlord.preInit reserves the labs, including while spawning. */
-  prepareBoosts(boosts: PowerMineBoosts): boolean {
-    for (const [crew, mineral] of [
-      [this.drills, boosts.attack],
-      [this.coolant, boosts.heal],
-    ] as const) {
-      for (const unit of crew) {
-        if (unit.pos.roomName !== this.colony.name) continue;
-        unit.memory.needBoosts ??= [mineral];
-        if (!unit.memory.needBoosts.length || !unit.getNeededBoosts()[mineral]) continue;
-        if (
-          !this.colony.evolutionChamber ||
-          (!unit.spawning && (unit.ticksToLive ?? 0) <= CREEP_LIFE_TIME - powerBoostWait)
-        ) {
-          return false;
-        }
-      }
-    }
-    return true;
+  /** A high-priority convoy must not take the spawn slots needed to start the attack. */
+  get arrivalIn(): number {
+    if (this.attackingDrill) return 0;
+    const drill = this.drills.find((unit) => !unit.spawning && !unit.memory.needBoosts?.length);
+    if (!drill) return Infinity;
+    const age = CREEP_LIFE_TIME - (drill.ticksToLive ?? CREEP_LIFE_TIME);
+    return Math.max(0, this.directive.travel - age);
   }
 
-  private waitingForBoost(unit: Zerg): boolean {
-    if (!unit.memory.needBoosts?.length) {
-      if (unit.memory.task?.name === "getBoosted") unit.task = null;
-      return false;
-    }
-    if (!unit.hasValidTask) this.handleBoosting(unit);
-    // Two healers can reach the same lab together. Leave a rejected intent free for the next unit.
-    const lab = unit.memory.task?._target.ref;
-    if (lab && !this.usedBoostLabs.has(lab) && unit.run() === OK) this.usedBoostLabs.add(lab);
-    return true;
+  prepareBoosts(boosts: PowerMineBoosts): boolean {
+    return (
+      this.prepareCrewBoost(this.drills, boosts.attack) &&
+      this.prepareCrewBoost(this.coolant, boosts.heal)
+    );
   }
 
   init() {
@@ -103,8 +85,7 @@ export class PowerDrillOverlord extends Overlord {
   }
 
   private recycle(unit: Zerg) {
-    if (unit.memory.needBoosts?.length) delete unit.memory.needBoosts;
-    if (unit.memory.task?.name === "getBoosted") unit.task = null;
+    this.cancelBoost(unit);
     if (unit.spawning) return;
     const spawn = this.colony.spawns[0];
     if (!spawn) return;
@@ -113,7 +94,6 @@ export class PowerDrillOverlord extends Overlord {
   }
 
   run() {
-    this.usedBoostLabs.clear();
     const { powerBank: bank, mining, needsScout } = this.directive;
     for (const scout of this.scouts) {
       if (scout.spawning) continue;

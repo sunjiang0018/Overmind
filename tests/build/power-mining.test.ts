@@ -308,14 +308,30 @@ test("a full 2M bank supports successive unboosted waves and one timed convoy", 
 });
 
 test("two UH waves hand over a full bank and return the entire load before the trucks expire", () => {
-  runConvoy(2300, 2, ["UH", "LO"]);
+  runConvoy(2300, 2, { boosts: ["UH", "LO"] });
 });
 
 test("one UH2O wave breaks a short-lived bank and calls the convoy in time", () => {
-  runConvoy(1750, 1, ["UH2O", "LHO2"]);
+  runConvoy(1750, 1, { boosts: ["UH2O", "LHO2"] });
 });
 
-function runConvoy(lifetime: number, waves: number, boosts?: [string, string]) {
+test("E45N50 returns 2880 power over 430 tiles using only two ZO trucks and an ordinary crew", () => {
+  runConvoy(3224, 2, { distant: true });
+});
+
+test("a shorter E45N50 deadline combines combat and MOVE boosts", () => {
+  runConvoy(1850, 1, { distant: true, boosts: ["UH", "LO"] });
+});
+
+test("a fast drill does not cause long-range trucks to leave a full wave early", () => {
+  runConvoy(1600, 1, { distant: true, boosts: ["UH2O", "LHO2"] });
+});
+
+function runConvoy(
+  lifetime: number,
+  waves: number,
+  { boosts, distant }: { boosts?: [string, string]; distant?: boolean } = {},
+) {
   const {
     Game,
     c,
@@ -335,9 +351,17 @@ function runConvoy(lifetime: number, waves: number, boosts?: [string, string]) {
     terminal,
     attackLab,
     healLab,
+    moveLab,
+    longHaul,
     intents,
     storage,
   } = powerScenario();
+  if (distant) {
+    longHaul();
+    moveLab.mineralType = "ZO";
+    moveLab.store.ZO = storage.store.ZO;
+    storage.store.ZO = 0;
+  }
   bank.ticksToDecay = lifetime;
   if (boosts) {
     attackLab.mineralType = boosts[0];
@@ -346,7 +370,7 @@ function runConvoy(lifetime: number, waves: number, boosts?: [string, string]) {
     healLab.store[boosts[1]] = terminal.store[boosts[1]];
     storage.store[boosts[0]] = terminal.store[boosts[1]] = 0;
   }
-  const travel = 210;
+  const travel = distant ? 430 : 210;
   const mission = register({ C: name, travel });
   const spawned: string[] = [];
   // Model two spawn slots and fixed travel delays. Resolve submitted actions after every tick.
@@ -372,15 +396,22 @@ function runConvoy(lifetime: number, waves: number, boosts?: [string, string]) {
       assert.ok(!used.has(mineral));
       used.add(mineral);
       const creep = Game.creeps[id];
-      const lab = creep.memory.role === Roles.drill ? attackLab : healLab;
+      const lab =
+        creep.memory.role === Roles.drill
+          ? attackLab
+          : creep.memory.role === Roles.transport
+            ? moveLab
+            : healLab;
       assert.equal(mineral, lab.mineralType);
-      lab.store[mineral] -= creep.body.length * c.LAB_BOOST_MINERAL;
-      lab.store.energy -= creep.body.length * c.LAB_BOOST_ENERGY;
+      const eligible = creep.body.filter((part: TestScope) => c.BOOSTS[part.type]?.[mineral]);
+      assert.ok(eligible.length > 0);
+      lab.store[mineral] -= eligible.length * c.LAB_BOOST_MINERAL;
+      lab.store.energy -= eligible.length * c.LAB_BOOST_ENERGY;
       assert.ok(lab.store[mineral] >= 0 && lab.store.energy >= 0);
-      for (const part of creep.body) part.boost = mineral;
+      for (const part of eligible) part.boost = mineral;
       creep.arrival = elapsed + 1 + travel;
     }
-    for (const request of queue) {
+    for (const request of queue.sort((a, b) => a.priority - b.priority)) {
       const slot = slots.findIndex((free) => free <= elapsed);
       if (slot === -1) break;
       const role = request.setup.role;
@@ -389,7 +420,8 @@ function runConvoy(lifetime: number, waves: number, boosts?: [string, string]) {
       const creep = unit(role + spawned.length, role, pos(name));
       creep.spawning = true;
       creep.born = slots[slot] = elapsed + c.CREEP_SPAWN_TIME * body.length;
-      creep.arrival = boosts && role !== Roles.transport ? Infinity : creep.born + travel;
+      const needsLab = role === Roles.transport ? distant : boosts;
+      creep.arrival = needsLab ? Infinity : creep.born + travel;
     }
     for (const [action, id, object, , amount] of actions as [
       string,
@@ -420,7 +452,13 @@ function runConvoy(lifetime: number, waves: number, boosts?: [string, string]) {
         assert.ok(object.store.power >= amount);
         object.store.power -= amount;
         creep.store.power += amount;
-        creep.returnAt = elapsed + 2 * travel;
+        const boosted = creep.body.filter(
+          (p: TestScope) => p.type === c.MOVE && p.boost === "ZO",
+        ).length;
+        assert.equal(boosted, distant ? 16 : 0);
+        // Include the 14 swamp tiles on the measured E38N46 return route, with no roads.
+        creep.returnAt = elapsed + (boosted ? travel + 14 * 4 : 2 * travel);
+        assert.ok(creep.ticksToLive > creep.returnAt - elapsed);
       } else if (action === "transfer") {
         object.store.power = (object.store.power || 0) + amount;
         creep.store.power -= amount;
@@ -436,9 +474,10 @@ function runConvoy(lifetime: number, waves: number, boosts?: [string, string]) {
       patient.hits = Math.min(patient.hitsMax, patient.hits + amount);
     }
   }
-  assert.equal(terminal.store.power, 5000);
-  assert.equal(mission.memory.totalCollected, 5000);
-  assert.equal(spawned.filter((role) => role === Roles.transport).length, 4);
+  assert.equal(terminal.store.power, bank.power);
+  assert.equal(mission.memory.totalCollected, bank.power);
+  if (distant) assert.equal(moveLab.store.ZO, 0);
+  assert.equal(spawned.filter((role) => role === Roles.transport).length, distant ? 2 : 4);
   assert.equal(spawned.filter((role) => role === Roles.drill).length, waves);
   assert.equal(Game.flags.PB, undefined);
 }

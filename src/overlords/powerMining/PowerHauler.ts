@@ -4,16 +4,21 @@ import { roomPositionInRangeToPos } from "../../game/RoomPosition";
 import { OverlordPriority } from "../../priorities/priorities_overlords";
 import { profile } from "../../profiler/decorator";
 import { canSendHighwayCrew } from "../../strategy/highwayMining";
-import { powerHaulerCapacity } from "../../strategy/powerMining";
+import {
+  powerBoostWait,
+  powerHaulerCapacity,
+  type PowerMoveBoost,
+} from "../../strategy/powerMining";
 import type { Zerg } from "../../zerg/Zerg";
-import { Overlord, type OverlordMemory } from "../Overlord";
+import type { OverlordMemory } from "../Overlord";
+import { PowerMiningOverlord } from "./PowerMiningOverlord";
 
 interface PowerHaulMemory extends OverlordMemory {
   deliveries?: Record<string, { before: number; amount: number }>;
 }
 
 @profile
-export class PowerHaulingOverlord extends Overlord {
+export class PowerHaulingOverlord extends PowerMiningOverlord {
   memory: PowerHaulMemory;
   haulers: Zerg[];
 
@@ -25,6 +30,21 @@ export class PowerHaulingOverlord extends Overlord {
     this.haulers = this.zerg(Roles.transport);
   }
 
+  prepareBoosts(move: PowerMoveBoost): boolean {
+    return this.prepareCrewBoost(this.haulers, move);
+  }
+
+  private returnTime(truck: Zerg): number {
+    const { travel, memory } = this.directive;
+    const boost = memory.moveBoost;
+    if (boost) {
+      const parts = truck.bodypartCounts[MOVE];
+      if (parts && truck.boostCounts[boost] === parts && truck.getActiveBodyparts(MOVE) === parts)
+        return travel;
+    }
+    return 2 * travel;
+  }
+
   get stagedCapacity(): number {
     let capacity = 0;
     for (const truck of this.haulers) {
@@ -32,7 +52,7 @@ export class PowerHaulingOverlord extends Overlord {
         !truck.spawning &&
         !truck.store.power &&
         roomPositionInRangeToPos(truck.pos, this.pos, 3) &&
-        (truck.ticksToLive ?? 0) > this.directive.travel * 2
+        (truck.ticksToLive ?? 0) > this.returnTime(truck)
       )
         capacity += truck.store.getFreeCapacity();
     }
@@ -57,16 +77,22 @@ export class PowerHaulingOverlord extends Overlord {
     const capacity = powerHaulerCapacity(this.colony);
     if (!capacity || !remainingPower) return;
     const arrival =
-      Setups.transporters.default.create(this.colony, true).body.length * CREEP_SPAWN_TIME + travel;
+      Setups.transporters.default.create(this.colony, true).body.length * CREEP_SPAWN_TIME +
+      travel +
+      (this.directive.memory.moveBoost ? powerBoostWait : 0);
     if (!mining && remainingPower <= arrival) return;
 
     let missing = remainingPower;
     for (const truck of this.haulers) {
       if (truck.store.power) continue;
-      const outbound = truck.room.name === this.pos.roomName ? 0 : travel;
-      const lifeNeeded = Math.max(outbound, mining ? breakIn : 0) + 2 * travel;
-      if (truck.spawning) missing -= capacity;
-      else if ((truck.ticksToLive ?? 0) > lifeNeeded) missing -= truck.store.getFreeCapacity();
+      if (truck.spawning || truck.memory.needBoosts?.length) {
+        missing -= capacity;
+        continue;
+      }
+      // Do not charge the full outbound trip again to a truck already en route.
+      const outbound = truck.room.name === this.colony.name ? travel : 0;
+      const lifeNeeded = Math.max(outbound, mining ? breakIn : 0) + this.returnTime(truck);
+      if ((truck.ticksToLive ?? 0) > lifeNeeded) missing -= truck.store.getFreeCapacity();
     }
     if (missing > 0) {
       this.wishlist(
@@ -87,6 +113,7 @@ export class PowerHaulingOverlord extends Overlord {
     );
     // Reassigning a truck changes this.haulers immediately.
     for (const truck of this.haulers.slice()) {
+      if (!hauling) this.cancelBoost(truck);
       if (truck.spawning) continue;
       const carried = truck.store.power || 0;
       if (carried > 0) {
@@ -109,7 +136,8 @@ export class PowerHaulingOverlord extends Overlord {
         continue;
       }
 
-      if (!hauling || (truck.ticksToLive ?? 0) <= this.directive.travel * 2) {
+      if (hauling && this.waitingForBoost(truck)) continue;
+      if (!hauling || (truck.ticksToLive ?? 0) <= this.returnTime(truck)) {
         if (truck.room.name === this.colony.name) truck.reassign(this.colony.overlords.logistics);
         else truck.goTo(this.colony.pos, { range: 3 });
         continue;

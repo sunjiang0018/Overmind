@@ -116,8 +116,17 @@ export function highwayScenario() {
     const mine = Object.values<TestScope>(Overmind.directives).find((d) => d.crew);
     const ref = mine ? mine.crew.ref : role === Roles.transport ? "PB>powerHaul" : "PB>powerDrill";
     const count = role === Roles.depositMiner ? 10 : role === Roles.drill ? 24 : 16;
-    const part = role === Roles.depositMiner ? c.WORK : role === Roles.drill ? c.ATTACK : c.HEAL;
+    const part =
+      role === Roles.depositMiner
+        ? c.WORK
+        : role === Roles.drill
+          ? c.ATTACK
+          : role === Roles.transport
+            ? c.MOVE
+            : c.HEAL;
     const body = Array.from({ length: count }, () => ({ type: part, hits: 100 }));
+    if (role === Roles.transport)
+      body.push(...Array.from({ length: 32 }, () => ({ type: c.CARRY, hits: 100 })));
     const intent =
       (action: string) =>
       (...args: unknown[]) => {
@@ -142,7 +151,8 @@ export function highwayScenario() {
       hits: 4800,
       hitsMax: 4800,
       spawning: false,
-      getActiveBodyparts: (type: string) => (type === part ? count : 0),
+      getActiveBodyparts: (type: string) =>
+        body.filter((p) => p.type === type && p.hits > 0).length,
       harvest: intent("harvest"),
       attack: intent("attack"),
       heal: intent("heal"),

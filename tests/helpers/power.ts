@@ -28,18 +28,30 @@ export function powerScenario() {
   }
   const attackLab = lab("labA");
   const healLab = lab("labH");
+  const moveLab = lab("labM");
+  const boostingLabs = [attackLab, healLab];
   colony.evolutionChamber = {
-    boostingLabs: [attackLab, healLab],
+    boostingLabs,
     requestBoosts(boosts: Record<string, number>) {
       for (const [compound, amount] of Object.entries(boosts))
         requested[compound] = (requested[compound] ?? 0) + amount;
     },
-    boostLabFor: (compound: string) => [attackLab, healLab].find((l) => l.mineralType === compound),
+    boostLabFor: (compound: string) => boostingLabs.find((l) => l.mineralType === compound),
   };
+  function longHaul() {
+    boostingLabs.push(moveLab);
+    storage.store.ZO = 960;
+    Memory.settings.powerCollection.maxRange = 12;
+    Game.map.findRoute = () => Array(11);
+    world.Pathing.distance = () => 430;
+    bank.power = 2880;
+    bank.hits = 1239200;
+    bank.ticksToDecay = 3224;
+  }
   function scan(remaining: number, homes = [colony]) {
     bank.ticksToDecay = remaining;
     Overmind.overseer.handleHighwayMining(homes);
     return Object.values<TestScope>(Game.flags)[0]?.memory;
   }
-  return { ...world, requested, intents, attackLab, healLab, scan };
+  return { ...world, requested, intents, attackLab, healLab, moveLab, longHaul, scan };
 }

@@ -10,12 +10,15 @@ import { PowerDrillOverlord } from "../../overlords/powerMining/PowerDrill";
 import { PowerHaulingOverlord } from "../../overlords/powerMining/PowerHauler";
 import { profile } from "../../profiler/decorator";
 import {
+  planPowerHaul,
   planPowerMine,
+  powerBoostWait,
   powerHaulerCapacity,
   powerMineDamage,
   powerSpawnTime,
   type PowerMineBoosts,
   type PowerMinePlan,
+  type PowerMoveBoost,
 } from "../../strategy/powerMining";
 import { highwayMineRCL, requestHighwayVision } from "../../strategy/highwayMining";
 import { Directive } from "../Directive";
@@ -40,6 +43,7 @@ interface DirectivePowerMineMemory extends FlagMemory {
   retryPathAt?: number;
   waitingSince?: number;
   boosts?: PowerMineBoosts;
+  moveBoost?: PowerMoveBoost;
 }
 
 /** A yellow/red flag owns one bank, the power on its tile and the return trip. */
@@ -59,7 +63,7 @@ export class DirectivePowerMine extends Directive {
   needsScout = false;
 
   static plan(colony: Colony, bank: StructurePowerBank, travel: number) {
-    return planPowerMine(colony, bank.hits, bank.ticksToDecay, travel);
+    return planPowerMine(colony, bank.hits, bank.ticksToDecay, travel, bank.power);
   }
 
   static start(
@@ -78,6 +82,7 @@ export class DirectivePowerMine extends Directive {
       decayAt: Game.time + bank.ticksToDecay,
       travel,
       boosts: plan.boosts,
+      moveBoost: plan.moveBoost,
     };
     return typeof this.create(bank.pos, { memory }) === "string";
   }
@@ -210,26 +215,56 @@ export class DirectivePowerMine extends Directive {
       const remaining = memory.decayAt! - Game.time;
       // Manual flags and queued missions use the same deadline. Never change compounds mid-wave.
       if (!this.drill.drills.length && !this.drill.coolant.length) {
-        const plan = planPowerMine(this.colony, memory.hits!, remaining, this.travel);
+        const plan = planPowerMine(
+          this.colony,
+          memory.hits!,
+          remaining,
+          this.travel,
+          this.remainingPower,
+        );
         if (!plan) {
           memory.state = PowerMineState.haulingComplete;
           return;
         }
         memory.boosts = plan.boosts;
+        if (!this.haul.haulers.length) memory.moveBoost = plan.moveBoost;
       }
       if (memory.boosts && !this.drill.prepareBoosts(memory.boosts)) {
         log.warning(`${this.print} could not finish boosting before departure`);
         memory.state = PowerMineState.haulingComplete;
         return;
       }
-      if (this.breakIn >= remaining) {
+      const breakIn = this.breakIn;
+      if (breakIn >= remaining) {
         memory.state = PowerMineState.haulingComplete;
         return;
       }
       const count = Math.ceil(this.remainingPower / powerHaulerCapacity(this.colony));
       const body = Setups.transporters.default.create(this.colony, true).body;
-      const lead = powerSpawnTime(body.length, count, this.colony.spawns.length) + this.travel + 75;
-      if (this.breakIn <= lead) memory.state = PowerMineState.haulingStarted;
+      const lead =
+        powerSpawnTime(body.length, count, this.colony.spawns.length) +
+        this.travel +
+        75 +
+        (memory.moveBoost ? powerBoostWait : 0);
+      if (breakIn <= lead && (!memory.moveBoost || this.drill.arrivalIn + breakIn <= lead)) {
+        memory.state = PowerMineState.haulingStarted;
+      }
+    }
+    if (this.hauling) {
+      // Stocks can change between dispatch and the convoy's spawn window. Pin one compound once spawning starts.
+      if (!this.haul.haulers.length && this.remainingPower) {
+        const plan = planPowerHaul(this.colony, this.remainingPower, this.travel);
+        if (!plan) {
+          memory.state = PowerMineState.haulingComplete;
+          return;
+        }
+        memory.moveBoost = plan.moveBoost;
+      }
+      if (memory.moveBoost && !this.haul.prepareBoosts(memory.moveBoost)) {
+        log.warning(`${this.print} could not finish boosting the power convoy`);
+        memory.state = PowerMineState.haulingComplete;
+        return;
+      }
     }
     this.alert(
       `Power ${memory.totalCollected}/${memory.totalResources ?? "?"} · ${PowerMineState[memory.state]}`,
